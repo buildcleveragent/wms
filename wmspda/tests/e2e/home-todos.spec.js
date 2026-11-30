@@ -24,8 +24,11 @@ for (const width of [390, 1280]) {
         : { json: { scope: 'test-warehouse', items: [
           { key: 'outbound_review', count }, { key: 'receive', count: 2 },
           { key: 'putaway', count: 3 }, { key: 'pick', count: 4 },
-          { key: 'review', count: 1 }, { key: 'replenish', count: 5 },
+          { key: 'review', count: 1 }, { key: 'count', count: 1 }, { key: 'replenish', count: 5 },
         ] } })
+      if (path.endsWith('/count-tasks/') && url.searchParams.get('stage') === 'work') {
+        return route.fulfill({ json: [{ id: 8, task_no: 'PD-TODO-8', status: 'RELEASED', blind: true }] })
+      }
       if (path.endsWith('/options/')) return route.fulfill({ json: { owners: [], warehouses: [] } })
       return route.fulfill({ json: { count: 0, results: [], next: null } })
     })
@@ -38,17 +41,18 @@ for (const width of [390, 1280]) {
     await expect(page.locator('vite-error-overlay')).toHaveCount(0)
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect(page.getByRole('dialog')).toContainText('23 个订单')
+    await expect(page.getByRole('dialog').locator('.todo-summary').filter({ hasText: '待盘点' })).toContainText('1 个任务')
     await page.screenshot({ path: `/tmp/wms-home-todos-popup-${width}.png`, fullPage: false })
     await page.getByText('查看待办', { exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.locator('.todo-item')).toHaveCount(6)
+    await expect(page.locator('.todo-item')).toHaveCount(7)
     // A hard reload restores the stored login before the home component mounts.
     const beforeReload = requests.filter(url => url === '/api/pda/home-todos/').length
     await page.reload()
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect.poll(() => requests.filter(url => url === '/api/pda/home-todos/').length).toBeGreaterThan(beforeReload)
     await page.getByText('查看待办', { exact: true }).click()
-    await expect(page.locator('.todo-item')).toHaveCount(6)
+    await expect(page.locator('.todo-item')).toHaveCount(7)
     const reminder = await page.locator('.todo-panel').boundingBox()
     const firstSection = await page.locator('.home-section').first().boundingBox()
     expect(reminder.y + reminder.height).toBeLessThan(firstSection.y + 1)
@@ -65,20 +69,21 @@ for (const width of [390, 1280]) {
     await expect(page.locator('.todo-item')).toHaveCount(0)
     failed = false
     await page.locator('.todo-heading').getByText('刷新', { exact: true }).click()
-    await expect(page.locator('.todo-item')).toHaveCount(6)
+    await expect(page.locator('.todo-item')).toHaveCount(7)
     await page.screenshot({ path: `/tmp/wms-home-todos-card-${width}.png`, fullPage: false })
-    for (const [label, target, empty] of [
+    for (const [label, target, expectedText] of [
       ['出库待审核', 'outbound/review/index', '暂无订单'], ['待收货', 'inbound/receive_task_list', '当前条件下暂无任务'],
       ['待上架', 'inbound/putaway_task_list', '当前条件下暂无任务'], ['待拣货', 'picking/task_list', '暂无可拣货任务'],
+      ['待盘点', 'inventory/stocktake/index', 'PD-TODO-8'],
       ['待复核／过账', 'review/pick_task_list', '暂无符合条件的任务'], ['待补货', 'inventory/replenish/index', '暂无可执行补货任务'],
     ]) {
       await page.locator('.todo-item').filter({ hasText: label }).click()
       await expect(page).toHaveURL(new RegExp(target))
-      await expect(page.getByText(empty, { exact: true })).toBeVisible()
+      await expect(page.getByText(expectedText, { exact: true })).toBeVisible()
       if (label === '待补货') await expect.poll(() => requests.some(url => url.includes('/replenishment/pda/tasks/') && url.includes('pending=1'))).toBe(true)
       await page.locator('.uni-page-head-btn').first().click()
       await expect(page).toHaveURL(/pages\/index\/index/)
-      await expect(page.locator('.todo-item')).toHaveCount(6)
+      await expect(page.locator('.todo-item')).toHaveCount(7)
       await expect(page.getByRole('dialog')).toHaveCount(0)
     }
     expect(errors).toEqual([])

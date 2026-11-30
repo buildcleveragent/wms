@@ -11,6 +11,10 @@
         <view class="meta">{{ task.blind ? '盲盘' : '明盘' }} · 第 {{ task.round_no || 1 }} 轮 · {{ task.line_count ?? lines.length }} 行</view>
         <view v-if="task.remark" class="meta">备注：{{ task.remark }}</view>
       </view>
+      <view v-if="isDraft && manager" class="card actions draft-actions">
+        <button type="primary" :disabled="busy || loading" @click="manage('release')">确认发布</button>
+        <button :disabled="busy || loading" @click="manage('cancel')">取消草稿</button>
+      </view>
       <view v-if="isDraft" class="card">
         <view class="line-title">盘点范围：{{ countScopes.find(s => s.id === task.scope)?.name }}</view>
         <view v-for="(label, key) in task.scope_labels" :key="key" class="meta">{{ scopeLabels[key] }}：{{ label }}</view>
@@ -65,7 +69,7 @@ import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { api, createIdempotencyUuid } from '@/utils/request'
 import { useAuth } from '@/store/auth'
 import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
-import { countScopes, countStatus, hasUnsavedCounts, validCountQuantity, useCountSession } from '@/utils/counting'
+import { publishedCountByListPage, countScopes, countStatus, hasUnsavedCounts, validCountQuantity, useCountSession } from '@/utils/counting'
 const auth = useAuth(), taskId = ref(0), truncated = ref(false), localError = ref(''), scanCode = ref(''), note = ref('')
 const confirm = content => new Promise(resolve => uni.showModal({ title: '确认操作', content, success: result => resolve(result.confirm), fail: () => resolve(false) }))
 const session = useCountSession({ api, auth, confirm })
@@ -115,11 +119,29 @@ async function manage(action) {
   if (action === 'reject' && !note.value.trim()) { localError.value = '请填写驳回原因'; return }
   const messages = { release: '发布将按最新库存重新生成明细并冻结所选范围，是否确认？', cancel: '确认取消此草稿？', approve: '确认审核通过？之后仍需完成过账。', reject: '确认驳回盘点结果？', post: '确认按盘盈盘亏调整库存并完成过账？' }
   const result = await session.act(action, { note: note.value.trim() }, messages[action])
+  if (action === 'release') {
+    if (result) return returnAfterRelease(result.task_no)
+    if (error.value) uni.showModal({ title: '发布提示', content: error.value, showCancel: false })
+    return
+  }
   if (result) { note.value = ''; await reload() }
   else if (error.value && !session.denied.value) {
     const reason = error.value
     await reload()
     if (task.value) localError.value = reason
+  }
+}
+function returnAfterRelease(taskNo) {
+  const pages = getCurrentPages()
+  const previous = pages[pages.length - 2]
+  const openList = () => uni.redirectTo({
+    url: `/pages/inventory/stocktake/index?mode=work&released=${encodeURIComponent(taskNo)}`,
+  })
+  if (previous?.route === 'pages/inventory/stocktake/index') {
+    publishedCountByListPage.set(previous, taskNo)
+    uni.navigateBack({ fail: openList })
+  } else {
+    openList()
   }
 }
 function backToList() {
@@ -133,4 +155,13 @@ onUnload(session.dispose)
 </script>
 <style scoped>
 .page{padding:24rpx;min-height:100vh;background:#f5f7fa;box-sizing:border-box}.card{background:white;border-radius:16rpx;padding:24rpx;margin-bottom:20rpx}.task-no,.line-title{font-size:30rpx;font-weight:700;overflow-wrap:anywhere}.meta,.hint{color:#64748b;font-size:25rpx;line-height:1.6;margin-top:8rpx;overflow-wrap:anywhere}.status{color:#2563eb;margin-top:14rpx;font-weight:600}.scan,.entry{display:flex;align-items:center;gap:16rpx}.scan input,.entry input{min-width:0;flex:1;border:1rpx solid #cbd5e1;border-radius:10rpx;padding:16rpx}.entry{margin-top:18rpx}.scan button,.entry button{margin:0}.result{font-size:24rpx;color:#b91c1c;margin-top:12rpx}.done{color:#047857}.actions{display:flex;flex-direction:column;gap:16rpx}.actions button{width:100%}.note{padding:18rpx;border:1rpx solid #cbd5e1;border-radius:10rpx}.error{background:#fff1f2;color:#b91c1c;padding:20rpx;margin-bottom:20rpx;border-radius:12rpx;line-height:1.6}.failed{color:#b91c1c}
+@media (min-width: 900px) {
+  .line, .header, .draft-actions { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+  .line, .header { padding: 12px 18px; }
+  .line > *, .header > * { min-width: 0; max-width: 100%; }
+  .line-title { flex: 1 1 140px; }
+  .line .meta, .line .result, .line .entry, .header .meta, .header .status { margin-top: 0; }
+  .line .entry { flex: 0 1 190px; }
+  .draft-actions button { width: auto; margin: 0; }
+}
 </style>

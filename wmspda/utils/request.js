@@ -453,7 +453,7 @@ export function downloadAllProductArchives(alreadyRetried = false) {
   return downloadProductArchiveFile(url, '全部商品档案.xlsx', alreadyRetried)
 }
 
-function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried) {
+function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried, errorMessage = '') {
   const epoch = sessionEpoch
   const token = getToken()
 
@@ -466,7 +466,7 @@ function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried) {
       if (response.status === 401) {
         return retryAfterUnauthorized(
           token,
-          () => downloadProductArchiveFile(url, fallbackFilename, true),
+          () => downloadProductArchiveFile(url, fallbackFilename, true, errorMessage),
           alreadyRetried,
           epoch,
         )
@@ -480,9 +480,9 @@ function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried) {
           statusCode: response.status,
           data,
           message:
-            response.status === 403
+            response.status === 403 && !errorMessage
               ? '无商品档案导出权限'
-              : getFriendlyMessage(data, '商品档案导出失败'),
+              : getFriendlyMessage(data, errorMessage || '商品档案导出失败'),
         }
       }
       const blob = await response.blob()
@@ -518,7 +518,7 @@ function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried) {
         if (res.statusCode === 401) {
           retryAfterUnauthorized(
             token,
-            () => downloadProductArchiveFile(url, fallbackFilename, true),
+            () => downloadProductArchiveFile(url, fallbackFilename, true, errorMessage),
             alreadyRetried,
             epoch,
           ).then(resolve, reject)
@@ -527,11 +527,11 @@ function downloadProductArchiveFile(url, fallbackFilename, alreadyRetried) {
         reject({
           statusCode: res.statusCode,
           data: res.data,
-          message: res.statusCode === 403 ? '无商品档案导出权限' : '商品档案导出失败',
+          message: errorMessage || (res.statusCode === 403 ? '无商品档案导出权限' : '商品档案导出失败'),
         })
       },
       fail: (error) =>
-        reject({ statusCode: 0, data: error, message: '商品档案下载失败' }),
+        reject({ statusCode: 0, data: error, message: errorMessage || '商品档案下载失败' }),
     })
   })
 }
@@ -807,6 +807,12 @@ export function uploadNoOrderReceiveImportPreview(filePath, ownerId, alreadyRetr
 }
 
 export const api = {
+  downloadCountTemplate: (params) => downloadProductArchiveFile(
+    `${BASE_URL}/api/pda/count-tasks/excel-template/?${buildQuery(params)}`, '盘点货品清单.xlsx', false, '盘点模板下载失败',
+  ),
+  previewCountExcel: (filePath, formData) => uploadAuthenticatedFile({
+    url: '/api/pda/count-tasks/excel-preview/', filePath, formData, errorMessage: '盘点清单上传失败',
+  }),
   homeTodos: () => request({ url: '/api/pda/home-todos/', silentError: true }),
   // Auth
   login: (username, password) =>
@@ -1567,8 +1573,8 @@ export function uploadAuthenticatedFile(opts, retried = false) {
       if(res.statusCode===401) {retryAfterUnauthorized(token,()=>uploadAuthenticatedFile(opts,true),retried,epoch).then(resolve,reject);return}
       let data;try{data=typeof res.data==='string'?JSON.parse(res.data):res.data}catch{reject({message:'上传响应无效'});return}
       if(res.statusCode>=200 && res.statusCode<300) resolve(data)
-      else reject({statusCode:res.statusCode,message:getFriendlyMessage(data,'照片上传失败')})
-    },fail:()=>reject({message:'照片上传失败，请重试'})
+      else reject({statusCode:res.statusCode,message:getFriendlyMessage(data, opts.errorMessage || '照片上传失败')})
+    },fail:()=>reject({message:opts.errorMessage || '照片上传失败，请重试'})
   }))
 }
 export async function returnPhotoURL(url, retried = false) {

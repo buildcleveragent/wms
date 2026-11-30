@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
-async function setup(page, { failPost = false, blocked = false, failPrint = false, assisted = false, picking = false } = {}) {
+async function setup(page, { failPost = false, blocked = false, failPrint = false, assisted = false, picking = false, reviewLines } = {}) {
   let posted = false, posts = 0, tickets = 0
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   if (blocked) await page.addInitScript(() => { window.open = () => null })
   let task = { id: 7, task_no: 'JH-007', ref_no: 'CK-007', status: 'COMPLETED', posting_status: 'NOT_READY', review_status: 'PENDING', owner_name: '测试货主', warehouse_name: '测试仓库', is_warehouse_assisted: assisted, can_self_review: assisted, can_review: true, can_retry_post: false, review_task: { id: 8, task_no: 'FH-008' } }
   if (picking) task.status = 'IN_PROGRESS'
-  const lines = [{ id: 1, product_id: 2, product_name: '测试商品', order_line_id: 3, base_uom_id: 1, base_uom_name: '件', order_qty: '2', qty_plan: '2', qty_done: '2', picking_details: [] }]
+  const lines = reviewLines ?? [{ id: 1, product_id: 2, product_name: '测试商品', order_line_id: 3, base_uom_id: 1, base_uom_name: '件', order_qty: '2', qty_plan: '2', qty_done: '2', picking_details: [] }]
   const order = { id: 3, order_no: 'CK-007', customer_name: '客户甲', owner_name: '测试货主', warehouse_name: '测试仓库' }
   await page.context().route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname
@@ -50,6 +50,44 @@ async function setup(page, { failPost = false, blocked = false, failPrint = fals
 async function confirm(page) {
   await page.locator('uni-button').filter({ hasText: /^复核通过$/ }).click()
   await page.locator('.uni-modal__btn_primary').click()
+}
+for (const width of [1280, 1920, 390]) {
+  test(`review records align and expand at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 })
+    const detail = { location_code: 'A-01', qty: '0.5', lot_no: 'LOT-01', mfg_date: '2026-01-01',
+      exp_date: '2027-01-01', container_no: 'BOX-1', serial_no: 'SN-1', operators: ['王明'],
+      first_at: '2026-11-27T01:00:00Z', last_at: '2026-11-27T01:05:00Z', record_count: 2 }
+    const line = { id: 1, product_id: 2, product_name: '纯牛奶', product_code: 'M01', product_sku: 'MILK-1',
+      product_spec: '250ml', from_loc_code: 'A-01', order_line_id: 3, order_line_no: 1, base_uom_id: 1,
+      base_uom_name: '件', order_qty: '2', qty_plan: '1', qty_done: '1', qty_difference: '0',
+      picking_details: [detail, { ...detail, lot_no: 'LOT-02' }] }
+    const state = await setup(page, { reviewLines: [line, { ...line, id: 2, product_name: '长商品名称'.repeat(12) }] })
+    const first = page.locator('.review-line').first()
+    await first.locator('.toggle-picking').click()
+    await expect(first.getByText('LOT-02', { exact: false })).toBeVisible()
+    const columns = first.locator('.line-columns')
+    if (width >= 1024) {
+      for (const row of [columns, first.locator('.picking-record').first()]) {
+        const centers = await row.locator(':scope > *').evaluateAll(cells => cells.map(cell => {
+          const box = cell.getBoundingClientRect()
+          return box.y + box.height / 2
+        }))
+        expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
+      }
+      const offsets = row => row.locator(':scope > *').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().x))
+      expect(await offsets(columns)).toEqual(await offsets(page.locator('.line-columns.column-head')))
+      expect(await offsets(columns)).toEqual(await offsets(page.locator('.review-line').last().locator('.line-columns')))
+    } else {
+      await expect(first.getByText('计划量：', { exact: true })).toBeVisible()
+      await expect(page.locator('.line-columns.column-head')).toBeHidden()
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expect(page.getByText('登录成功', { exact: true })).toBeHidden()
+    await page.screenshot({ path: info.outputPath('review-layout.png'), fullPage: true })
+    await first.locator('.toggle-picking').click()
+    await expect(first.locator('.picking-record')).toHaveCount(0)
+    expect(state.errors).toEqual([])
+  })
 }
 for (const assisted of [false, true]) {
   test(`${assisted ? 'assisted' : 'standard'} picking prints only on request, never on completion`, async ({ page, context }) => {

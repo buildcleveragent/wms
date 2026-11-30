@@ -10,3 +10,32 @@
 button[disabled] { opacity: .5; }
 .toggle-picking { margin-top: 16rpx; font-size: 28rpx; color: #2563eb; }
 .picking-record { padding: 16rpx 0; border-bottom: 1px solid #e5e7eb; font-size: 28rpx; }
+.column-head { display: none; }
+
+@media (min-width: 1024px) {
+  .review-detail { max-width: none; padding: 20px clamp(16px, 2vw, 40px); }
+  .order-info, .task-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; }
+  .order-info > *, .task-info > * { min-width: 0; max-width: 100%; }
+  .line-columns, .record-columns {
+    display: grid;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+  .line-columns {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.7fr) minmax(0, .9fr) 4.2em minmax(0, 1fr) repeat(5, minmax(3em, .55fr)) 8.5em;
+  }
+  .record-columns {
+    grid-template-columns: 1fr .7fr 1fr 1fr 1fr .9fr 1fr .8fr 1.6fr 1.6fr .6fr;
+  }
+  .line-columns > *, .record-columns > * { min-width: 0; overflow-wrap: anywhere; }
+  .column-head { color: #475569; font-weight: 600; background: #f1f5f9; }
+  .line-columns.column-head { padding: 8px 13px; }
+  .review-line { padding: 9px 12px; margin-bottom: 4px; }
+  .review-line .field-label { display: none; }
+  .toggle-picking { width: 100%; margin: 0; padding: 5px 2px; font-size: 14px; line-height: 1.5; }
+  .picking-records { margin-top: 10px; }
+  .record-columns { padding: 8px; }
+}

@@ -115,6 +115,27 @@ class HomeTodosTests(PhysicalReviewFixture, TestCase):
             self.assertEqual(counts[kind.lower()], 1)
             self.assertEqual(counts[kind.lower()], result.data["count"])
 
+    def test_count_reminder_matches_visible_work(self):
+        self.client.force_authenticate(self.operator_user)
+        self.assertEqual(self.todos()["count"], 0)
+        available = self.task("COUNT")
+        mine = self.task("COUNT", "IN_PROGRESS")
+        TaskAssignment.objects.create(task=mine, assignee=self.operator_user)
+        theirs = self.task("COUNT", "IN_PROGRESS")
+        TaskAssignment.objects.create(task=theirs, assignee=self.operator("other-counter"))
+        for status in ("DRAFT", "READY", "COMPLETED", "CANCELLED"):
+            self.task("COUNT", status)
+        self.task("COUNT", warehouse=Warehouse.objects.create(code="OTHERCOUNT", name="Other"))
+        for user, expected in (
+            (self.operator_user, {available.pk, mine.pk}),
+            (self.wh_manager, {available.pk, mine.pk, theirs.pk}),
+        ):
+            self.client.force_authenticate(user)
+            result = self.client.get("/api/pda/count-tasks/", {"stage": "work"})
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual({row["id"] for row in result.data}, expected)
+            self.assertEqual(self.todos()["count"], len(result.data))
+
     def test_physical_review_includes_retry_and_excludes_self_and_posted(self):
         self.task(status="COMPLETED", review_status="PENDING", posting_status="NOT_READY")
         self.task(status="COMPLETED", review_status="APPROVED", posting_status="FAILED")
@@ -137,6 +158,7 @@ class HomeTodosTests(PhysicalReviewFixture, TestCase):
         self.wh_manager.user_permissions.clear()
         self.client.force_authenticate(get_user_model().objects.get(pk=self.wh_manager.pk))
         self.assertNotIn("outbound_review", self.todos())
+        self.assertNotIn("count", self.todos())
         self.assertNotEqual(before, self.client.get("/api/pda/home-todos/").data["scope"])
         self.client.force_authenticate(self.sales)
         self.assertEqual(self.client.get("/api/pda/home-todos/").status_code, 403)

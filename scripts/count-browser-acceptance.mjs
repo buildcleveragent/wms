@@ -35,6 +35,11 @@ async function pageFor(username) {
     if (closing) return route.abort('blockedbyclient')
     const request = route.request(), url = new URL(request.url())
     if (url.pathname.startsWith('/api/')) {
+      // Chromium omits file bytes from postDataBuffer() for multipart uploads.
+      // Send the original body directly to the validated loopback test server.
+      if (url.pathname === '/api/pda/count-tasks/excel-preview/') {
+        return route.continue({ url: new URL(url.pathname, backend).href })
+      }
       const started = performance.now()
       const headers = request.headers()
       const forwarded = Object.fromEntries(Object.entries(headers).filter(([key]) =>
@@ -67,6 +72,8 @@ async function pageFor(username) {
     if (!closing) throw error
   }))
   const page = await context.newPage()
+  const reminders = page.getByRole('dialog', { name: '待办事项提醒' })
+  await page.addLocatorHandler(reminders, () => reminders.getByText('稍后处理').click())
   activePage = page
   page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
@@ -83,7 +90,11 @@ async function pageFor(username) {
   await page.locator('uni-input input').nth(1).fill('x')
   await page.locator('uni-button').filter({ hasText: '登录' }).click()
   await expect(page).toHaveURL(/pages\/index\/index/)
-  await button(page, '盘点').click()
+  if (config.scenario === 'excel' && username === config.operator) {
+    await page.locator('.todo-item').filter({ hasText: '待盘点' }).click()
+  } else {
+    await button(page, '盘点').click()
+  }
   await expect(page).toHaveTitle('盘点任务')
   result.checks.push(`login and homepage count entry: ${username}`)
   return page
@@ -113,8 +124,9 @@ async function createDraft(page) {
 }
 
 async function publish(page) {
-  await button(page, '确认发布').click()
+  await button(page, '确认发布').first().click()
   await confirm(page)
+  await expect(page).toHaveURL(/stocktake\/index/)
   await expect(button(page, '待认领')).toBeVisible()
 }
 
@@ -188,12 +200,61 @@ try {
       await screenshot(manager, 'last-line-saved')
     }
     await checkPage(manager)
+  } else if (config.scenario === 'excel') {
+    await button(manager, '新建盘点').click()
+    await choose(manager, '选择仓库', config.warehouse)
+    await choose(manager, '选择货主', config.owner)
+    await choose(manager, '全仓（所选货主）', 'Excel 货品清单')
+    const downloaded = manager.waitForEvent('download')
+    await button(manager, '下载 Excel 模板').click()
+    expect((await downloaded).suggestedFilename()).toMatch(/\.xlsx$/)
+    const choosing = manager.waitForEvent('filechooser')
+    await button(manager, '选择 Excel 文件').click()
+    await (await choosing).setFiles(config.workbook)
+    await button(manager, '预览清单').click()
+    await expect(manager.locator('.summary')).toContainText('预计盘点明细 1 条')
+    await expect(manager.locator('.rows')).toContainText('与第 2 行重复')
+    await expect(manager.locator('.rows')).toContainText('当前范围没有可盘库存明细')
+    await expect(manager.locator('.save')).toHaveAttribute('disabled')
+    await manager.locator('.import uni-switch').click()
+    await expect(manager.locator('.save')).not.toHaveAttribute('disabled')
+    await checkPage(manager)
+    await screenshot(manager, 'preview-desktop')
+    await manager.setViewportSize({ width: 390, height: 844 })
+    await checkPage(manager)
+    await screenshot(manager, 'preview-mobile')
+    await manager.setViewportSize(result.viewport)
+    await button(manager, '保存草稿').click()
+    await expect(manager.locator('.task-no')).toBeVisible()
+    const taskNo = await manager.locator('.task-no').innerText()
+    await publish(manager)
+    const worker = await pageFor(config.operator)
+    await button(worker, taskNo).click()
+    await button(worker, '认领任务').click()
+    await expect(worker.locator('.entry input')).toBeEnabled()
+    await checkPage(worker)
+  } else if (config.scenario === 'release-conflict') {
+    const taskNo = await createDraft(manager)
+    await button(manager, '确认发布').last().click()
+    await confirm(manager)
+    const feedback = manager.locator('.uni-modal__bd')
+    await expect(feedback).toContainText(config.conflict_task)
+    await expect(feedback).toContainText(config.conflict_location)
+    await confirm(manager)
+    await expect(manager.locator('.error')).toContainText(config.conflict_task)
+    await expect(button(manager, '草稿')).toBeVisible()
+    const worker = await pageFor(config.operator)
+    await expect(button(worker, '暂无盘点任务')).toBeVisible()
+    await expect(button(worker, taskNo)).toHaveCount(0)
   } else if (config.scenario === 'reject-cancel') {
     await createDraft(manager)
-    await button(manager, '取消草稿').click(); await confirm(manager)
+    await button(manager, '取消草稿').first().click(); await confirm(manager)
     await expect(button(manager, '已取消')).toBeVisible()
     await button(manager, '返回盘点列表').click()
-    await createDraft(manager); await publish(manager); await save(manager, '4')
+    const taskNo = await createDraft(manager)
+    await publish(manager)
+    await button(manager, taskNo).click()
+    await save(manager, '4')
     expect((await submit(manager)).outcome).toBe('PENDING_APPROVAL')
     await button(manager, '驳回').click()
     await expect(manager.locator('.error')).toContainText('请填写驳回原因')
@@ -207,6 +268,7 @@ try {
     await screenshot(manager, 'draft')
     await publish(manager)
     if (config.scenario === 'no-difference') {
+      await button(manager, taskNo).click()
       await save(manager, '5')
       expect((await submit(manager)).outcome).toBe('AUTO_POSTED_NO_DIFF')
       await expect(button(manager, '已过账')).toBeVisible()
@@ -246,7 +308,6 @@ try {
       await screenshot(worker, 'operator-submitted')
       result.checks.push('operator final submission returns to the work list with an explicit pending-review result and no stale actions or 404')
       activePage = manager
-      await button(manager, '返回盘点列表').click()
       await button(manager, '待审核').click()
       await button(manager, recountNo).click()
       await postAction(manager, '审核通过', 'approve')

@@ -104,7 +104,7 @@ def detail(case, *, product=None, location=None, qty="2", batch="B", expiry=None
     )
 
 
-@pytest.mark.parametrize("scope", ["ALL", "ZONE", "LOC", "prefix", "SKU", "batch", "zero"])
+@pytest.mark.parametrize("scope", ["ALL", "ZONE", "LOC", "prefix", "SKU", "batch", "exclude_zero"])
 def test_scope_filters_select_exact_inventory_layers(case, scope):
     other_location = Location.objects.create(
         warehouse=case.warehouse,
@@ -120,21 +120,55 @@ def test_scope_filters_select_exact_inventory_layers(case, scope):
     zero = detail(case, product=other_product, qty="0", batch="ZERO")
     batch = detail(case, batch="B")
     options = {
-        "ALL": ({"scope": "ALL"}, {case.detail.pk, other.pk, batch.pk}),
-        "ZONE": ({"scope": "ZONE", "zone_type": ZoneType.STORAGE}, {case.detail.pk, batch.pk}),
-        "LOC": ({"scope": "LOC", "location_id": case.location.pk}, {case.detail.pk, batch.pk}),
-        "prefix": ({"scope": "LOC", "location_prefix": other_location.code.lower()}, {other.pk}),
-        "SKU": (
-            {"scope": "SKU", "product_id": other_product.pk, "exclude_zero_onhand": False},
-            {zero.pk},
+        "ALL": ({"scope": "ALL"}, {case.detail.pk, other.pk, batch.pk, zero.pk}),
+        "ZONE": (
+            {"scope": "ZONE", "zone_type": ZoneType.STORAGE},
+            {case.detail.pk, batch.pk, zero.pk},
         ),
+        "LOC": (
+            {"scope": "LOC", "location_id": case.location.pk},
+            {case.detail.pk, batch.pk, zero.pk},
+        ),
+        "prefix": ({"scope": "LOC", "location_prefix": other_location.code.lower()}, {other.pk}),
+        "SKU": ({"scope": "SKU", "product_id": other_product.pk}, {zero.pk}),
         "batch": ({"batch_no": " b "}, {other.pk, batch.pk}),
-        "zero": ({"exclude_zero_onhand": False}, {case.detail.pk, other.pk, batch.pk, zero.pk}),
+        "exclude_zero": ({"exclude_zero_onhand": True}, {case.detail.pk, other.pk, batch.pk}),
     }
     params, expected = options[scope]
     task = create(case, **params)
     assert set(task.lines.values_list("src_id", flat=True)) == expected
     assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
+
+
+@pytest.mark.parametrize("options", [{}, {"exclude_zero_onhand": True}])
+def test_api_zero_stock_option_applies_to_draft_and_release(case, options):
+    zero = detail(case, qty="0", batch="ZERO")
+    api = client(case.manager)
+    response = api.post(
+        BASE,
+        {"owner_id": case.owner.pk, "warehouse_id": case.warehouse.pk, **options},
+        format="json",
+    )
+    assert response.status_code == 201, response.data
+    task = WmsTask.objects.get(pk=response.data["id"])
+    exclude_zero = options.get("exclude_zero_onhand", False)
+    assert task.counttaskextra.scope_payload["exclude_zero_onhand"] is exclude_zero
+    expected_sources = {case.detail.pk} if exclude_zero else {case.detail.pk, zero.pk}
+    assert set(task.lines.values_list("src_id", flat=True)) == expected_sources
+
+    response = api.post(f"{BASE}{task.pk}/release/")
+    assert response.status_code == 200, response.data
+    assert set(task.lines.values_list("src_id", flat=True)) == expected_sources
+
+    if not exclude_zero:
+        line = task.lines.get(src_id=zero.pk)
+        response = api.post(
+            f"{BASE}{task.pk}/record/",
+            {"line_id": line.pk, "qty_counted": "3", "client_seq": "zero-stock-count"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert line.countlineextra.qty_diff == Decimal("3")
 
 
 @pytest.mark.parametrize(
@@ -179,8 +213,13 @@ def test_release_refreshes_snapshot_and_is_idempotent(case):
     assert CountScopeLock.objects.filter(active_task=task, released_at__isnull=True).count() == 1
 
 
-def test_no_stock_after_draft_rejects_release_without_partial_changes(case):
-    task = create(case)
+@pytest.mark.parametrize("legacy_draft", [False, True])
+def test_no_stock_after_draft_rejects_release_without_partial_changes(case, legacy_draft):
+    task = create(case, exclude_zero_onhand=True)
+    if legacy_draft:
+        extra = task.counttaskextra
+        extra.scope_payload.pop("exclude_zero_onhand")
+        extra.save(update_fields=["scope_payload"])
     old_lines = list(task.lines.values_list("pk", flat=True))
     case.detail.onhand_qty = 0
     case.detail.save()

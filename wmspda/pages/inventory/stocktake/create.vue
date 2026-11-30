@@ -12,6 +12,8 @@
       <picker :disabled="!form.warehouse_id || optionsLoading" :range="metadata.owners" range-key="name" @change="chooseOwner"><view class="select">{{ selectedName(metadata.owners, form.owner_id) || '选择货主' }}</view></picker>
       <text class="label">盘点范围 *</text>
       <picker :range="countScopes" range-key="name" @change="chooseScope"><view class="select">{{ countScopes.find(s => s.id === form.scope)?.name }}</view></picker>
+      <CountExcelImport v-if="form.scope === 'EXCEL'" :form="form" @ready="excelSelection = $event"/>
+      <template v-else>
       <text class="label">子仓（可选）</text>
       <picker :range="subwarehouses" range-key="name" @change="chooseSubwarehouse"><view class="select">{{ selectedName(subwarehouses, form.subwarehouse_id) }}</view></picker>
       <template v-if="form.scope === 'ZONE'">
@@ -27,16 +29,18 @@
         <template v-if="form.scope === 'LOC'"><text class="label">或按库位前缀</text><input v-model="form.location_prefix" class="input" placeholder="例如 A-01-" @input="clearSelection"/></template>
       </template>
       <text class="label">批次（可选）</text><input v-model="form.batch_no" class="input" maxlength="100" placeholder="留空包含所有批次"/>
+      </template>
       <view class="switch-row"><text>盲盘</text><switch :checked="form.blind" @change="form.blind = $event.detail.value"/></view>
       <view class="switch-row"><text>排除零库存</text><switch :checked="form.exclude_zero_onhand" @change="form.exclude_zero_onhand = $event.detail.value"/></view>
       <text class="label">复盘阈值（绝对数量）</text><input v-model="form.recount_threshold" class="input" type="digit"/>
       <text class="label">最多生成行数（1–10000）</text><input v-model="form.max_lines" class="input" type="number"/>
       <text class="label">备注</text><textarea v-model="form.task_remark" class="input notes" maxlength="200" placeholder="可选"/>
-      <button class="save" type="primary" :disabled="busy || optionsLoading" @click="save">{{ busy ? '保存中…' : createdTaskId ? '查看已保存草稿' : '保存草稿' }}</button>
+      <button class="save" type="primary" :disabled="busy || optionsLoading || (form.scope === 'EXCEL' && !excelSelection && !createdTaskId)" @click="save">{{ busy ? '保存中…' : createdTaskId ? '查看已保存草稿' : '保存草稿' }}</button>
     </view>
   </view>
 </template>
 <script setup>
+import CountExcelImport from '@/components/CountExcelImport.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { useAuth } from '@/store/auth'
@@ -45,9 +49,9 @@ import { countScopes, countPayload, countError, useCountSession } from '@/utils/
 const auth = useAuth(), session = useCountSession({ api, auth })
 const { manager, error, busy } = session
 const initialLoading = ref(true), optionsLoading = ref(false), localError = ref('')
-const createdTaskId = ref(null)
+const createdTaskId = ref(null), excelSelection = ref(null)
 const metadata = ref({ warehouses: [], owners: [], subwarehouses: [], zones: [] })
-const form = reactive({ warehouse_id: null, owner_id: null, scope: 'ALL', subwarehouse_id: null, zone_type: null, location_id: null, location_prefix: '', product_id: null, batch_no: '', blind: true, exclude_zero_onhand: true, max_lines: '1000', recount_threshold: '0', task_remark: '' })
+const form = reactive({ warehouse_id: null, owner_id: null, scope: 'ALL', subwarehouse_id: null, zone_type: null, location_id: null, location_prefix: '', product_id: null, batch_no: '', blind: true, exclude_zero_onhand: false, max_lines: '1000', recount_threshold: '0', task_remark: '' })
 const choices = ref([]), nextPage = ref(null), search = ref(''), selectedItem = ref(null), searched = ref(false)
 const subwarehouses = computed(() => [{ id: null, name: '全部子仓' }, ...metadata.value.subwarehouses])
 let sequence = 0, visible = false
@@ -88,6 +92,8 @@ async function chooseWarehouse(event) {
 function chooseOwner(event) { form.owner_id = metadata.value.owners[Number(event.detail.value)]?.id; clearChoices(); if (['SKU', 'LOC'].includes(form.scope)) loadChoices(false) }
 function chooseScope(event) {
   form.scope = countScopes[Number(event.detail.value)].id
+  excelSelection.value = null
+  if (form.scope === 'EXCEL') { form.batch_no = ''; form.subwarehouse_id = null }
   form.zone_type = null; form.location_prefix = ''; clearChoices()
   if (['SKU', 'LOC'].includes(form.scope) && form.owner_id) loadChoices(false)
 }
@@ -108,7 +114,8 @@ async function save() {
   }
   localError.value = ''
   try {
-    const result = await session.act('create', countPayload(form))
+    if (form.scope === 'EXCEL' && !excelSelection.value) throw new Error('请先预览并确认货品清单')
+    const result = await session.act('create', { ...countPayload(form), ...(form.scope === 'EXCEL' ? excelSelection.value : {}) })
     if (!result) return
     createdTaskId.value = result.id
     uni.redirectTo({ url: `/pages/inventory/stocktake/detail?task_id=${result.id}${result.truncated ? '&truncated=1' : ''}` })

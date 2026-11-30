@@ -19,7 +19,7 @@ from django.conf import settings as django_settings
 
 from allapp.inventory import services
 from allapp.inventory.models import InventoryDetail, InventorySummary, InventoryTransaction
-from allapp.tasking.models import CountScopeLock, WmsTask
+from allapp.tasking.models import CountScopeLock, WmsTask, WmsTaskLine
 from allapp.tasking.test_count_acceptance import case as count_case_fixture
 from allapp.tasking.test_count_acceptance import detail, operator, release
 from wmsmaster.test_database import validate_test_process, verify_test_database
@@ -31,7 +31,16 @@ case = count_case_fixture
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "scenario",
-    ["closure-390", "closure-1280", "no-difference", "reject-cancel", "expiry", "thousand"],
+    [
+        "closure-390",
+        "closure-1280",
+        "no-difference",
+        "reject-cancel",
+        "release-conflict",
+        "excel",
+        "expiry",
+        "thousand",
+    ],
 )
 def test_real_count_browser(case, live_server, settings, scenario):
     validate_test_process(django_settings.DATABASES["default"])
@@ -53,6 +62,39 @@ def test_real_count_browser(case, live_server, settings, scenario):
         "warehouse": case.warehouse.name,
         "owner": case.owner.name,
     }
+    if scenario == "excel":
+        from openpyxl import Workbook
+
+        from allapp.products.models import Product
+
+        settings.CORS_ALLOWED_ORIGIN_REGEXES = [r"^http://127\.0\.0\.1:[0-9]+$"]
+
+        workbook = Workbook()
+        workbook.active.append(["货主商品编码", "库位编码"])
+        workbook.active.append([case.product.code, case.location.code])
+        workbook.active.append([case.product.code, case.location.code])
+        missing = Product.objects.create(
+            owner=case.owner, code="000123", name="暂无库存记录商品", base_uom=case.uom
+        )
+        workbook.active.append([missing.code])
+        book_path = artifacts / "盘点货品清单.xlsx"
+        workbook.save(book_path)
+        payload["workbook"] = str(book_path)
+    if scenario == "release-conflict":
+        picking = WmsTask.objects.create(
+            owner=case.owner,
+            warehouse=case.warehouse,
+            task_no="PICK-CONFLICT",
+            task_type="PICK",
+            status="RELEASED",
+        )
+        WmsTaskLine.objects.create(
+            task=picking,
+            product=case.product,
+            from_location=case.location,
+            qty_plan=1,
+        )
+        payload.update(conflict_task=picking.task_no, conflict_location=case.location.code)
     if scenario == "expiry":
         case.detail.batch_no = "SAME"
         case.detail.expiry_date = date(2030, 1, 1)
@@ -119,6 +161,14 @@ def test_real_count_browser(case, live_server, settings, scenario):
             assert InventoryTransaction.objects.count() == 1
             assert InventoryTransaction.objects.get().qty_delta == -1
             assert WmsTask.objects.filter(posting_status="POSTED").count() == 1
+            assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
+        elif scenario == "excel":
+            task = WmsTask.objects.get(task_type="COUNT")
+            assert task.assignments.get(finished_at__isnull=True).assignee == worker
+            assert task.counttaskextra.scope_payload["excel_items"] == [[case.product.pk, case.location.pk]]
+            assert task.lines.count() == 1
+        elif scenario == "release-conflict":
+            assert WmsTask.objects.get(task_type="COUNT").status == "DRAFT"
             assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
         elif scenario in ("no-difference", "reject-cancel"):
             assert case.detail.onhand_qty == 5

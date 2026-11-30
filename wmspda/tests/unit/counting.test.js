@@ -29,6 +29,17 @@ describe('PDA count management', () => {
   it.each([{ owner_id: null }, { scope: 'SKU' }, { scope: 'LOC' }, { scope: 'ZONE' }, { max_lines: '0' }, { max_lines: '10001' }, { max_lines: '1.5' }, { recount_threshold: '-1' }])('rejects invalid form %j', change => {
     expect(() => countPayload({ ...draft(), ...change })).toThrow()
   })
+  it.each(['RELEASED', 'DRAFT'])('rechecks a lost release response when the server reports %s', async status => {
+    const session = setup()
+    session.task.value = { id: 9, status: 'DRAFT' }
+    session.api.releaseCountTask.mockRejectedValueOnce({ statusCode: 0 })
+    session.api.countTaskDetail.mockResolvedValueOnce({ id: 9, status })
+    const result = await session.act('release')
+    expect(session.api.countTaskDetail).toHaveBeenCalledWith(9)
+    if (status === 'RELEASED') expect(result.status).toBe(status)
+    else expect(session.error.value).toContain('任务仍待发布')
+    expect(session.api.releaseCountTask).toHaveBeenCalledTimes(1)
+  })
   it('guards manager lists and creation', async () => {
     const s = setup(); s.auth.canManageCount = false
     await s.load({ stage: 'draft' }); await s.act('create', draft())

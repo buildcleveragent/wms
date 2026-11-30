@@ -166,7 +166,7 @@ class CountWizardForm(forms.Form):
     )
     batch_no = forms.CharField(label="批次号", required=False)
     exclude_zero_onhand = forms.BooleanField(
-        label="忽略在库为 0 的明细", required=False, initial=True
+        label="忽略在库为 0 的明细", required=False, initial=False
     )
     max_lines = forms.IntegerField(
         label="最多生成行数", min_value=1, max_value=10000, initial=1000, required=True
@@ -1516,7 +1516,7 @@ class WmsTaskAdmin(admin.ModelAdmin):
                 location_prefix=form.cleaned_data.get("location_prefix"),
                 product_id=getattr(form.cleaned_data.get("product"), "id", None),
                 batch_no=form.cleaned_data.get("batch_no"),
-                exclude_zero_onhand=form.cleaned_data.get("exclude_zero_onhand", True),
+                exclude_zero_onhand=form.cleaned_data["exclude_zero_onhand"],
                 max_lines=form.cleaned_data.get("max_lines") or 1000,
                 blind=form.cleaned_data.get("blind", True),
                 recount_threshold=form.cleaned_data.get("recount_threshold") or 0,

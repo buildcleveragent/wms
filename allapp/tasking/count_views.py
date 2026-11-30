@@ -2,26 +2,35 @@ from __future__ import annotations
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from allapp.accounts.access import AccessScope
 from allapp.core.choices import ZoneType
-from allapp.tasking import counting
+from allapp.tasking import count_excel, counting
 from allapp.tasking.count_options import can_manage_count, count_options, count_scope_details
-from allapp.tasking.count_policy import can_operate_count, hide_count_book
-from allapp.tasking.models import TaskAssignment, WmsTask, WmsTaskLine
+from allapp.tasking.count_policy import (
+    COUNT_WORK_STATUSES,
+    can_operate_count,
+    hide_count_book,
+    visible_count_tasks,
+)
+from allapp.tasking.models import WmsTask, WmsTaskLine
 
 
-class CountTaskCreateSerializer(serializers.Serializer):
+class CountContextSerializer(serializers.Serializer):
     owner_id = serializers.IntegerField(min_value=1)
     warehouse_id = serializers.IntegerField(min_value=1)
+
+
+class CountTaskCreateSerializer(CountContextSerializer):
     scope = serializers.ChoiceField(
-        choices=["ALL", "ZONE", "LOC", "SKU"], default="ALL"
+        choices=["ALL", "ZONE", "LOC", "SKU", "EXCEL"], default="ALL"
     )
     subwarehouse_id = serializers.IntegerField(required=False, allow_null=True)
     zone_type = serializers.ChoiceField(choices=ZoneType.choices, required=False, allow_null=True)
@@ -29,12 +38,14 @@ class CountTaskCreateSerializer(serializers.Serializer):
     location_prefix = serializers.CharField(required=False, allow_blank=True)
     product_id = serializers.IntegerField(required=False, allow_null=True)
     batch_no = serializers.CharField(required=False, allow_blank=True)
-    exclude_zero_onhand = serializers.BooleanField(default=True)
+    exclude_zero_onhand = serializers.BooleanField(default=False)
     max_lines = serializers.IntegerField(default=1000, min_value=1, max_value=10000)
     blind = serializers.BooleanField(default=True)
     recount_threshold = serializers.DecimalField(
         max_digits=14, decimal_places=4, default=0
     )
+    preview_token = serializers.CharField(required=False, max_length=100000)
+    confirm_skip = serializers.BooleanField(default=False)
     task_remark = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
@@ -57,7 +68,7 @@ class CountTaskSerializer(serializers.ModelSerializer):
         source="counttaskextra.round_no", read_only=True
     )
     blind = serializers.BooleanField(source="counttaskextra.blind", read_only=True)
-    scope = serializers.CharField(source="counttaskextra.scope", read_only=True)
+    scope = serializers.SerializerMethodField()
     has_active_assignment = serializers.SerializerMethodField()
     assigned_to_me = serializers.SerializerMethodField()
     can_record = serializers.SerializerMethodField()
@@ -87,6 +98,12 @@ class CountTaskSerializer(serializers.ModelSerializer):
             "released_at",
             "finished_at",
         ]
+
+    def get_scope(self, obj):
+        extra = getattr(obj, "counttaskextra", None)
+        if extra and (extra.scope_payload or {}).get("excel_items"):
+            return "EXCEL"
+        return extra.scope if extra else None
 
     def _active_assignments(self, obj):
         return obj.assignments.filter(finished_at__isnull=True, line__isnull=True)
@@ -202,27 +219,14 @@ class CountTaskViewSet(viewsets.GenericViewSet):
     serializer_class = CountTaskSerializer
 
     def get_queryset(self):
-        qs = WmsTask.objects.filter(task_type=WmsTask.TaskType.COUNT).select_related(
+        qs = visible_count_tasks(self.request.user).select_related(
             "owner", "warehouse", "counttaskextra"
         )
-        qs = AccessScope.for_user(self.request.user).filter_queryset(qs)
-        if not self._manager():
-            active_assignments = TaskAssignment.objects.filter(
-                task_id=OuterRef("pk"), finished_at__isnull=True
-            )
-            own_assignment = active_assignments.filter(assignee=self.request.user)
-            qs = qs.annotate(
-                has_active_assignment=Exists(active_assignments),
-                is_my_assignment=Exists(own_assignment),
-            ).filter(
-                Q(is_my_assignment=True)
-                | Q(status=WmsTask.Status.RELEASED, has_active_assignment=False)
-            )
         stage = self.request.query_params.get("stage") if self.action == "list" else None
         if stage:
             stages = {
                 "draft": Q(status__in=["DRAFT", "READY"]),
-                "work": Q(status__in=["RELEASED", "IN_PROGRESS"]),
+                "work": Q(status__in=COUNT_WORK_STATUSES),
                 "review": Q(status="COMPLETED", review_status="PENDING"),
                 "posting": Q(
                     status="COMPLETED", review_status="APPROVED",
@@ -241,7 +245,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
             qs = qs.filter(status__in=requested)
         elif self.action == "list" and not stage:
             qs = qs.filter(
-                Q(status__in=[WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS])
+                Q(status__in=COUNT_WORK_STATUSES)
                 | Q(
                     status=WmsTask.Status.COMPLETED,
                     review_status=WmsTask.ReviewStatus.PENDING,
@@ -289,22 +293,39 @@ class CountTaskViewSet(viewsets.GenericViewSet):
     def creation_options(self, request):
         return Response(count_options(request.user, request.query_params))
 
-    def create(self, request):
+    def _creation_values(self, request):
         if not self._manager():
-            from rest_framework.exceptions import PermissionDenied
-
             raise PermissionDenied("无盘点创建权限。")
-        serializer = CountTaskCreateSerializer(data=request.data)
+        if self.action == "excel_template":
+            serializer = CountContextSerializer(data=request.query_params)
+        else:
+            serializer = CountTaskCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
-        scope = AccessScope.for_user(request.user)
-        if not scope.allows(values["owner_id"], values["warehouse_id"]):
-            from rest_framework.exceptions import PermissionDenied
-
+        if not AccessScope.for_user(request.user).allows(values["owner_id"], values["warehouse_id"]):
             raise PermissionDenied("盘点范围超出当前用户的数据权限。")
-        task, created, truncated = self._run(
-            counting.create_count_task, created_by=request.user, **values
-        )
+        return values
+
+    @action(methods=["get"], detail=False, url_path="excel-template")
+    def excel_template(self, request):
+        values = self._creation_values(request)
+        return self._run(count_excel.template_response, **values)
+
+    @action(methods=["post"], detail=False, url_path="excel-preview")
+    def excel_preview(self, request):
+        values = self._creation_values(request)
+        result = self._run(count_excel.preview, request.FILES.get("file"), values, request.user)
+        return Response(result)
+
+    def create(self, request):
+        values = self._creation_values(request)
+        if values["scope"] == "EXCEL":
+            create = count_excel.save_draft
+        else:
+            if values.get("preview_token"):
+                raise serializers.ValidationError("导入清单只能用于 Excel 货品清单范围。")
+            create = counting.create_count_task
+        task, created, truncated = self._run(create, created_by=request.user, **values)
         data = CountTaskSerializer(task, context={"request": request}).data
         data.update({"created_lines": created, "truncated": truncated})
         return Response(data, status=status.HTTP_201_CREATED)

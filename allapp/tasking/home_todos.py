@@ -19,6 +19,7 @@ from allapp.outbound.physical_review import pending_reviews, review_pick_queryse
 from allapp.outbound.views import filter_pick_queue
 from allapp.outbound.warehouse_review import scoped_review_orders
 from allapp.outbound.warehouse_review_api import review_stage_orders
+from allapp.tasking.count_policy import COUNT_WORK_STATUSES, can_operate_count, visible_count_tasks
 from allapp.tasking.models import WmsTask
 from allapp.tasking.views_replenishment import (
     _is_manager,
@@ -79,6 +80,8 @@ class HomeTodosView(APIView):
             "review",
             lambda: pending_reviews(review_pick_queryset(WmsTask.objects.all(), user), user),
         )
+        if can_operate_count(user):
+            add("count", lambda: visible_count_tasks(user).filter(status__in=COUNT_WORK_STATUSES))
         if getattr(settings, "REPLENISHMENT_PDA_ENABLED", False) and (
             _is_manager(user, scope) or _is_operator(user, scope)
         ):

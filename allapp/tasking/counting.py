@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -9,7 +10,7 @@ from typing import Optional
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from allapp.baseinfo.models import Owner, OwnerWarehouseBinding
@@ -54,17 +55,20 @@ class CountScopeParams:
     location_prefix: Optional[str] = None
     product_id: Optional[int] = None
     batch_no: Optional[str] = None
-    exclude_zero_onhand: bool = True
+    exclude_zero_onhand: bool = False
     max_lines: int = 1000
     blind: bool = True
     recount_threshold: Decimal = Decimal("0")
     task_remark: str = ""
+    # A product with a null location selects all its eligible inventory locations.
+    excel_items: tuple[tuple[int, int | None], ...] = ()
 
     def payload(self) -> dict:
         return {
             "warehouse_id": self.warehouse_id,
             "owner_id": self.owner_id,
-            "scope": self.scope,
+            "scope": "EXCEL" if self.excel_items else self.scope,
+            **({"excel_items": self.excel_items} if self.excel_items else {}),
             "subwarehouse_id": self.subwarehouse_id,
             "zone_type": self.zone_type,
             "location_id": self.location_id,
@@ -129,7 +133,7 @@ def _validate_params(params: CountScopeParams) -> tuple[Warehouse, Owner]:
         raise ValidationError({"location_id": "按库位盘点必须指定库位或库位前缀。"})
     if params.scope == "ZONE" and params.zone_type is None:
         raise ValidationError({"zone_type": "按库区盘点必须指定库区。"})
-    if params.scope == "SKU" and not params.product_id:
+    if params.scope == "SKU" and not (params.product_id or params.excel_items):
         raise ValidationError({"product_id": "按商品盘点必须指定商品。"})
     if (
         params.product_id
@@ -164,6 +168,22 @@ def _inventory_queryset(params: CountScopeParams):
         location_id__in=location_ids,
         is_active=True,
     )
+    if params.excel_items:
+        products_by_location = defaultdict(set)
+        for product, location in params.excel_items:
+            products_by_location[location].add(product)
+        conditions = Q()
+        for location, products in products_by_location.items():
+            clause = Q(product_id__in=products)
+            if location is not None:
+                clause &= Q(location_id=location)
+            conditions |= clause
+        qs = qs.filter(
+            conditions,
+            product__is_active=True,
+            product__owner_id=params.owner_id,
+            location__is_active=True,
+        )
     if params.product_id:
         qs = qs.filter(product_id=params.product_id)
     if params.batch_no:
@@ -186,7 +206,9 @@ def _params_from_extra(extra: CountTaskExtra) -> CountScopeParams:
         location_id=payload.get("location_id"),
         location_prefix=payload.get("location_prefix") or None,
         product_id=payload.get("product_id"),
+        excel_items=tuple(map(tuple, payload.get("excel_items", ()))),
         batch_no=payload.get("batch_no") or None,
+        # Drafts saved before this option was persisted keep the old default.
         exclude_zero_onhand=payload.get("exclude_zero_onhand", True),
         max_lines=payload.get("max_lines", 1000),
         blind=extra.blind,
@@ -268,6 +290,13 @@ def _rebuild_count_lines(task: WmsTask, params: CountScopeParams) -> tuple[int, 
         raise ValidationError("只有草稿或待发布盘点任务可以刷新范围。")
     details = list(_inventory_queryset(params).select_for_update()[: params.max_lines + 1])
     truncated = len(details) > params.max_lines
+    if params.excel_items:
+        if truncated:
+            raise ValidationError("盘点明细超过最多生成行数，请调整上限或拆分清单。")
+        matched = {(row.product_id, row.location_id) for row in details}
+        matched.update((row.product_id, None) for row in details)
+        if any(item not in matched for item in params.excel_items):
+            raise ValidationError("清单中已有条目失去可盘库存明细，请重新预览并核对清单。")
     details = details[: params.max_lines]
     if not details:
         raise ValidationError("所选范围当前没有可盘库存明细。")
@@ -304,10 +333,11 @@ def create_count_task(*, created_by, **raw) -> tuple[WmsTask, int, bool]:
         location_prefix=raw.get("location_prefix"),
         product_id=raw.get("product_id"),
         batch_no=raw.get("batch_no"),
-        exclude_zero_onhand=raw.get("exclude_zero_onhand", True),
+        exclude_zero_onhand=raw.get("exclude_zero_onhand", False),
         max_lines=int(raw.get("max_lines") or 1000),
         blind=raw.get("blind", True),
         recount_threshold=_q4(raw.get("recount_threshold", 0)),
+        excel_items=tuple(raw.get("excel_items", ())),
         task_remark=(raw.get("task_remark") or "").strip(),
     )
     warehouse, owner = _validate_params(params)
@@ -367,7 +397,11 @@ def _candidate_locks(task: WmsTask, params: CountScopeParams) -> list[dict]:
     product_id = params.product_id if params.scope == "SKU" else None
     batch_no = (params.batch_no or "").strip().upper() if product_id else ""
     rows = []
-    for location_id in _scope_locations(params).values_list("id", flat=True):
+    if params.excel_items:
+        pairs = task.lines.order_by().values_list("from_location_id", "product_id").distinct()
+    else:
+        pairs = ((loc, product_id) for loc in _scope_locations(params).values_list("id", flat=True))
+    for location_id, product_id in pairs:
         key = _lock_key(
             owner_id=task.owner_id,
             warehouse_id=task.warehouse_id,
@@ -408,7 +442,7 @@ def _locks_overlap(existing: CountScopeLock, candidate: dict) -> bool:
     return not existing_batch or not candidate_batch or existing_batch == candidate_batch
 
 
-def _assert_no_inflight_conflicts(task: WmsTask, candidates: list[dict]):
+def _assert_no_inflight_conflicts(task: WmsTask, candidates: list[dict], *, excel=False):
     location_ids = {row["location_id"] for row in candidates}
     qs = (
         WmsTaskLine.objects.filter(
@@ -426,18 +460,24 @@ def _assert_no_inflight_conflicts(task: WmsTask, candidates: list[dict]):
     product_ids = {row["product_id"] for row in candidates if row["product_id"]}
     if product_ids and all(row["product_id"] for row in candidates):
         qs = qs.filter(product_id__in=product_ids)
+    if excel:
+        selected = task.lines.filter(product_id=OuterRef("product_id"))
+        qs = qs.annotate(
+            from_selected=Exists(selected.filter(from_location_id=OuterRef("from_location_id")))
+        )
+        qs = qs.filter(
+            Q(from_selected=True)
+            | Exists(selected.filter(from_location_id=OuterRef("to_location_id")))
+        )
     conflict = (
         qs.select_related("task", "from_location", "to_location").order_by("task_id", "id").first()
     )
     if conflict:
-        conflict_location = (
-            conflict.from_location
-            if conflict.from_location_id in location_ids
-            else conflict.to_location
+        from_selected = (
+            conflict.from_selected if excel else conflict.from_location_id in location_ids
         )
-        raise ValidationError(
-            f"盘点范围与在途任务 {conflict.task.task_no} 冲突，库位 {conflict_location}。"
-        )
+        location = conflict.from_location if from_selected else conflict.to_location
+        raise ValidationError(f"盘点范围与在途任务 {conflict.task.task_no} 冲突，库位 {location}。")
 
 
 @transaction.atomic
@@ -471,14 +511,20 @@ def release_count_task(task_id: int, *, by_user) -> WmsTask:
             warehouse_id=task.warehouse_id, released_at__isnull=True
         )
     )
+    existing_by_location = defaultdict(list)
+    for lock in existing:
+        existing_by_location[lock.location_id].append(lock)
     for row in candidates:
-        conflict = next((lock for lock in existing if _locks_overlap(lock, row)), None)
+        conflict = next(
+            (lock for lock in existing_by_location[row["location_id"]] if _locks_overlap(lock, row)),
+            None,
+        )
         if conflict:
             raise ValidationError(
                 f"盘点范围与任务 {conflict.active_task.task_no} 重叠，"
                 f"冲突库位 {conflict.location}，发布已拒绝。"
             )
-    _assert_no_inflight_conflicts(task, candidates)
+    _assert_no_inflight_conflicts(task, candidates, excel=bool(params.excel_items))
     root_task = extra.root_task or task
     try:
         CountScopeLock.objects.bulk_create(
@@ -624,7 +670,13 @@ def record_count(
 ) -> dict:
     if not (client_seq or "").strip():
         raise ValidationError({"client_seq": "缺少幂等序号。"})
+    # The scan INSERT checks its warehouse FK. Take the warehouse lock before
+    # the task, in the same order as submission, which may post inventory.
+    warehouse_id = WmsTask.objects.filter(pk=task_id).values_list("warehouse_id", flat=True).get()
+    lock_warehouses_for_inventory_write(warehouse_id)
     task = WmsTask.objects.select_for_update().get(pk=task_id, task_type=WmsTask.TaskType.COUNT)
+    if task.warehouse_id != warehouse_id:
+        raise ValidationError("盘点任务仓库在录入期间发生变化，请重试。")
     _assert_operator(task, by_user)
     if task.status not in {WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS}:
         raise ValidationError("盘点任务当前状态不允许录入。")

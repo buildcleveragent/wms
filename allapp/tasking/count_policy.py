@@ -1,6 +1,25 @@
-"""Shared count permissions and blind-count response policy."""
+"""Shared count permissions, task visibility and blind-count response policy."""
 
+from django.db.models import Exists, OuterRef, Q
+
+from allapp.accounts.access import AccessScope
 from allapp.tasking.count_options import can_manage_count
+from allapp.tasking.models import TaskAssignment, WmsTask
+
+COUNT_WORK_STATUSES = (WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS)
+
+
+def visible_count_tasks(user):
+    """Return scoped count tasks visible in the current user's queue."""
+    tasks = AccessScope.for_user(user).filter_queryset(
+        WmsTask.objects.filter(task_type=WmsTask.TaskType.COUNT)
+    )
+    if can_manage_count(user):
+        return tasks
+    active = TaskAssignment.objects.filter(task_id=OuterRef("pk"), finished_at__isnull=True)
+    return tasks.filter(
+        Exists(active.filter(assignee=user)) | (Q(status=WmsTask.Status.RELEASED) & ~Exists(active))
+    )
 
 
 def can_operate_count(user):

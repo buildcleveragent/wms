@@ -267,7 +267,7 @@ class CountProductionClosureTests(TestCase):
         form = CountWizardForm(user=self.manager)
 
         self.assertIn("task_remark", form.fields)
-        self.assertIn("exclude_zero_onhand", form.fields)
+        self.assertIs(form["exclude_zero_onhand"].value(), False)
         self.assertIn("subwarehouse", form.fields)
         self.assertNotIn("lpn", form.fields)
 

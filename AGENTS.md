@@ -8,6 +8,7 @@
 - CI: see `.github/workflows/ci.yml` for lint, tests, coverage, image build, and deploy.
 - Prefer focused changes. Inspect the relevant implementation and existing tests before modifying code.
 - Do not redesign unrelated parts of the repository unless the task explicitly requires it.
+- On PC, display lists and detail records one record per row where space permits, with matching fields aligned in columns. Allow long values to wrap and keep narrow-screen layouts readable.
 
 ## Database Test Execution
 

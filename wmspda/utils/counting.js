@@ -1,5 +1,8 @@
 import { computed, ref, watch } from 'vue'
 
+// Hand the release result to the specific list instance that will resume.
+export const publishedCountByListPage = new WeakMap()
+
 export const countStages = [
   { key: 'work', label: '盘点任务' }, { key: 'draft', label: '草稿/待发布' },
   { key: 'review', label: '待审核' }, { key: 'posting', label: '待过账' },
@@ -7,6 +10,7 @@ export const countStages = [
 export const countScopes = [
   { id: 'ALL', name: '全仓（所选货主）' }, { id: 'ZONE', name: '库区' },
   { id: 'LOC', name: '库位' }, { id: 'SKU', name: '商品' },
+  { id: 'EXCEL', name: 'Excel 货品清单' },
 ]
 export function countStatus(task) {
   if (task.posting_status === 'POSTED') return '已过账'
@@ -128,7 +132,25 @@ export function useCountSession({ api, auth, confirm = async () => true }) {
       if (account !== identity() || seq !== version) return null
       return result
     } catch (err) {
-      if (account === identity() && seq === version) fail(err)
+      if (account !== identity() || seq !== version) return null
+      const status = Number(err?.statusCode || 0)
+      if (action === 'release' && (!status || status === 408 || status >= 500)) {
+        try {
+          const latest = await api.countTaskDetail(id)
+          if (account !== identity() || seq !== version) return null
+          if (['RELEASED', 'IN_PROGRESS', 'COMPLETED'].includes(latest.status)) return latest
+          task.value = latest
+          error.value = ['DRAFT', 'READY'].includes(latest.status)
+            ? `${countError(err)}。任务仍待发布，请重试。`
+            : `任务当前状态：${countStatus(latest)}`
+        } catch (lookupError) {
+          if (account !== identity() || seq !== version) return null
+          fail(lookupError)
+          error.value = `发布结果尚未确认，请刷新任务状态。${error.value}`
+        }
+      } else {
+        fail(err)
+      }
       return null
     } finally { busy.value = false }
   }
