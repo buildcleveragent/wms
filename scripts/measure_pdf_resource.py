@@ -5,17 +5,47 @@ import argparse
 import json
 import os
 import platform
-import resource
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+
+def sample_note(rows=1):
+    """Generate deterministic synthetic report data without a database."""
+    return {
+        "header": {
+            "title": "发运单",
+            "note_no": "PDF-ACCEPTANCE",
+            "owner_name": "验收货主",
+            "customer_name": "测试客户",
+            "customer_addr": "合成测试地址",
+            "remark": '<img src="https://invalid.example/secret">文字不能成为资源',
+            "date": "2026-09-06",
+        },
+        "items": [
+            {
+                "sku_code": f"ROW-{index:04d}",
+                "sku_name": "中文长商品名称" * 5,
+                "spec": "验收规格",
+                "qty": Decimal("2"),
+                "uom": "件",
+                "price": Decimal("9.50"),
+                "amount": Decimal("19.00"),
+                "piece_qty": 1,
+            }
+            for index in range(rows)
+        ],
+        "is_preview": False,
+        "total_amount": Decimal("19.00") * rows,
+        "total_amount_upper": "合成金额",
+    }
 
 
 def worker(rows, output):
+    import resource
+
     os.environ.setdefault("APP_ENV", "test")
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "wmsmaster.settings")
     import django
@@ -26,7 +56,6 @@ def worker(rows, output):
     from django.template.loader import render_to_string
 
     from allapp.reports.pdf_rendering import render_pdf
-    from allapp.reports.test_pdf_acceptance import sample_note
 
     started = time.monotonic()
     html = render_to_string("reports/dispatch_note.html", {"note": sample_note(rows)})
@@ -102,4 +131,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     raise SystemExit(main())

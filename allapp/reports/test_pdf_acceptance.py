@@ -16,6 +16,7 @@ from weasyprint import HTML
 
 from allapp.reports import tests as report_fixtures
 from allapp.reports.pdf_fetcher import OfflineURLFetcher
+from scripts.measure_pdf_resource import sample_note
 
 _offline_url_fetcher = OfflineURLFetcher()
 
@@ -27,37 +28,6 @@ def pdf_text(data):
         ["pdftotext", "-", "-"], input=data, capture_output=True, timeout=20, check=True
     )
     return result.stdout.decode("utf-8")
-
-
-def sample_note(rows=1):
-    """Generate deterministic synthetic report data without a database."""
-    return {
-        "header": {
-            "title": "发运单",
-            "note_no": "PDF-ACCEPTANCE",
-            "owner_name": "验收货主",
-            "customer_name": "测试客户",
-            "customer_addr": "合成测试地址",
-            "remark": '<img src="https://invalid.example/secret">文字不能成为资源',
-            "date": "2026-09-06",
-        },
-        "items": [
-            {
-                "sku_code": f"ROW-{index:04d}",
-                "sku_name": "中文长商品名称" * 5,
-                "spec": "验收规格",
-                "qty": Decimal("2"),
-                "uom": "件",
-                "price": Decimal("9.50"),
-                "amount": Decimal("19.00"),
-                "piece_qty": 1,
-            }
-            for index in range(rows)
-        ],
-        "is_preview": False,
-        "total_amount": Decimal("19.00") * rows,
-        "total_amount_upper": "合成金额",
-    }
 
 
 @pytest.mark.unit
