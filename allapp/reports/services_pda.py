@@ -200,8 +200,7 @@ def _line_owner_map(queryset):
     return {
         row["order__owner_id"]: {
             "owner": row["order__owner_id"],
-            "owner_name": row["order__owner__name"]
-            or f"Owner #{row['order__owner_id']}",
+            "owner_name": row["order__owner__name"] or f"Owner #{row['order__owner_id']}",
             "orders": row["orders"] or 0,
             "lines": row["lines"] or 0,
             "qty": row["qty"] or ZERO_QTY,
@@ -220,9 +219,7 @@ def _owner_rows(*, inbound_transactions, outbound_lines, owner_options):
     rows = []
     for owner_id in owner_ids:
         inbound = inbound_map.get(owner_id, {"orders": 0, "lines": 0, "qty": ZERO_QTY})
-        outbound = outbound_map.get(
-            owner_id, {"orders": 0, "lines": 0, "qty": ZERO_QTY}
-        )
+        outbound = outbound_map.get(owner_id, {"orders": 0, "lines": 0, "qty": ZERO_QTY})
         rows.append(
             {
                 "owner": owner_id,
@@ -312,9 +309,7 @@ def _receive_detail_items(transactions):
             "location",
         ).order_by("-posted_at", "-id")
     )
-    tasks = WmsTask.objects.filter(
-        id__in={row.src_id for row in rows if row.src_id}
-    ).in_bulk()
+    tasks = WmsTask.objects.filter(id__in={row.src_id for row in rows if row.src_id}).in_bulk()
 
     items = []
     for tx in rows:
@@ -442,26 +437,19 @@ def _scope_owner_options(access_scope):
             .distinct()
         )
         owner_ids.update(
-            InventoryTransaction.objects.filter(
-                warehouse_id__in=access_scope.warehouse_ids
-            )
+            InventoryTransaction.objects.filter(warehouse_id__in=access_scope.warehouse_ids)
             .values_list("owner_id", flat=True)
             .distinct()
         )
         owner_ids.update(
-            OutboundOrderLine.objects.filter(
-                order__warehouse_id__in=access_scope.warehouse_ids
-            )
+            OutboundOrderLine.objects.filter(order__warehouse_id__in=access_scope.warehouse_ids)
             .values_list("order__owner_id", flat=True)
             .distinct()
         )
         owners = Owner.objects.filter(id__in=owner_ids)
     else:
         return []
-    return [
-        {"id": owner.id, "name": owner.name}
-        for owner in owners.order_by("name", "id")
-    ]
+    return [{"id": owner.id, "name": owner.name} for owner in owners.order_by("name", "id")]
 
 
 def build_pda_throughput_payload(
@@ -472,9 +460,7 @@ def build_pda_throughput_payload(
         next(iter(access_scope.owner_ids)) if len(access_scope.owner_ids) == 1 else None
     )
     scoped_warehouse_id = warehouse_id or (
-        next(iter(access_scope.warehouse_ids))
-        if len(access_scope.warehouse_ids) == 1
-        else None
+        next(iter(access_scope.warehouse_ids)) if len(access_scope.warehouse_ids) == 1 else None
     )
     filters = OperationFilters(
         start_date=start_date,
@@ -517,8 +503,10 @@ def build_pda_throughput_payload(
             day = day_buckets.setdefault(
                 day_key,
                 {
-                    "inbound_orders": set(), "inbound_lines": 0,
-                    "outbound_orders": set(), "outbound_lines": 0,
+                    "inbound_orders": set(),
+                    "inbound_lines": 0,
+                    "outbound_orders": set(),
+                    "outbound_lines": 0,
                 },
             )
             if key:
@@ -541,7 +529,10 @@ def build_pda_throughput_payload(
             }
         )
     by_owner.sort(
-        key=lambda row: (-(Decimal(row["inbound_qty"]) + Decimal(row["outbound_qty"])), row["owner_name"])
+        key=lambda row: (
+            -(Decimal(row["inbound_qty"]) + Decimal(row["outbound_qty"])),
+            row["owner_name"],
+        )
     )
     days = []
     for trend in operations["trend"]:
@@ -551,14 +542,10 @@ def build_pda_throughput_payload(
                 "date": trend["date"],
                 "inbound_orders": len(day.get("inbound_orders", set())),
                 "inbound_lines": day.get("inbound_lines", 0),
-                "inbound_qty": _decimal_to_text(
-                    Decimal(trend.get("inbound_qty", "0"))
-                ),
+                "inbound_qty": _decimal_to_text(Decimal(trend.get("inbound_qty", "0"))),
                 "outbound_orders": len(day.get("outbound_orders", set())),
                 "outbound_lines": day.get("outbound_lines", 0),
-                "outbound_qty": _decimal_to_text(
-                    Decimal(trend.get("outbound_qty", "0"))
-                ),
+                "outbound_qty": _decimal_to_text(Decimal(trend.get("outbound_qty", "0"))),
             }
         )
 
@@ -574,14 +561,10 @@ def build_pda_throughput_payload(
         "summary": {
             "inbound_orders": operations["summary"]["inbound"]["orders"],
             "inbound_lines": operations["summary"]["inbound"]["lines"],
-            "inbound_qty": _decimal_to_text(
-                Decimal(operations["summary"]["inbound"]["qty"])
-            ),
+            "inbound_qty": _decimal_to_text(Decimal(operations["summary"]["inbound"]["qty"])),
             "outbound_orders": operations["summary"]["outbound"]["orders"],
             "outbound_lines": operations["summary"]["outbound"]["lines"],
-            "outbound_qty": _decimal_to_text(
-                Decimal(operations["summary"]["outbound"]["qty"])
-            ),
+            "outbound_qty": _decimal_to_text(Decimal(operations["summary"]["outbound"]["qty"])),
         },
         "owner_options": owner_options,
         "by_owner": by_owner,
@@ -605,9 +588,7 @@ def build_pda_throughput_detail_payload(
         next(iter(access_scope.owner_ids)) if len(access_scope.owner_ids) == 1 else None
     )
     scoped_warehouse_id = warehouse_id or (
-        next(iter(access_scope.warehouse_ids))
-        if len(access_scope.warehouse_ids) == 1
-        else None
+        next(iter(access_scope.warehouse_ids)) if len(access_scope.warehouse_ids) == 1 else None
     )
     filters = OperationFilters(
         start_date=start_date,
@@ -618,15 +599,9 @@ def build_pda_throughput_detail_payload(
         warehouse_id=scoped_warehouse_id,
     )
     rows = build_operations_detail_rows(user=user, filters=filters)
-    tasks = WmsTask.objects.in_bulk(
-        {row["task_id"] for row in rows if row.get("task_id")}
-    )
+    tasks = WmsTask.objects.in_bulk({row["task_id"] for row in rows if row.get("task_id")})
     outbound_orders = OutboundOrder.objects.select_related("customer").in_bulk(
-        {
-            row["order_id"]
-            for row in rows
-            if row["direction"] == "outbound" and row.get("order_id")
-        }
+        {row["order_id"] for row in rows if row["direction"] == "outbound" and row.get("order_id")}
     )
     owner_map = {}
     items = []
@@ -654,7 +629,10 @@ def build_pda_throughput_detail_payload(
         outbound_order = outbound_orders.get(row.get("order_id"))
         items.append(
             {
-                "id": f"{direction}-{row.get('task_id') or row.get('order_id')}-{row['product']['id']}",
+                "id": (
+                    f"{direction}-{row.get('task_id') or row.get('order_id')}"
+                    f"-{row['product']['id']}"
+                ),
                 "kind": direction,
                 "kind_label": "收货" if direction == "inbound" else "发运",
                 "source_type": source_type,

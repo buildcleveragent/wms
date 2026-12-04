@@ -149,6 +149,25 @@ describe('count acceptance boundaries and session recovery', () => {
     expect(s.canSubmit.value).toBe(false)
     s.dispose()
   })
+  it('keeps a newer edit when the previous save is acknowledged', async () => {
+    const s = setup()
+    s.task.value = { id: 8, status: 'IN_PROGRESS', can_record: true }
+    s.lines.value = [{ id: 7, _qty: '5', count_status: 'COUNTED', qty_counted: '4.0000' }]
+    const line = s.lines.value[0]
+    let acknowledge
+    s.api.recordCount.mockImplementationOnce(() => new Promise(resolve => { acknowledge = resolve }))
+    const saving = s.saveLine(line, '', () => 'save-five')
+    line._qty = '4'
+    acknowledge({ qty_counted: '5.0000' })
+    await saving
+    expect(line._qty).toBe('4')
+    expect(s.canSubmit.value).toBe(false)
+    s.api.recordCount.mockResolvedValueOnce({ qty_counted: '4.0000' })
+    await s.saveLine(line, '', () => 'save-four')
+    expect(s.api.recordCount.mock.lastCall[1]).toMatchObject({ qty_counted: '4', client_seq: 'save-four' })
+    expect(s.canSubmit.value).toBe(true)
+    s.dispose()
+  })
   it.each([['0', '0.0000', false], ['0005.1200', '5.12', false], ['', '0', true], ['0.0001', '0', true]])(
     'detects unsaved input %s against %s', (value, saved, expected) => {
       expect(hasUnsavedCounts([{ count_status: 'COUNTED', _qty: value, qty_counted: saved }])).toBe(expected)

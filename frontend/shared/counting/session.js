@@ -46,7 +46,7 @@ export function useCountSession({ api, auth, confirm = async () => true }) {
       if (seq === version) loading.value = false
     }
   }
-  async function act(action, payload, message) {
+  async function act(action, payload, message, onSuccess) {
     if (busy.value || loading.value || denied.value) return null
     const managed = ['create', 'release', 'cancel', 'approve', 'reject', 'post'].includes(action)
     if (managed && !manager.value) { error.value = '无盘点管理权限'; return null }
@@ -59,6 +59,7 @@ export function useCountSession({ api, auth, confirm = async () => true }) {
       const methods = { create: 'createCountTask', release: 'releaseCountTask', cancel: 'cancelCountTask', approve: 'approveCountTask', reject: 'rejectCountTask', post: 'postCountTask', claim: 'claimCountTask', submit: 'submitCountTask', record: 'recordCount' }
       const result = action === 'create' ? await api[methods[action]](payload) : await api[methods[action]](id, payload)
       if (account !== identity() || seq !== version) return null
+      onSuccess?.(result)
       return result
     } catch (err) {
       if (account !== identity() || seq !== version) return null
@@ -102,15 +103,16 @@ export function useCountSession({ api, auth, confirm = async () => true }) {
         line_id: line.id, qty_counted: quantity, client_seq: createId(), barcode,
       }
     }
-    const result = await act('record', line._pendingRecord)
-    if (!result) return false
-    line.qty_counted = result.qty_counted
-    line._qty = result.qty_counted
-    line.count_status = 'COUNTED'
-    if (line.qty_diff !== undefined) line.qty_diff = result.qty_diff
-    line._pendingRecord = null
-    task.value.status = 'IN_PROGRESS'
-    return true
+    const result = await act('record', line._pendingRecord, null, saved => {
+      line.qty_counted = saved.qty_counted
+      // A late acknowledgement cannot replace an edit made after this request.
+      if (String(line._qty) === quantity) line._qty = saved.qty_counted
+      line.count_status = 'COUNTED'
+      if (line.qty_diff !== undefined) line.qty_diff = saved.qty_diff
+      line._pendingRecord = null
+      task.value.status = 'IN_PROGRESS'
+    })
+    return Boolean(result)
   }
 
   async function submit(message) {

@@ -63,7 +63,14 @@ def test_pda_recovers_committed_partial_return_after_restart(live_server, settin
         items.append({"product_id": fixture.product.pk, "qty": "2.000", "price": "9.0000"})
         after_sale[fixture.product.pk] = 8  # fixture starts with 10 pieces
     if basket in ("gift", "mixed"):
-        items.append({"product_id": fixture.other_product.pk, "qty": "2.000", "price": "0.0000"})
+        items.append(
+            {
+                "product_id": fixture.other_product.pk,
+                "qty": "2.000",
+                "price": "0.0000",
+                "is_gift": True,
+            }
+        )
         after_sale[fixture.other_product.pk] = 6  # fixture starts with 8 pieces
     refund_amount = Decimal("0.00") if basket == "gift" else Decimal("9.00")
     checkout = fixture.client.post(

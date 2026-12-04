@@ -29,6 +29,7 @@
   - _default_metric_payload / _auto_metric_types：调度入口与类型过滤
   - _store_generated_metric：指标持久化，含竞态恢复与手工值保护
 """
+
 import importlib
 from decimal import Decimal
 from typing import Dict, Optional
@@ -52,7 +53,6 @@ from allapp.billing.models import BillingMetricDaily
 from allapp.outbound.models import OutboundOrderLine
 
 from ._common import AUTO_METRIC_SOURCE_PREFIX, _q, logger
-
 
 # ======================== 指标解析器插件机制 ======================== #
 # 允许业务方通过 Django settings 注入自定义的指标计算函数，
@@ -144,9 +144,7 @@ def _normalize_metric_payload(
             source = default_source
             note = default_note
         else:
-            raise ValueError(
-                f"Unsupported metric payload tuple for {metric_type}: {payload!r}"
-            )
+            raise ValueError(f"Unsupported metric payload tuple for {metric_type}: {payload!r}")
     else:
         # 裸标量（int、float、Decimal 等），直接使用默认的 source 和 note
         value = payload
@@ -179,10 +177,7 @@ def _inventory_rows_source_quality(rows) -> str:
         InventorySnapshotDaily.Source.BOOTSTRAP_DETAIL,
         InventorySnapshotDaily.Source.TX_ROLLFORWARD_APPROX,
     }
-    if any(
-        getattr(row, "snapshot_source", "") in approximate_sources
-        for row in (rows or [])
-    ):
+    if any(getattr(row, "snapshot_source", "") in approximate_sources for row in (rows or [])):
         return SourceQuality.APPROXIMATE
     return SourceQuality.VERIFIED
 
@@ -284,9 +279,11 @@ def _pilot_inventory_rows(owner_id, warehouse_id, service_date):
     from allapp.inventory.snapshot_services import _build_bootstrap_payloads
 
     tenant = dict(owner_id=owner_id, warehouse_id=warehouse_id)
-    header = InventoryDailyClose.objects.filter(**tenant, business_date=service_date).only(
-        "sealed_at"
-    ).first()
+    header = (
+        InventoryDailyClose.objects.filter(**tenant, business_date=service_date)
+        .only("sealed_at")
+        .first()
+    )
     if not header and not pilot_covers_date(owner_id, warehouse_id, service_date):
         return None
     rows = _snapshot_inventory_metric_rows(owner_id, warehouse_id, service_date)
@@ -346,7 +343,8 @@ def _ensure_inventory_snapshot_for_date(owner_id, warehouse_id, service_date):
             return summary
 
         logger.warning(
-            "No rollforward snapshot rows for %s (owner=%s, warehouse=%s), falling back to bootstrap mode",
+            "No rollforward snapshot rows for %s (owner=%s, "
+            "warehouse=%s), falling back to bootstrap mode",
             service_date,
             owner_id,
             warehouse_id,
@@ -437,9 +435,7 @@ def _inventory_metric_rows(owner_id, warehouse_id, service_date):
     return _current_inventory_metric_rows(owner_id, warehouse_id)
 
 
-def _resolve_product_unit_volume(
-    product, cache: Dict[int, Optional[Decimal]]
-) -> Optional[Decimal]:
+def _resolve_product_unit_volume(product, cache: Dict[int, Optional[Decimal]]) -> Optional[Decimal]:
     """
     解析单个商品的单位体积（m³/基本单位），并写入内存缓存。
 
@@ -466,11 +462,7 @@ def _resolve_product_unit_volume(
         return cache[product.id]
 
     # 优先使用商品主档中的 volume 字段
-    unit_volume = (
-        Decimal(product.volume)
-        if getattr(product, "volume", None) is not None
-        else None
-    )
+    unit_volume = Decimal(product.volume) if getattr(product, "volume", None) is not None else None
     if unit_volume is None:
         # 回退：从已排序的包装规格中取第一条有效记录推算单位体积
         for pkg in product.packages.all():
@@ -488,9 +480,7 @@ def _resolve_product_unit_volume(
 # ======================== 四种指标计算函数 ======================== #
 
 
-def _build_pallet_metric(
-    owner_id, warehouse_id, service_date, *, inventory_rows=None, **kwargs
-):
+def _build_pallet_metric(owner_id, warehouse_id, service_date, *, inventory_rows=None, **kwargs):
     """
     计算 PALLET 指标：当日占用的不重复库位数。
 
@@ -522,9 +512,7 @@ def _build_pallet_metric(
         if inventory_rows is not None
         else _inventory_metric_rows(owner_id, warehouse_id, service_date)
     )
-    occupied_locations = {
-        row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0
-    }
+    occupied_locations = {row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0}
     use_snapshot = _inventory_rows_use_snapshot(service_date, rows)
     return {
         "value": Decimal(len(occupied_locations)),
@@ -538,9 +526,7 @@ def _build_pallet_metric(
     }
 
 
-def _build_cbm_metric(
-    owner_id, warehouse_id, service_date, *, inventory_rows=None, **kwargs
-):
+def _build_cbm_metric(owner_id, warehouse_id, service_date, *, inventory_rows=None, **kwargs):
     """
     计算 CBM 指标：当日库存总体积（立方米）。
 
@@ -621,13 +607,9 @@ def _build_cbm_metric(
 
     notes = ["Sum(onhand_qty * unit_volume_m3)."]
     if package_fallback_hits:
-        notes.append(
-            f"{package_fallback_hits} detail rows used package-level volume fallback."
-        )
+        notes.append(f"{package_fallback_hits} detail rows used package-level volume fallback.")
     if missing_product_ids:
-        notes.append(
-            f"{len(missing_product_ids)} products missing volume and were skipped."
-        )
+        notes.append(f"{len(missing_product_ids)} products missing volume and were skipped.")
 
     return {
         "value": total,
@@ -694,9 +676,7 @@ def _build_area_metric(
     )
     if _inventory_rows_use_snapshot(service_date, rows):
         # 路径 A：历史快照路径
-        occupied_locations = {
-            row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0
-        }
+        occupied_locations = {row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0}
         location_areas = {}  # {location_id: Decimal(area_m2)} 去重存储
         missing_area_locations = set()  # 缺失面积快照的库位集合
 
@@ -707,9 +687,7 @@ def _build_area_metric(
                 missing_area_locations.add(row.location_id)
                 continue
             # setdefault 保证同一库位面积只被记录一次，避免重复累加
-            location_areas.setdefault(
-                row.location_id, Decimal(row.location_area_m2_snapshot)
-            )
+            location_areas.setdefault(row.location_id, Decimal(row.location_area_m2_snapshot))
 
         if location_areas:
             # 有有效面积数据，求和返回
@@ -733,7 +711,10 @@ def _build_area_metric(
         return {
             "value": Decimal(len(occupied_locations)),
             "source": f"{AUTO_METRIC_SOURCE_PREFIX}AREA_FALLBACK_LOC_COUNT",
-            "note": "No snapshot location area data found; using occupied location count as area proxy.",
+            "note": (
+                "No snapshot location area data found; "
+                "using occupied location count as area proxy."
+            ),
             "source_quality": _inventory_rows_source_quality(rows),
         }
 
@@ -752,9 +733,7 @@ def _build_area_metric(
         return None  # 无面积主数据，不回退，跳过本指标
 
     # 路径 B-fallback：以占用库位数代替面积（适用于尚未配置面积主数据的仓库）
-    occupied_locations = {
-        row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0
-    }
+    occupied_locations = {row.location_id for row in rows if Decimal(row.onhand_qty or 0) > 0}
     return {
         "value": Decimal(len(occupied_locations)),
         "source": f"{AUTO_METRIC_SOURCE_PREFIX}AREA_FALLBACK_LOC_COUNT",
@@ -813,9 +792,7 @@ def _build_order_amount_metric(owner_id, warehouse_id, service_date, **kwargs):
         order__submit_status="SUBMITTED",
         order__is_deleted=False,
         is_deleted=False,
-    ).exclude(order__approval_status="CANCELLED").aggregate(
-        total=Sum(line_amount_expr)
-    )[
+    ).exclude(order__approval_status="CANCELLED").aggregate(total=Sum(line_amount_expr))[
         "total"
     ] or Decimal(
         "0.00"
@@ -824,16 +801,17 @@ def _build_order_amount_metric(owner_id, warehouse_id, service_date, **kwargs):
     return {
         "value": total,
         "source": f"{AUTO_METRIC_SOURCE_PREFIX}OUTBOUND_ORDER_AMOUNT",
-        "note": "Sum(final_line_amount) with fallback to base_qty * base_price for submitted outbound lines, excluding cancelled orders.",
+        "note": (
+            "Sum(final_line_amount) with fallback to base_qty * base_price "
+            "for submitted outbound lines, excluding cancelled orders."
+        ),
     }
 
 
 # ======================== 调度入口与类型过滤 ======================== #
 
 
-def _default_metric_payload(
-    metric_type: str, owner_id, warehouse_id, service_date, **kwargs
-):
+def _default_metric_payload(metric_type: str, owner_id, warehouse_id, service_date, **kwargs):
     """
     统一调度入口：根据 metric_type 调用对应的指标构建函数。
 
@@ -875,9 +853,7 @@ def _default_metric_payload(
     if metric_type == MetricType.AREA_M2:
         return _build_area_metric(owner_id, warehouse_id, service_date, **kwargs)
     if metric_type == MetricType.ORDER_AMT:
-        return _build_order_amount_metric(
-            owner_id, warehouse_id, service_date, **kwargs
-        )
+        return _build_order_amount_metric(owner_id, warehouse_id, service_date, **kwargs)
     return None  # 未识别的指标类型，由调用方决定如何处理
 
 
@@ -1048,9 +1024,7 @@ def _store_generated_metric(
     }
 
     # 步骤 1：加锁查询已有记录，防止并发 UPDATE 覆盖
-    existing = (
-        BillingMetricDaily.objects.select_for_update().filter(**metric_filter).first()
-    )
+    existing = BillingMetricDaily.objects.select_for_update().filter(**metric_filter).first()
 
     # 步骤 2：保护手工录入值（非自动 + 不允许强制覆盖）
     if existing and not overwrite and not _is_auto_metric_row(existing):

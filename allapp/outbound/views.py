@@ -54,6 +54,7 @@ from allapp.inventory.locking import (
 from allapp.inventory.models import PostingJournal
 from allapp.inventory.sale_eligibility import sale_layers
 from allapp.outbound import services as outbound_services
+from allapp.outbound.amounts import line_amount as calculate_line_amount
 from allapp.outbound.assisted_history import (
     assisted_history_queryset,
 )
@@ -83,7 +84,6 @@ from allapp.outbound.drop_ship_import import (
     import_drop_ship_workbook,
 )
 from allapp.outbound.enums import PricingStatus
-from allapp.outbound.amounts import line_amount as calculate_line_amount
 from allapp.outbound.models import OutboundOrderLine
 from allapp.outbound.ownership import transfer_for_order, transfer_summary
 from allapp.outbound.serializers import (
@@ -581,14 +581,23 @@ class ProductViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             )
         if scope.single_owner_id and warehouse_ids is not None and len(warehouse_ids) == 1:
             from .reorder import product_facts
+
             current = product_facts(
-                scope.single_owner_id, next(iter(warehouse_ids)), [row["id"] for row in data],
+                scope.single_owner_id,
+                next(iter(warehouse_ids)),
+                [row["id"] for row in data],
                 request=request,
             )
             for row in data:
                 fact = current.get(row["id"])
                 if fact:
-                    for field in ("base_uom_id", "catalog_version", "can_add", "issues", "available"):
+                    for field in (
+                        "base_uom_id",
+                        "catalog_version",
+                        "can_add",
+                        "issues",
+                        "available",
+                    ):
                         row[field] = fact[field]
         if UserRoleScope.Role.OWNER_FINANCE in scope.roles:
             for row in data:
@@ -1409,7 +1418,9 @@ class OutboundOrderViewSet(
             )
             .prefetch_related(Prefetch("lines", queryset=line_qs))
             .annotate(
-                owner_pos_link=Exists(PosSaleOrder.objects.filter(outbound_order_id=OuterRef("pk"))),
+                owner_pos_link=Exists(
+                    PosSaleOrder.objects.filter(outbound_order_id=OuterRef("pk"))
+                ),
                 owner_pos_line=Exists(
                     PosSaleLine.objects.filter(outbound_order_line__order_id=OuterRef("pk"))
                 ),
@@ -1658,9 +1669,12 @@ class OutboundOrderViewSet(
         order.updated_by = request.user
         # Legacy headers can have a stale counter. Deleted revisions still
         # occupy their original line numbers, so allocate beyond all revisions.
-        last_line_no = OutboundOrderLine.all_objects.filter(order=order).aggregate(
-            highest=Max("line_no")
-        )["highest"] or 0
+        last_line_no = (
+            OutboundOrderLine.all_objects.filter(order=order).aggregate(highest=Max("line_no"))[
+                "highest"
+            ]
+            or 0
+        )
         order.next_line_no = max(order.next_line_no or 10, (last_line_no // 10 + 1) * 10)
         order.save(
             update_fields=[
@@ -1695,9 +1709,9 @@ class OutboundOrderViewSet(
         for index, item in enumerate(validated["items"]):
             try:
                 if item.get("unit_unverified"):
-                    raise DjangoValidationError({
-                        "base_uom": "历史单位未记录，请重新选品并确认数量后保存。"
-                    })
+                    raise DjangoValidationError(
+                        {"base_uom": "历史单位未记录，请重新选品并确认数量后保存。"}
+                    )
                 source = identity_sources.get(item.get("line_key"))
                 snapshot = (
                     dict(source.product_snapshot)
@@ -1962,9 +1976,10 @@ class OutboundOrderViewSet(
                 .first()
                 or {}
             )
-            if (
-                metadata.get("creation_fingerprint", existing.idempotency_fingerprint) != fingerprint
-                or metadata.get("created_as_draft", False) != (self.action == "drafts")
+            if metadata.get(
+                "creation_fingerprint", existing.idempotency_fingerprint
+            ) != fingerprint or metadata.get("created_as_draft", False) != (
+                self.action == "drafts"
             ):
                 raise StandardOrderIdempotencyConflict()
         return existing
@@ -1972,6 +1987,7 @@ class OutboundOrderViewSet(
     @transaction.atomic
     def _persist_standard_order(self, *, serializer, request, key, fingerprint):
         from allapp.inventory.locking import lock_warehouses_for_inventory_write
+
         from .reorder import validate_order_context, validate_submission
 
         owner_id = serializer.validated_data["owner_id__from_user"]
@@ -2110,7 +2126,8 @@ class OutboundOrderViewSet(
             request,
             replayed=getattr(order, "_owner_replayed", False),
             http_status=(
-                status.HTTP_200_OK if getattr(order, "_owner_replayed", False)
+                status.HTTP_200_OK
+                if getattr(order, "_owner_replayed", False)
                 else status.HTTP_201_CREATED
             ),
         )
@@ -2134,15 +2151,19 @@ class OutboundOrderViewSet(
             raise StaleOrderEdit(order.updated_at)
         key = (
             self._standard_order_idempotency_key(request)
-            if request.headers.get("Idempotency-Key") else None
+            if request.headers.get("Idempotency-Key")
+            else None
         )
         fingerprint = hashlib.sha256(
             json.dumps(request.data, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
         if key:
             completed = AuditEvent.objects.filter(
-                action="outbound.order.submit", object_type="outbound.outboundorder",
-                object_id=str(order.pk), actor=request.user, succeeded=True,
+                action="outbound.order.submit",
+                object_type="outbound.outboundorder",
+                object_id=str(order.pk),
+                actor=request.user,
+                succeeded=True,
                 metadata__submit_request_key=key,
             ).first()
             if completed:
@@ -2166,6 +2187,7 @@ class OutboundOrderViewSet(
             validation_items = None
             if "items" in request.data:
                 from .serializers import OutboundOrderLineCreateSerializer
+
                 inputs = OutboundOrderLineCreateSerializer(data=request.data["items"], many=True)
                 inputs.is_valid(raise_exception=True)
                 validation_items = inputs.validated_data
@@ -2186,9 +2208,14 @@ class OutboundOrderViewSet(
                 "submit_status": order.submit_status,
                 "approval_status": order.approval_status,
             },
-            metadata={
-                "submit_request_key": key, "submit_fingerprint": fingerprint,
-            } if key else {},
+            metadata=(
+                {
+                    "submit_request_key": key,
+                    "submit_fingerprint": fingerprint,
+                }
+                if key
+                else {}
+            ),
         )
         return Response(OutboundOrderReadSerializer(order, context={"request": request}).data)
 
@@ -2270,7 +2297,9 @@ class OutboundOrderViewSet(
         )
         expected = None
         if "expected_updated_at" in request.data:
-            expected = serializers.DateTimeField().run_validation(request.data["expected_updated_at"])
+            expected = serializers.DateTimeField().run_validation(
+                request.data["expected_updated_at"]
+            )
         before = {"approval_status": order.approval_status}
         try:
             order, task = outbound_services.confirm_warehouse_order(
@@ -2786,7 +2815,6 @@ class PickTaskViewSet(viewsets.ReadOnlyModelViewSet):
             review_quantity_totals,
             review_summary,
         )
-
         from .print_documents import completed_documents, document_queryset
 
         qs = WmsTask.objects.select_related("owner", "warehouse", "picked_by")

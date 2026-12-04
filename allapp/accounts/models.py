@@ -9,16 +9,28 @@ from allapp.core.models import BaseModel
 
 class User(AbstractUser):
     phone = models.CharField(
-        "手机号", max_length=20, blank=True, null=True, db_index=True,
-        validators=[RegexValidator(r'^\+?\d{7,20}$', '手机号格式不正确')],
+        "手机号",
+        max_length=20,
+        blank=True,
+        null=True,
+        db_index=True,
+        validators=[RegexValidator(r"^\+?\d{7,20}$", "手机号格式不正确")],
         # help_text="可选，支持+前缀，7-20位数字。注意：当 owner 为 NULL 时，允许相同手机号重复。"
     )
     # 建议：明确语义，考虑改名为 display_name；或仅使用 first_name/last_name
     # username = models.CharField("用户名", max_length=50, blank=True, null=True)
     name = models.CharField("姓名", max_length=50, blank=True, null=True)
-    email= models.EmailField("电子邮件", max_length=100, blank=True, null=True)
-    owner = models.ForeignKey("baseinfo.Owner", verbose_name="所属货主", null=True, blank=True, on_delete=models.PROTECT)
-    warehouse = models.ForeignKey("locations.Warehouse", verbose_name="所属大仓",null=True, blank=True, on_delete=models.PROTECT)
+    email = models.EmailField("电子邮件", max_length=100, blank=True, null=True)
+    owner = models.ForeignKey(
+        "baseinfo.Owner", verbose_name="所属货主", null=True, blank=True, on_delete=models.PROTECT
+    )
+    warehouse = models.ForeignKey(
+        "locations.Warehouse",
+        verbose_name="所属大仓",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
 
     remark = models.CharField("备注", max_length=200, blank=True, null=True)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
@@ -188,10 +200,14 @@ class UserRoleScope(models.Model):
             errors["role"] = "未知角色。"
 
         if self.is_active and self.user_id:
-            other_active = type(self).objects.filter(
-                user_id=self.user_id,
-                is_active=True,
-            ).exclude(pk=self.pk)
+            other_active = (
+                type(self)
+                .objects.filter(
+                    user_id=self.user_id,
+                    is_active=True,
+                )
+                .exclude(pk=self.pk)
+            )
             conflicting_roles = other_active.exclude(role=self.role)
             if conflicting_roles.exists():
                 errors["role"] = "同一用户不能同时启用多个业务角色。"
@@ -209,6 +225,7 @@ class UserRoleScope(models.Model):
         target = self.warehouse if self.warehouse_id else self.owner
         return f"{self.user} / {self.get_role_display()} / {target}"
 
+
 # ========= 上机/操作日志 =========
 class SystemLog(BaseModel):
     LOG_TYPE_CHOICES = [
@@ -223,18 +240,25 @@ class SystemLog(BaseModel):
     ]
 
     occurred_at = models.DateTimeField("操作日期", db_index=True)
-    username = models.CharField("登陆用户名", max_length=150, db_index=True)  # 与 AbstractUser.username 对齐
+    username = models.CharField(
+        "登陆用户名", max_length=150, db_index=True
+    )  # 与 AbstractUser.username 对齐
     real_name = models.CharField("姓名", max_length=60, blank=True, null=True)
     log_type = models.CharField(
-        "日志类型", max_length=10,
-        choices=LOG_TYPE_CHOICES, default="OTHER", db_index=True
+        "日志类型", max_length=10, choices=LOG_TYPE_CHOICES, default="OTHER", db_index=True
     )
     module = models.CharField("系统模块", max_length=80, blank=True, null=True)
     content = models.TextField("操作内容", blank=True, null=True)
     computer_name = models.CharField("计算机名", max_length=80, blank=True, null=True)
     ip_address = models.GenericIPAddressField("IP", blank=True, null=True)
-    owner = models.ForeignKey("baseinfo.Owner", verbose_name="货主", on_delete=models.PROTECT, blank=True, null=True,
-                              related_name="system_logs")
+    owner = models.ForeignKey(
+        "baseinfo.Owner",
+        verbose_name="货主",
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="system_logs",
+    )
     motherboard_sn = models.CharField("主板序列号", max_length=80, blank=True, null=True)
     hdd_sn = models.CharField("硬盘序列号", max_length=80, blank=True, null=True)
 
@@ -242,9 +266,13 @@ class SystemLog(BaseModel):
         verbose_name = "上机日志"
         verbose_name_plural = "上机日志"
         indexes = [
-            models.Index(fields=["occurred_at", "username", "log_type"], name="idx_log_time_user_type"),
+            models.Index(
+                fields=["occurred_at", "username", "log_type"], name="idx_log_time_user_type"
+            ),
             models.Index(fields=["module"], name="idx_log_module"),
-            models.Index(fields=["owner", "occurred_at"], name="idx_log_owner_time"),  # 多租户+时间检索
+            models.Index(
+                fields=["owner", "occurred_at"], name="idx_log_owner_time"
+            ),  # 多租户+时间检索
         ]
         ordering = ["-occurred_at", "-id"]
 
@@ -268,8 +296,11 @@ class SystemLog(BaseModel):
 
     def __str__(self):
         # 这里展示操作时间、用户名和日志类型，方便开发者查看
-        content_snippet = self.content[:30] if self.content else ''
-        return f"{self.occurred_at:%Y-%m-%d %H:%M:%S} {self.username} {self.log_type} {content_snippet}"
+        content_snippet = self.content[:30] if self.content else ""
+        return (
+            f"{self.occurred_at:%Y-%m-%d %H:%M:%S} "
+            f"{self.username} {self.log_type} {content_snippet}"
+        )
 
     def save(self, *args, **kwargs):
         """保存前清洗数据"""
@@ -305,9 +336,7 @@ class AuditEvent(models.Model):
     module = models.CharField(max_length=80, db_index=True)
     object_type = models.CharField(max_length=100, blank=True, default="")
     object_id = models.CharField(max_length=80, blank=True, default="")
-    owner = models.ForeignKey(
-        "baseinfo.Owner", on_delete=models.PROTECT, null=True, blank=True
-    )
+    owner = models.ForeignKey("baseinfo.Owner", on_delete=models.PROTECT, null=True, blank=True)
     warehouse = models.ForeignKey(
         "locations.Warehouse", on_delete=models.PROTECT, null=True, blank=True
     )
@@ -328,7 +357,9 @@ class AuditEvent(models.Model):
         verbose_name_plural = "不可变审计事件"
         ordering = ("-occurred_at", "-id")
         indexes = [
-            models.Index(fields=("module", "action", "occurred_at"), name="idx_audit_mod_action_time"),
+            models.Index(
+                fields=("module", "action", "occurred_at"), name="idx_audit_mod_action_time"
+            ),
             models.Index(fields=("owner", "occurred_at"), name="idx_audit_owner_time"),
             models.Index(fields=("warehouse", "occurred_at"), name="idx_audit_wh_time"),
             models.Index(fields=("object_type", "object_id"), name="idx_audit_object"),

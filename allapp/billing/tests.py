@@ -650,13 +650,17 @@ class BillingServiceTests(TestCase):
     def test_pending_inventory_review_preserves_lock_and_invoice_amounts(self):
         day = datetime.date(2026, 4, 2)
         close = InventoryDailyClose.objects.create(
-            owner=self.owner, warehouse=self.warehouse, business_date=day,
+            owner=self.owner,
+            warehouse=self.warehouse,
+            business_date=day,
             review_state=InventoryDailyClose.ReviewState.FINANCE,
         )
         self._create_accrual(amount="15.00", service_date=day, fingerprint="stock-review-advisory")
         period = lock_period(self.owner.pk, self.warehouse.pk, "stock-review", day, day)
         self.assertEqual(period.status, PeriodStatus.CLOSED)
-        bill = generate_invoice_for_period(period, invoice_no="DC-INVOICE", issue_date=day, due_date=day)
+        bill = generate_invoice_for_period(
+            period, invoice_no="DC-INVOICE", issue_date=day, due_date=day
+        )
         self.assertEqual(bill.total, Decimal("15.00"))
         close.refresh_from_db()
         self.assertEqual(close.review_state, InventoryDailyClose.ReviewState.FINANCE)

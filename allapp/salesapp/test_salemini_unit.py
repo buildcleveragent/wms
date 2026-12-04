@@ -1,5 +1,6 @@
 import base64
 import json
+import secrets
 from decimal import Decimal
 from io import BytesIO
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Q
@@ -550,7 +552,7 @@ def test_wechat_api_response_rejects_missing_headers_and_unknown_serial():
     WECHAT_MINI_APPID="wx-test-app",
     WECHAT_PAY_MCH_ID="test-merchant",
     WECHAT_PAY_MCH_SERIAL_NO="merchant-serial",
-    WECHAT_PAY_APIV3_KEY="0123456789abcdef0123456789abcdef",
+    WECHAT_PAY_APIV3_KEY=secrets.token_hex(16),
 )
 def test_callback_resource_uses_real_aes_gcm_decryption():
     plaintext = json.dumps(
@@ -562,7 +564,7 @@ def test_callback_resource_uses_real_aes_gcm_decryption():
     ).encode("utf-8")
     nonce = b"123456789012"
     associated_data = b"transaction"
-    ciphertext = AESGCM(b"0123456789abcdef0123456789abcdef").encrypt(
+    ciphertext = AESGCM(settings.WECHAT_PAY_APIV3_KEY.encode("ascii")).encrypt(
         nonce,
         plaintext,
         associated_data,

@@ -2531,7 +2531,7 @@ async function printLastSale() {
     } else {
       lastSalePrintError.value = '结账已成功，但打印失败，请点击“打印销售单”重试'
       uni.showToast({ title: '打印失败，请重试', icon: 'none' })
-      console.error('print last POS sale failed', result.error)
+      if (result.error) console.error('print last POS sale failed', result.error)
     }
   } finally {
     lastSalePrinting.value = false
@@ -4277,7 +4277,7 @@ async function checkout() {
       if (preparedPrintWindow && !preparedPrintWindow.closed) preparedPrintWindow.close()
       lastSalePrintError.value = '结账已成功，但打印失败，请点击“打印销售单”重试'
       uni.showToast({ title: '结账成功，但自动打印失败', icon: 'none' })
-      console.error('POS checkout succeeded but printing failed', result.error)
+      if (result.error) console.error('POS checkout succeeded but printing failed', result.error)
     } else if (result.status === CHECKOUT_STATUS.COMMITTED_UI_FAILED) {
       if (preparedPrintWindow && !preparedPrintWindow.closed) preparedPrintWindow.close()
       uni.showToast({ title: '结账成功，回执处理异常，请从销售历史查看', icon: 'none' })

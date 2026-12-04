@@ -45,7 +45,8 @@ from allapp.tasking.models import (
 #         return v
 #
 #     def validate(self, attrs):
-#         attrs["lot_no"] = attrs.get("lot_no") or attrs.get("batch_no") or attrs.get("batch_number") or ""
+#         attrs["lot_no"] = attrs.get("lot_no") or attrs.get("batch_no") or
+#         attrs.get("batch_number") or ""
 #         attrs["mfg_date"] = attrs.get("mfg_date") or attrs.get("production_date")
 #         attrs["exp_date"] = attrs.get("exp_date") or attrs.get("expiry_date")
 #         attrs.pop("batch_no", None)

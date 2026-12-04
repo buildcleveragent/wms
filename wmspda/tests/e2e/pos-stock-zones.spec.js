@@ -32,7 +32,8 @@ async function openRegister(page, { shiftOpen = true, registerProduct = product 
     }
     if (url.pathname === '/api/pos/checkout/') {
       checkouts.push(route.request().postDataJSON())
-      data = { sale: { id: 1, sale_no: 'POS-ZONES-01' }, receipt: { sale_no: 'POS-ZONES-01' } }
+      const saleNo = `POS-ZONES-${checkouts.length}`
+      data = { sale: { id: checkouts.length, sale_no: saleNo }, receipt: { sale_no: saleNo } }
     }
     return route.fulfill({ json: data })
   })
@@ -44,6 +45,24 @@ async function openRegister(page, { shiftOpen = true, registerProduct = product 
   await expect(page).toHaveTitle(/POS收银/)
   return { queries, checkouts }
 }
+
+test('print failure preserves the committed receipt and rotates the checkout key', async ({ page }) => {
+  await page.addInitScript(() => { window.open = () => null })
+  const { checkouts } = await openRegister(page)
+  const search = page.getByTestId('pos-product-input').locator('input')
+  for (let sale = 1; sale <= 2; sale++) {
+    await search.fill(barcode)
+    await search.press('Enter')
+    await expect(page.getByTestId('pos-cart-product')).toHaveCount(1)
+    await page.getByTestId('pos-checkout').click()
+    await expect(page.getByTestId('pos-cart-product')).toHaveCount(0)
+    await expect(page.getByTestId('receipt-print-warning')).toContainText('结账已成功，但打印失败')
+    await expect(page.locator('.receipt-section .selected-text')).toHaveText(`POS-ZONES-${sale}`)
+    expect(checkouts).toHaveLength(sale)
+  }
+  expect(checkouts[0].idempotency_key).toBeTruthy()
+  expect(checkouts[1].idempotency_key).not.toBe(checkouts[0].idempotency_key)
+})
 
 test('a cashier can scan and sell from picking and storage in the same sale', async ({ page }, testInfo) => {
   const { queries, checkouts } = await openRegister(page)

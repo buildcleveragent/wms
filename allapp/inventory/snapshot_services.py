@@ -1,6 +1,6 @@
 import datetime
 import importlib
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from typing import Dict, Iterable, Optional
 
@@ -15,13 +15,12 @@ from allapp.inventory.daily_close_transaction import lock_nested_close_inputs
 from allapp.inventory.models import (
     InventoryDailyClose,
     InventoryDetail,
-    InventoryOpeningVersion,
     InventoryHoldBalance,
+    InventoryOpeningVersion,
     InventorySnapshotDaily,
     InventoryTransaction,
 )
-from allapp.locations.models import Location
-from allapp.locations.models import Warehouse
+from allapp.locations.models import Location, Warehouse
 from allapp.products.models import Product, ProductPackage
 
 
@@ -71,17 +70,11 @@ def _load_location_area_resolver():
     return getattr(importlib.import_module(mod), func)
 
 
-def _resolve_product_unit_volume(
-    product, cache: Dict[int, Optional[Decimal]]
-) -> Optional[Decimal]:
+def _resolve_product_unit_volume(product, cache: Dict[int, Optional[Decimal]]) -> Optional[Decimal]:
     if product.id in cache:
         return cache[product.id]
 
-    unit_volume = (
-        Decimal(product.volume)
-        if getattr(product, "volume", None) is not None
-        else None
-    )
+    unit_volume = Decimal(product.volume) if getattr(product, "volume", None) is not None else None
     if unit_volume is None:
         for pkg in product.packages.all():
             pkg_volume = getattr(pkg, "volume_m3", None)
@@ -161,13 +154,9 @@ def _tx_aggregate_dim_key(row):
     )
 
 
-def _row_payload_from_detail(
-    detail, *, unit_volume_cache, location_area_cache, service_date
-):
+def _row_payload_from_detail(detail, *, unit_volume_cache, location_area_cache, service_date):
     unit_volume = _resolve_product_unit_volume(detail.product, unit_volume_cache)
-    location_area = _resolve_location_area(
-        detail.location, service_date, location_area_cache
-    )
+    location_area = _resolve_location_area(detail.location, service_date, location_area_cache)
     return {
         "owner_id": detail.owner_id,
         "warehouse_id": detail.warehouse_id,
@@ -184,12 +173,8 @@ def _row_payload_from_detail(
         "damaged_qty": _q4(detail.damaged_qty),
         "base_unit_code": _normalize_dim_text(getattr(detail, "base_unit", "")),
         "base_unit_source": InventorySnapshotDaily.UnitSource.VERIFIED,
-        "unit_volume_m3_snapshot": (
-            _q6(unit_volume) if unit_volume is not None else None
-        ),
-        "location_area_m2_snapshot": (
-            _q4(location_area) if location_area is not None else None
-        ),
+        "unit_volume_m3_snapshot": (_q6(unit_volume) if unit_volume is not None else None),
+        "location_area_m2_snapshot": (_q4(location_area) if location_area is not None else None),
         "snapshot_source": InventorySnapshotDaily.Source.BOOTSTRAP_DETAIL,
     }
 
@@ -254,9 +239,7 @@ def _enrich_new_row_metadata(
     if row_payload["location_area_m2_snapshot"] is None:
         location = location_map.get(row_payload["location_id"])
         if location:
-            location_area = _resolve_location_area(
-                location, service_date, location_area_cache
-            )
+            location_area = _resolve_location_area(location, service_date, location_area_cache)
             if location_area is not None:
                 row_payload["location_area_m2_snapshot"] = _q4(location_area)
 
@@ -619,15 +602,17 @@ def generate_inventory_snapshot_for_date(
             key = _tx_aggregate_dim_key(dimension)
             damaged_by_key[key] = damaged_by_key.get(key, Decimal("0")) + event.damaged_delta
 
-    previous_payloads = {key: row for key, row in previous_payloads.items() if key[:2] not in sealed}
+    previous_payloads = {
+        key: row for key, row in previous_payloads.items() if key[:2] not in sealed
+    }
     missing_baseline_scopes = sorted(tx_scopes - previous_scopes - sealed)
     if missing_baseline_scopes:
         missing = ", ".join(
-            f"owner={scope[0]} warehouse={scope[1]}"
-            for scope in missing_baseline_scopes
+            f"owner={scope[0]} warehouse={scope[1]}" for scope in missing_baseline_scopes
         )
         raise MissingInventorySnapshotBaseline(
-            f"Missing previous inventory snapshot for {prev_date} before generating {service_date}: {missing}"
+            f"Missing previous inventory snapshot for {prev_date} "
+            f"before generating {service_date}: {missing}"
         )
 
     unit_volume_cache: Dict[int, Optional[Decimal]] = {}
@@ -737,10 +722,7 @@ def generate_inventory_snapshot_for_date(
         "mode": "rollforward",
         "rows_created": len(rows_to_create),
         "scopes_processed": len(
-            {
-                (payload["owner_id"], payload["warehouse_id"])
-                for payload in final_payloads.values()
-            }
+            {(payload["owner_id"], payload["warehouse_id"]) for payload in final_payloads.values()}
         ),
     }
 

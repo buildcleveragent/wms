@@ -75,6 +75,8 @@ class InventoryDailyCloseTests(TestCase):
             **self.tenant,
             product=self.product,
             location=self.detail.location,
+            production_date=self.detail.production_date,
+            expiry_date=self.detail.expiry_date,
             tx_type="RECEIVE" if delta > 0 else "ISSUE",
             qty_delta=delta,
             src_model="DailyCloseTest",

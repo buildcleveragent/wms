@@ -11,7 +11,14 @@ def main():
     parser.add_argument("--image", required=True)
     args = parser.parse_args()
     identity = uuid.uuid4().hex
-    directories = ("staticfiles", "media", "private_returns", "private_arrivals", "private_close", "private_exports")
+    directories = (
+        "staticfiles",
+        "media",
+        "private_returns",
+        "private_arrivals",
+        "private_close",
+        "private_exports",
+    )
     names = {kind: f"wms-release-{kind}-{identity}" for kind in directories}
     container = f"wms-release-volume-check-{identity}"
     created = []

@@ -220,7 +220,9 @@ def test_real_count_browser(case, live_server, settings, scenario):
         elif scenario == "excel":
             task = WmsTask.objects.get(task_type="COUNT")
             assert task.assignments.get(finished_at__isnull=True).assignee == worker
-            assert task.counttaskextra.scope_payload["excel_items"] == [[case.product.pk, case.location.pk]]
+            assert task.counttaskextra.scope_payload["excel_items"] == [
+                [case.product.pk, case.location.pk]
+            ]
             assert task.lines.count() == 1
         elif scenario == "release-conflict":
             assert WmsTask.objects.get(task_type="COUNT").status == "DRAFT"

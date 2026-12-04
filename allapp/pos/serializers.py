@@ -35,6 +35,7 @@ from .services import (
     pos_sale_zone_types,
 )
 
+
 def make_pos_customer_code(warehouse_id):
     now = timezone.now()
     if timezone.is_aware(now):

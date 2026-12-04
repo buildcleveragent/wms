@@ -98,7 +98,8 @@ def write_registers(sheet, job, owner, cutoff):
         "商品档案",
         current,
         Product.all_objects.filter(owner=owner),
-        "id code sku name spec gtin unit_barcode carton_barcode base_uom__name is_active is_deleted",
+        "id code sku name spec gtin unit_barcode "
+        "carton_barcode base_uom__name is_active is_deleted",
         "商品ID 商品编码 SKU 商品名称 规格 GTIN 单品条码 箱条码 基本单位 启用 已删除",
     )
     copy(
@@ -112,7 +113,8 @@ def write_registers(sheet, job, owner, cutoff):
         "客户档案",
         current,
         OwnerCustomerBinding.all_objects.filter(owner=owner),
-        "customer_id code customer__name salesperson_id customer__province customer__city customer__district customer__phone customer__mobile is_active",
+        "customer_id code customer__name salesperson_id customer__province "
+        "customer__city customer__district customer__phone customer__mobile is_active",
         "客户ID 本货主客户编号 客户名称 业务员ID 省 市 区县 电话尾号 手机尾号 启用",
         convert={"customer__phone": masked, "customer__mobile": masked},
     )
@@ -163,8 +165,8 @@ def write_registers(sheet, job, owner, cutoff):
         "仓库批次库存",
         current,
         InventoryDetail.objects.filter(owner=owner, product__owner=owner, is_active=True),
-        "id product__code product__name warehouse__name location_id batch_no production_date expiry_date serial_no base_unit "
-        + qty_fields,
+        "id product__code product__name warehouse__name location_id "
+        "batch_no production_date expiry_date serial_no base_unit " + qty_fields,
         "库存记录ID 商品编码 名称 仓库 库位ID 批次 生产日期 到期日 序列号 单位 " + qty_headers,
         convert={"base_unit": uom},
     )
@@ -172,7 +174,8 @@ def write_registers(sheet, job, owner, cutoff):
         "库存流水",
         "库存过账时间，包含移库等内部移动",
         InventoryTransaction.objects.filter(owner=owner, product__owner=owner, is_active=True),
-        "id posting_batch posted_at tx_type product_id product__code warehouse__name batch_no src_model src_id src_line_id src_no base_unit qty_delta",
+        "id posting_batch posted_at tx_type product_id product__code warehouse__name "
+        "batch_no src_model src_id src_line_id src_no base_unit qty_delta",
         "流水ID 过账批号 入账时间 类型 商品ID 商品编码 仓库 批次 来源类型 来源ID 来源行ID 来源单号 单位 数量变动",
         at="posted_at",
         convert={"base_unit": uom},
@@ -212,7 +215,8 @@ def write_registers(sheet, job, owner, cutoff):
             label + "单据",
             "单据创建时间",
             qs.filter(owner=owner),
-            f"id order_no created_at biz_date warehouse__name {party}_id created_by_id submit_status approval_status is_closed {phone}",
+            f"id order_no created_at biz_date warehouse__name {party}_id "
+            f"created_by_id submit_status approval_status is_closed {phone}",
             "单据ID 单号 创建时间 业务日期 仓库 往来单位ID 经手人ID 提交状态 审批状态 已关闭 联系电话尾号",
             convert={phone: masked},
             at="created_at",
@@ -232,8 +236,8 @@ def write_registers(sheet, job, owner, cutoff):
             label + "单明细",
             "所属订单创建时间",
             detail,
-            f"order_id order__order_no id line_no product_id product__code product__name {unit_field} base_qty {price}"
-            + extra_fields,
+            "order_id order__order_no id line_no product_id "
+            f"product__code product__name {unit_field} base_qty {price}" + extra_fields,
             "单据ID 单号 明细ID 行号 商品ID 商品编码 商品名称 单位 计划数量 单价" + extra_headers,
             at="order__created_at",
             convert={"base_uom": uom},
@@ -245,7 +249,8 @@ def write_registers(sheet, job, owner, cutoff):
         "收货验收明细",
         "按入账时间；未入账按收货记录创建时间",
         receipts,
-        "receipt_id receipt__receipt_no receipt__order_no_snap id line_no product_code product_name lot_no base_uom qty_ok qty_damage qty_reject receipt__stage at",
+        "receipt_id receipt__receipt_no receipt__order_no_snap id line_no product_code "
+        "product_name lot_no base_uom qty_ok qty_damage qty_reject receipt__stage at",
         "收货ID 收货单号 原单号 明细ID 行号 商品编码 商品名称 批次 单位 良品 破损 拒收 状态 统计时间",
         at="at",
         convert={"base_uom": uom},
@@ -262,7 +267,8 @@ def write_registers(sheet, job, owner, cutoff):
         "退供与退货主单据",
         "退单创建时间",
         ReturnOrder.objects.filter(owner=owner),
-        "id return_no warehouse__name recipient_type supplier_id status created_at confirmed_at reversed_at",
+        "id return_no warehouse__name recipient_type "
+        "supplier_id status created_at confirmed_at reversed_at",
         "退单ID 退单号 仓库 退还对象 供应商ID 状态 创建时间 确认时间 冲销时间",
         at="created_at",
     )
@@ -270,7 +276,8 @@ def write_registers(sheet, job, owner, cutoff):
         "销售退货明细",
         "退货申请创建时间",
         CustomerReturnLine.objects.filter(order__owner=owner, order__original_order__owner=owner),
-        "order_id order__number order__original_order__order_no id product_code product_name unit qty order__status order__created_at",
+        "order_id order__number order__original_order__order_no id "
+        "product_code product_name unit qty order__status order__created_at",
         "退单ID 退单号 原单号 明细ID 商品编码 商品名称 单位 申请数量 状态 创建时间",
         at="order__created_at",
         convert={"unit": uom},
@@ -281,7 +288,8 @@ def write_registers(sheet, job, owner, cutoff):
         CustomerReturnReceiptLine.objects.filter(
             receipt__order__owner=owner, line__order_id=F("receipt__order_id")
         ),
-        "receipt__order__number receipt_id id line__product_code batch_no line__unit qty_ok qty_damage qty_reject receipt__posted_at",
+        "receipt__order__number receipt_id id line__product_code batch_no "
+        "line__unit qty_ok qty_damage qty_reject receipt__posted_at",
         "退单号 验收ID 明细ID 商品编码 批次 单位 良品 破损 拒收 入账时间",
         at="receipt__created_at",
         convert={"line__unit": uom},
@@ -290,7 +298,8 @@ def write_registers(sheet, job, owner, cutoff):
         "退供与退货主",
         "退单创建时间",
         ReturnLine.objects.filter(order__owner=owner),
-        "order__return_no id product_code product_name base_unit available_qty damaged_qty order__status order__confirmed_at order__reversed_at",
+        "order__return_no id product_code product_name base_unit available_qty "
+        "damaged_qty order__status order__confirmed_at order__reversed_at",
         "退单号 明细ID 商品编码 商品名称 单位 可用数量 残次数量 状态 确认时间 冲销时间",
         at="order__created_at",
         convert={"base_unit": uom},
@@ -299,7 +308,8 @@ def write_registers(sheet, job, owner, cutoff):
         "POS销售明细",
         "销售单创建时间，仅含本货主的商品行",
         PosSaleLine.objects.filter(owner=owner, product__owner=owner),
-        "sale__sale_no id line_no product_id product__code product__name product__base_uom__name qty price amount sale__status sale__created_at",
+        "sale__sale_no id line_no product_id product__code product__name "
+        "product__base_uom__name qty price amount sale__status sale__created_at",
         "销售单号 明细ID 行号 商品ID 商品编码 商品名称 单位 数量 单价 行金额 状态 创建时间",
         at="sale__created_at",
     )
@@ -330,7 +340,8 @@ def write_registers(sheet, job, owner, cutoff):
             "货权" + label + "明细",
             "转货单创建时间",
             transfers,
-            f"transfer__transfer_no id {product}__code {product}__name {product}__base_uom__name quantity transfer_price transfer__status transfer__created_at transfer__posted_at",
+            f"transfer__transfer_no id {product}__code {product}__name {product}__base_uom__name "
+            "quantity transfer_price transfer__status transfer__created_at transfer__posted_at",
             "转货单号 明细ID 商品编码 商品名称 单位 转货数量 转货单价 状态 创建时间 入账时间",
             at="transfer__created_at",
         )
@@ -378,14 +389,16 @@ def write_registers(sheet, job, owner, cutoff):
         "仓储账单",
         "账期与所选期间相交的整张账单",
         bills,
-        "id invoice_no period__start_date period__end_date warehouse__name issue_date currency subtotal tax_total total document_status payment_status",
+        "id invoice_no period__start_date period__end_date warehouse__name "
+        "issue_date currency subtotal tax_total total document_status payment_status",
         "账单ID 账单号 账期开始 账期结束 仓库 开票日期 币种 税前金额 税额 总金额 单据状态 收款状态",
     )
     copy(
         "账单费用明细",
         "上述账单的全部费用行",
         BillLine.objects.filter(bill__in=bills),
-        "bill_id bill__invoice_no id service_date charge_type quantity unit_price amount tax_amount bill__currency",
+        "bill_id bill__invoice_no id service_date charge_type "
+        "quantity unit_price amount tax_amount bill__currency",
         "账单ID 账单号 费用行ID 服务日期 费用类型 数量 单价 金额 税额 币种",
     )
     evidence = sheet(
@@ -401,7 +414,10 @@ def write_registers(sheet, job, owner, cutoff):
             "created_at",
             job,
         ),
-        "id line__receipt__order__order_no line__receipt__order_id line__receipt_id created_at".split(),
+        (
+            "id line__receipt__order__order_no line__receipt__order_id "
+            "line__receipt_id created_at"
+        ).split(),
     ):
         evidence.append(
             [

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
-import { validateOwnerApiBase } from '../utils/api-base-policy.js'
+import { validateOwnerApiBase } from '../utils/api-base-policy.mjs'
 import { renderAndroidNetworkSecurityConfig } from '../config/androidNetworkSecurity.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')

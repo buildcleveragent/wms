@@ -119,6 +119,7 @@ def quantity_columns():
     )
 
 
+# SQL grouping and sort expressions come from fixed choices. where() binds filter values.
 class OwnerHistory:
     """Run aggregate queries against one owner and one immutable ledger ceiling."""
 
@@ -142,6 +143,14 @@ class OwnerHistory:
             cursor.execute(prefix + sql, [self.owner_id, self.snapshot, *params])
             names = [c[0] for c in cursor.description]
             return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+    def count_rows(self, sql, params, *, numbered=False):
+        count_sql = f"SELECT COUNT(*) AS n FROM ({sql}) grouped_rows"  # nosec B608
+        return self.query(count_sql, params, numbered=numbered)[0]["n"]
+
+    @property
+    def sql_order(self):
+        return {"asc": "ASC", "desc": "DESC"}[self.filters["order"]]
 
     def where(self):
         conditions, params = ["category <> 'movement'"], []
@@ -194,7 +203,7 @@ class OwnerHistory:
             f"SUM(qty_delta) AS delta, "
             f"COUNT(DISTINCT CASE WHEN countable THEN event_key END) AS event_count, "
             f"SUM(CASE WHEN NOT countable THEN 1 ELSE 0 END) AS unverified_count "
-            f"FROM facts WHERE {where} GROUP BY category, base_unit",
+            f"FROM facts WHERE {where} GROUP BY category, base_unit",  # nosec B608
             params,
         )
         warehouses = list(
@@ -264,17 +273,15 @@ class OwnerHistory:
             group = "event_key, base_unit"
             sort = "event_at IS NULL, event_at {order}, event_id {order}, base_unit"
         return (
-            f"SELECT {select} FROM {source} WHERE {where} GROUP BY {group}",
+            f"SELECT {select} FROM {source} WHERE {where} GROUP BY {group}",  # nosec B608
             params,
             numbered,
-            sort.format(order=self.filters["order"].upper()),
+            sort.format(order=self.sql_order),
         )
 
     def listing(self, view, *, export=False):
         sql, params, numbered, sort = self.grouped_sql(view)
-        count = self.query(f"SELECT COUNT(*) AS n FROM ({sql}) grouped", params, numbered=numbered)[
-            0
-        ]["n"]
+        count = self.count_rows(sql, params, numbered=numbered)
         if export and count > MAX_EXPORT_ROWS:
             raise ExportTooLarge()
         page, size = self.filters["page"], self.filters["page_size"]
@@ -335,11 +342,9 @@ class OwnerHistory:
             "batch_no, production_date, expiry_date, qty_delta, posted_at, document_no, "
             "document_key, category, warehouse_name, receipt_id, inbound_id, outbound_id, "
             "customer_return_id, product_sequence, document_sequence "
-            f"FROM numbered WHERE event_id = %s AND {where}"
+            f"FROM numbered WHERE event_id = %s AND {where}"  # nosec B608
         )
-        count = self.query(
-            f"SELECT COUNT(*) AS n FROM ({sql}) detail_rows", [event_id, *params], numbered=True
-        )[0]["n"]
+        count = self.count_rows(sql, [event_id, *params], numbered=True)
         if not count:
             raise NotFound("当前条件下没有收发明细。")
         page, size = self.filters["page"], self.filters["page_size"]
@@ -425,13 +430,11 @@ class OwnerHistory:
                 SUM(qty_delta) AS qty, MIN(document_sequence) AS document_sequence,
                 MIN(product_sequence) AS product_sequence
                 FROM numbered WHERE {where}
-                GROUP BY event_key, product_id, base_unit, batch_no, warehouse_id"""
-            count = self.query(f"SELECT COUNT(*) AS n FROM ({sql}) grouped", params, numbered=True)[
-                0
-            ]["n"]
+                GROUP BY event_key, product_id, base_unit, batch_no, warehouse_id"""  # nosec B608
+            count = self.count_rows(sql, params, numbered=True)
             if count > MAX_EXPORT_ROWS:
                 raise ExportTooLarge()
-            order = self.filters["order"].upper()
+            order = self.sql_order
             rows = self.query(
                 sql + f" ORDER BY event_at IS NULL, event_at {order}, first_id {order} LIMIT %s",
                 [*params, MAX_EXPORT_ROWS],

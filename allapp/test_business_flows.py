@@ -20,6 +20,7 @@ from allapp.billing.enums import AccrualStatus, CalcMethod, ChargeType, MetricTy
 from allapp.billing.models import (
     Bill,
     BillingAccrual,
+    BillingEvent,
     BillingJobRun,
     BillingMetricDaily,
     BillingRule,
@@ -32,6 +33,7 @@ from allapp.billing.services import (
     run_scheduled_metric_generation_for_date,
 )
 from allapp.billing.services.integrity import build_close_readiness
+from allapp.core.data_accuracy import reconcile_data_accuracy
 from allapp.inbound.models import InboundOrder, InboundOrderLine
 from allapp.inventory.models import (
     InventoryDetail,
@@ -150,7 +152,9 @@ class BusinessFlowTests(TestCase):
             warehouse=self.warehouse,
         )
         self.owner_user.user_permissions.add(
-            Permission.objects.get(content_type__app_label="accounts", codename="access_owner_sales"),
+            Permission.objects.get(
+                content_type__app_label="accounts", codename="access_owner_sales"
+            ),
             Permission.objects.get(
                 content_type__app_label="outbound",
                 codename="submit_outbound_as_owner_buyers",
@@ -988,6 +992,37 @@ class BusinessFlowTests(TestCase):
 
     @pytest.mark.e2e
     def test_flow_10_formal_inbound_putaway_to_outbound_full_chain(self):
+        for charge, method in (
+            (ChargeType.RECEIVE, CalcMethod.PER_QTY_ABSDEL),
+            (ChargeType.PUTAWAY, CalcMethod.PER_QTY_ABSDEL),
+            (ChargeType.PICK, CalcMethod.PER_QTY_ABSDEL),
+            (ChargeType.DISPATCH, CalcMethod.PER_ORDER),
+            (ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE),
+            (ChargeType.DISPATCH, CalcMethod.PERCENT_OF_ORDER_AMOUNT),
+        ):
+            BillingRule.objects.create(
+                owner=self.owner,
+                warehouse=self.warehouse,
+                charge_type=charge,
+                calc_method=method,
+                unit_price=0,
+            )
+        self._exercise_inbound_to_outbound()
+        self.assertTrue(reconcile_data_accuracy(owner_id=self.owner.pk)["ok"])
+
+    def test_inbound_to_outbound_reports_missing_rates(self):
+        self._exercise_inbound_to_outbound()
+        report = reconcile_data_accuracy(owner_id=self.owner.pk)
+        self.assertTrue(report["inventory"]["ok"])
+        self.assertEqual(report["billing"]["issue_count"], 6)
+        self.assertCountEqual(
+            BillingEvent.objects.filter(
+                owner=self.owner, pricing_status="UNPRICED", pricing_reason="NO_ACTIVE_RULE"
+            ).values_list("charge_type", flat=True),
+            ["RECEIVE", "PUTAWAY", "PICK", "DISPATCH", "DISPATCH", "DISPATCH"],
+        )
+
+    def _exercise_inbound_to_outbound(self):
         product = self.create_product("PUTSKU")
 
         inbound_order = self.create_formal_inbound_order(product, "5.000")

@@ -250,6 +250,7 @@ def close_inbound_order_after_putaway(putaway_task, *, by_user=None):
         return order
     if order.receipt_mode == "BATCH":
         from .arrival_services import update_completion
+
         update_completion(order)
         return order
     order.is_closed = True

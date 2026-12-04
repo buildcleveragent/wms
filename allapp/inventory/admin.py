@@ -1,40 +1,37 @@
 # allapp/inventory/admin.py
-from .models import (
-    InventoryDetail,
-    InventorySnapshotDaily,
-    InventorySummary,
-    InventoryTransaction,
-
-)
 from decimal import Decimal
 from tempfile import SpooledTemporaryFile
 
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.http import FileResponse, JsonResponse, HttpResponseForbidden
-from django.shortcuts import render, redirect
+from django.http import FileResponse, HttpResponseForbidden, JsonResponse
+from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from openpyxl import Workbook
 
+from allapp.accounts.access import AccessScope
 from allapp.baseinfo.models import Owner
-from allapp.products.models import Product
+from allapp.core.formatters import format_product_qty
+from allapp.locations.models import Location, Warehouse
 from allapp.products.identifier_lookup import (
     UnifiedProductAdminSearchMixin,
     filter_by_product_search,
 )
-from allapp.locations.models import Warehouse, Location
+from allapp.products.models import Product
 
 from .models import (
+    InventoryDetail,
     InventoryQuickInboundAdjust,
     InventoryQuickOutboundAdjust,
+    InventorySnapshotDaily,
+    InventorySummary,
+    InventoryTransaction,
 )
 from .services_quick_adjust import QuickAdjustInput, quick_adjust_via_post_task
 
-from allapp.core.formatters import format_product_qty
-from allapp.accounts.access import AccessScope
-from django.utils.html import format_html
 
 # ============== 公共小工具 ==============
 def _safe_fields(model, candidates):
@@ -162,6 +159,7 @@ class ScopedInventoryReadAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+
 # ============== 1) 现存量 ==============
 @admin.register(InventoryDetail)
 class InventoryDetailAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAdmin):
@@ -186,21 +184,27 @@ class InventoryDetailAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAd
         "production_date",
         "expiry_date",
         "serial_no",
-
         "is_active",
     )
 
     list_filter = _safe_fields(
         InventoryDetail,
-        ["owner", "subwarehouse","zone_type", "location", "container", "product", "is_active"],
+        ["owner", "subwarehouse", "zone_type", "location", "container", "product", "is_active"],
     )
     search_fields = [
         # 关联字段名请按你真实的 Product/Owner/Location 模型字段做微调
-        "batch_no", "serial_no",
-        "product__code", "product__name",
-        "owner__code", "owner__name",
-        "subwarehouse__code", "subwarehouse__name",
-        "location__code", "location__name", "container__container_no", "product__sku",
+        "batch_no",
+        "serial_no",
+        "product__code",
+        "product__name",
+        "owner__code",
+        "owner__name",
+        "subwarehouse__code",
+        "subwarehouse__name",
+        "location__code",
+        "location__name",
+        "container__container_no",
+        "product__sku",
     ]
 
     ordering = _safe_fields(InventoryDetail, ["expiry_date", "owner", "product"])
@@ -219,9 +223,7 @@ class InventoryDetailAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAd
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
-        export_url = reverse(
-            "admin:inventory_inventorydetail_export_filtered_excel"
-        )
+        export_url = reverse("admin:inventory_inventorydetail_export_filtered_excel")
         query_string = request.GET.urlencode()
         if query_string:
             export_url = f"{export_url}?{query_string}"
@@ -241,11 +243,9 @@ class InventoryDetailAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAd
         )
         return _inventory_detail_export_response(queryset)
 
-
-
     @admin.display(description="规格")
-    def product_spec(self,obj):
-        return getattr(obj.product,"spec","") if obj.product else ""
+    def product_spec(self, obj):
+        return getattr(obj.product, "spec", "") if obj.product else ""
 
     @admin.display(description="仓库SKU编码", ordering="product__sku")
     def product_sku(self, obj):
@@ -286,22 +286,42 @@ class InventoryDetailAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAd
             format_product_qty(obj.available_qty, obj.product),
         )
 
-
-
-
     fieldsets = (
-        ("维度", {
-            "fields": _safe_fields(InventoryDetail, ["owner", "product", "subwarehouse", "zone_type", "location", "is_active"])
-        }),
-        ("批次/效期/序列", {
-            "fields": _safe_fields(InventoryDetail, ["lot", "batch_no", "production_date", "expiry_date", "serial_no"])
-        }),
-        ("数量（系统维护口径）", {
-            "fields": _safe_fields(
-                InventoryDetail,
-                ["base_unit", "product_serial_control", "onhand_qty", "allocated_qty", "locked_qty", "damaged_qty", "available_qty"],
-            )
-        }),
+        (
+            "维度",
+            {
+                "fields": _safe_fields(
+                    InventoryDetail,
+                    ["owner", "product", "subwarehouse", "zone_type", "location", "is_active"],
+                )
+            },
+        ),
+        (
+            "批次/效期/序列",
+            {
+                "fields": _safe_fields(
+                    InventoryDetail,
+                    ["lot", "batch_no", "production_date", "expiry_date", "serial_no"],
+                )
+            },
+        ),
+        (
+            "数量（系统维护口径）",
+            {
+                "fields": _safe_fields(
+                    InventoryDetail,
+                    [
+                        "base_unit",
+                        "product_serial_control",
+                        "onhand_qty",
+                        "allocated_qty",
+                        "locked_qty",
+                        "damaged_qty",
+                        "available_qty",
+                    ],
+                )
+            },
+        ),
     )
 
 
@@ -332,8 +352,10 @@ class InventorySummaryAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadA
 
     list_filter = _safe_fields(InventorySummary, ["owner", "product", "is_active"])
     search_fields = [
-        "product__code", "product__name",
-        "owner__code", "owner__name",
+        "product__code",
+        "product__name",
+        "owner__code",
+        "owner__name",
     ]
     autocomplete_fields = _safe_fields(InventorySummary, ["owner", "product"])
     readonly_fields = _safe_fields(
@@ -379,7 +401,6 @@ class InventorySummaryAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadA
             format_product_qty(obj.available_qty, obj.product),
         )
 
-
     @admin.action(description="批量设为启用")
     def action_mark_active(self, request, queryset):
         if "is_active" in {f.name for f in InventorySummary._meta.get_fields()}:
@@ -392,12 +413,10 @@ class InventorySummaryAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadA
 
     actions = []
 
+
 # ============== 3) 事务流水 ==============
 @admin.register(InventoryTransaction)
-class InventoryTransactionAdmin(
-    UnifiedProductAdminSearchMixin, ScopedInventoryReadAdmin
-):
-
+class InventoryTransactionAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAdmin):
 
     list_display = (
         "tx_type",
@@ -426,17 +445,25 @@ class InventoryTransactionAdmin(
             format_product_qty(obj.qty_delta, obj.product),
         )
 
-
     list_filter = _safe_fields(
         InventoryTransaction,
         ["tx_type", "owner", "subwarehouse", "product", "location", "container"],
     )
     search_fields = [
-        "src_model", "src_no", "batch_no", "serial_no",
-        "product__code", "product__name",
-        "owner__code", "owner__name",
-        "warehouse__code", "warehouse__name",
-        "location__code", "location__name", "container__container_no", "container_no",
+        "src_model",
+        "src_no",
+        "batch_no",
+        "serial_no",
+        "product__code",
+        "product__name",
+        "owner__code",
+        "owner__name",
+        "warehouse__code",
+        "warehouse__name",
+        "location__code",
+        "location__name",
+        "container__container_no",
+        "container_no",
     ]
     # autocomplete_fields = _safe_fields(
     #     InventoryTransaction,
@@ -449,9 +476,7 @@ class InventoryTransactionAdmin(
 
 
 @admin.register(InventorySnapshotDaily)
-class InventorySnapshotDailyAdmin(
-    UnifiedProductAdminSearchMixin, ScopedInventoryReadAdmin
-):
+class InventorySnapshotDailyAdmin(UnifiedProductAdminSearchMixin, ScopedInventoryReadAdmin):
     list_display = (
         "snapshot_date",
         "owner",
@@ -504,24 +529,32 @@ class InventorySnapshotDailyAdmin(
     list_select_related = ("owner", "warehouse", "location", "product")
 
 
-
 # === 表单：管理员库存快调（允许数量为正/负；0 不允许） ===
 class QuickAdjustForm(forms.Form):
     owner = forms.ModelChoiceField(label="货主", queryset=Owner.objects.all(), required=True)
-    warehouse = forms.ModelChoiceField(label="仓库", queryset=Warehouse.objects.all(), required=True)
-    location = forms.ModelChoiceField(label="库位（可选，留空走默认）",
-                                      queryset=Location.objects.all(), required=False)
+    warehouse = forms.ModelChoiceField(
+        label="仓库", queryset=Warehouse.objects.all(), required=True
+    )
+    location = forms.ModelChoiceField(
+        label="库位（可选，留空走默认）", queryset=Location.objects.all(), required=False
+    )
 
     # 商品下拉：初始给 none，按所选货主收窄（JS 联动 + 服务器端兜底）
     product = forms.ModelChoiceField(label="商品", queryset=Product.objects.none(), required=True)
 
-    qty_delta = forms.DecimalField(label="数量变动（+增/-减）",
-                                   required=True,
-                                   help_text="正数表示增加库存，负数表示减少库存；不允许 0。")
+    qty_delta = forms.DecimalField(
+        label="数量变动（+增/-减）",
+        required=True,
+        help_text="正数表示增加库存，负数表示减少库存；不允许 0。",
+    )
 
-    reason = forms.CharField(label="调整理由", required=False, max_length=120, initial="ADMIN_QUICK_ADJUST")
+    reason = forms.CharField(
+        label="调整理由", required=False, max_length=120, initial="ADMIN_QUICK_ADJUST"
+    )
     remark = forms.CharField(label="备注", required=False, widget=forms.Textarea(attrs={"rows": 2}))
-    allow_negative = forms.BooleanField(label="允许可用量为负（谨慎）", required=False, initial=False)
+    allow_negative = forms.BooleanField(
+        label="允许可用量为负（谨慎）", required=False, initial=False
+    )
 
     class Media:
         # 简单联动脚本：owner 变化 → product 下拉按货主刷新
@@ -532,7 +565,9 @@ class QuickAdjustForm(forms.Form):
         super().__init__(*args, **kwargs)
         # 初始根据 owner 收窄商品 queryset；无 owner 则不给选项（避免误选）
         if owner_id:
-            self.fields["product"].queryset = Product.objects.filter(owner_id=owner_id).order_by("name")
+            self.fields["product"].queryset = Product.objects.filter(owner_id=owner_id).order_by(
+                "name"
+            )
         else:
             self.fields["product"].queryset = Product.objects.none()
 
@@ -543,18 +578,19 @@ class QuickAdjustForm(forms.Form):
         return Decimal(v)
 
 
-
 # ——— 公共表单基类：owner/warehouse/location/product（商品随货主联动） ———
 # class _BaseQuickAdjustForm(forms.Form):
 #     owner = forms.ModelChoiceField(label="货主", queryset=Owner.objects.all(), required=True)
-#     # warehouse = forms.ModelChoiceField(label="仓库", queryset=Warehouse.objects.all(), required=True)
+#     # warehouse = forms.ModelChoiceField(label="仓库",
+#         queryset=Warehouse.objects.all(), required=True)
 #     # location = forms.ModelChoiceField(label="库位（可空：留空走默认）",
 #     #                                   queryset=Location.objects.all(), required=False)
 #
 #     # 商品：初始不给选项，随 owner 联动；后端也会兜底收窄
 #     product = forms.ModelChoiceField(label="商品", queryset=Product.objects.none(), required=True)
 #
-#     reason = forms.CharField(label="调整理由", required=False, max_length=120, initial="ADMIN_QUICK_ADJUST")
+#     reason = forms.CharField(label="调整理由", required=False, max_length=120,
+#         initial="ADMIN_QUICK_ADJUST")
 #     remark = forms.CharField(label="备注", required=False, widget=forms.Textarea(attrs={"rows": 2}))
 #     allow_negative = forms.BooleanField(label="允许可用量为负（谨慎）", required=False, initial=False)
 #
@@ -566,7 +602,8 @@ class QuickAdjustForm(forms.Form):
 #         owner_id = kwargs.pop("owner_id", None)
 #         super().__init__(*args, **kwargs)
 #         if owner_id:
-#             self.fields["product"].queryset = Product.objects.filter(owner_id=owner_id).order_by("name")
+#             self.fields["product"].queryset =
+#         Product.objects.filter(owner_id=owner_id).order_by("name")
 #         else:
 #             self.fields["product"].queryset = Product.objects.none()
 #
@@ -582,6 +619,7 @@ class QuickAdjustForm(forms.Form):
 
 # ——— 入库快调：只允许“正数” ———
 
+
 # ——— 公共表单基类：owner/warehouse/location/product（商品随货主联动） ———
 class _BaseQuickAdjustForm(forms.Form):
     owner = forms.ModelChoiceField(label="货主", queryset=Owner.objects.all(), required=True)
@@ -589,14 +627,24 @@ class _BaseQuickAdjustForm(forms.Form):
     # 商品：初始不给选项，随 owner 联动；后端也会兜底收窄
     product = forms.ModelChoiceField(label="商品", queryset=Product.objects.none(), required=True)
 
-    reason = forms.CharField(label="调整理由", required=False, max_length=120, initial="ADMIN_QUICK_ADJUST")
+    reason = forms.CharField(
+        label="调整理由", required=False, max_length=120, initial="ADMIN_QUICK_ADJUST"
+    )
     remark = forms.CharField(label="备注", required=False, widget=forms.Textarea(attrs={"rows": 2}))
-    allow_negative = forms.BooleanField(label="允许可用量为负（谨慎）", required=False, initial=False)
+    allow_negative = forms.BooleanField(
+        label="允许可用量为负（谨慎）", required=False, initial=False
+    )
 
     # 增加包装单位选择和包装数量字段
-    pack_qty = forms.DecimalField(label="每包装的基本单位数量", required=True, initial=1)  # 每个包装包含的基本单位数量
-    box_qty = forms.IntegerField(label="包装数量（箱数）", required=True, initial=0)  # 用户输入的包装数
-    base_qty = forms.IntegerField(label="基本数量（零散的基本单位数）", required=True, initial=0)  # 零散的基本单位数量
+    pack_qty = forms.DecimalField(
+        label="每包装的基本单位数量", required=True, initial=1
+    )  # 每个包装包含的基本单位数量
+    box_qty = forms.IntegerField(
+        label="包装数量（箱数）", required=True, initial=0
+    )  # 用户输入的包装数
+    base_qty = forms.IntegerField(
+        label="基本数量（零散的基本单位数）", required=True, initial=0
+    )  # 零散的基本单位数量
 
     class Media:
         js = ("admin/quick_adjust_owner_linkage.js",)
@@ -605,7 +653,9 @@ class _BaseQuickAdjustForm(forms.Form):
         owner_id = kwargs.pop("owner_id", None)
         super().__init__(*args, **kwargs)
         if owner_id:
-            self.fields["product"].queryset = Product.objects.filter(owner_id=owner_id).order_by("name")
+            self.fields["product"].queryset = Product.objects.filter(owner_id=owner_id).order_by(
+                "name"
+            )
         else:
             self.fields["product"].queryset = Product.objects.none()
 
@@ -633,6 +683,7 @@ class _BaseQuickAdjustForm(forms.Form):
 
 
 # ——— 出库快调：只允许“正数”，提交时转为负数 ———
+
 
 # ——— 入库快调：只允许“正数” ———
 class InboundQuickAdjustForm(_BaseQuickAdjustForm):
@@ -721,7 +772,9 @@ class InboundQuickAdjustAdmin(_ProductOptionsMixin, admin.ModelAdmin):
         owner_id = request.POST.get("owner") or request.GET.get("owner")
         if request.method == "POST":
             form = InboundQuickAdjustForm(request.POST, owner_id=owner_id)
-            form.inject_product_widget_attrs(request, "admin:inventory_inventoryquickinboundadjust_product_options")
+            form.inject_product_widget_attrs(
+                request, "admin:inventory_inventoryquickinboundadjust_product_options"
+            )
             if form.is_valid():
                 try:
                     inp = QuickAdjustInput(
@@ -738,13 +791,16 @@ class InboundQuickAdjustAdmin(_ProductOptionsMixin, admin.ModelAdmin):
                     quick_adjust_via_post_task(inp)
                     messages.success(request, "入库快调已过账。")
                     return redirect(
-                        f"{reverse('admin:inventory_inventoryquickinboundadjust_quick_adjust')}?owner={inp.owner.pk}"
+                        f"{reverse('admin:inventory_inventoryquickinboundadjust_quick_adjust')}"
+                        f"?owner={inp.owner.pk}"
                     )
                 except Exception as e:
                     messages.error(request, f"入库快调失败：{e}")
         else:
             form = InboundQuickAdjustForm(owner_id=owner_id)
-            form.inject_product_widget_attrs(request, "admin:inventory_inventoryquickinboundadjust_product_options")
+            form.inject_product_widget_attrs(
+                request, "admin:inventory_inventoryquickinboundadjust_product_options"
+            )
 
         ctx = {
             "opts": InventoryQuickInboundAdjust._meta,
@@ -784,7 +840,9 @@ class OutboundQuickAdjustAdmin(_ProductOptionsMixin, admin.ModelAdmin):
         owner_id = request.POST.get("owner") or request.GET.get("owner")
         if request.method == "POST":
             form = OutboundQuickAdjustForm(request.POST, owner_id=owner_id)
-            form.inject_product_widget_attrs(request, "admin:inventory_inventoryquickoutboundadjust_product_options")
+            form.inject_product_widget_attrs(
+                request, "admin:inventory_inventoryquickoutboundadjust_product_options"
+            )
             if form.is_valid():
                 try:
                     qty_out = form.cleaned_data["qty_out"]
@@ -802,13 +860,16 @@ class OutboundQuickAdjustAdmin(_ProductOptionsMixin, admin.ModelAdmin):
                     quick_adjust_via_post_task(inp)
                     messages.success(request, "出库快调已过账。")
                     return redirect(
-                        f"{reverse('admin:inventory_inventoryquickoutboundadjust_quick_adjust')}?owner={inp.owner.pk}"
+                        f"{reverse('admin:inventory_inventoryquickoutboundadjust_quick_adjust')}"
+                        f"?owner={inp.owner.pk}"
                     )
                 except Exception as e:
                     messages.error(request, f"出库快调失败：{e}")
         else:
             form = OutboundQuickAdjustForm(owner_id=owner_id)
-            form.inject_product_widget_attrs(request, "admin:inventory_inventoryquickoutboundadjust_product_options")
+            form.inject_product_widget_attrs(
+                request, "admin:inventory_inventoryquickoutboundadjust_product_options"
+            )
 
         ctx = {
             "opts": InventoryQuickOutboundAdjust._meta,

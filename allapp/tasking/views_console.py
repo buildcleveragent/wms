@@ -32,8 +32,9 @@ from allapp.outbound.authz import (
     strict_pick_queryset,
 )
 from allapp.products.identifier_lookup import product_search_q
-from .models import TaskAssignment, WmsTask, WmsTaskLine
 from allapp.tasking import services as task_services
+
+from .models import TaskAssignment, WmsTask, WmsTaskLine
 
 TASK_TYPE_SLUG_TO_URL = {
     "receive": "tasking_console:task_receive_list",
@@ -97,9 +98,7 @@ def _is_assisted_task(task) -> bool:
 
 def _task_action_allowed(user, task, *, endpoint: str, manager_allowed: bool = False) -> bool:
     allowed = _is_wh_operator(user) or (manager_allowed and _is_wh_manager(user))
-    if allowed and strict_pick_queryset(
-        WmsTask.objects.filter(pk=task.pk), user
-    ).exists():
+    if allowed and strict_pick_queryset(WmsTask.objects.filter(pk=task.pk), user).exists():
         return True
     # The compatibility switch never weakens authorization for assisted orders.
     if _is_assisted_task(task):
@@ -120,6 +119,7 @@ class TaskListView(LoginRequiredMixin, ListView):
     """任务列表（支持按 task_type/status 过滤 + 关键字模糊）。
     URL 示例：/tasking/console/tasks/?task_type=PICK&status=READY&q=SJ-
     """
+
     model = WmsTask
     template_name = "console/task_list.html"
     context_object_name = "tasks"
@@ -252,18 +252,19 @@ class TaskTypeListView(TaskListView):
     def _status_summary(self) -> List[Dict[str, Any]]:
         queryset = getattr(self, "status_base_queryset", None) or WmsTask.objects.none()
         counts = {
-            row["status"]: row["cnt"]
-            for row in queryset.values("status").annotate(cnt=Count("id"))
+            row["status"]: row["cnt"] for row in queryset.values("status").annotate(cnt=Count("id"))
         }
         summary: List[Dict[str, Any]] = []
         for status in self.status_choices:
             value = status.value if isinstance(status, WmsTask.Status) else str(status)
             label = status.label if isinstance(status, WmsTask.Status) else str(status)
-            summary.append({
-                "value": value,
-                "label": label,
-                "count": counts.get(value, 0),
-            })
+            summary.append(
+                {
+                    "value": value,
+                    "label": label,
+                    "count": counts.get(value, 0),
+                }
+            )
         return summary
 
     def _get_warehouse_options(self) -> Iterable[Dict[str, Any]]:
@@ -276,9 +277,7 @@ class TaskTypeListView(TaskListView):
             endpoint=f"tasking.console.{self.__class__.__name__}.warehouse_options",
         )
         return (
-            base_qs.order_by("warehouse__name")
-            .values("warehouse_id", "warehouse__name")
-            .distinct()
+            base_qs.order_by("warehouse__name").values("warehouse_id", "warehouse__name").distinct()
         )
 
     def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
@@ -425,16 +424,14 @@ class TaskLineWorkListView(LoginRequiredMixin, TemplateView):
         return super().dispatch(request, *args, **kwargs)
 
     def _base_queryset(self):
-        qs = (
-            WmsTaskLine.objects.select_related(
-                "task",
-                "task__owner",
-                "task__warehouse",
-                "product",
-                "from_location",
-                "to_location",
-            ).all()
-        )
+        qs = WmsTaskLine.objects.select_related(
+            "task",
+            "task__owner",
+            "task__warehouse",
+            "product",
+            "from_location",
+            "to_location",
+        ).all()
         return _scope_line_queryset(
             qs,
             self.request.user,
@@ -451,10 +448,7 @@ class TaskLineWorkListView(LoginRequiredMixin, TemplateView):
         if task_type:
             qs = qs.filter(task__task_type=task_type)
         if search:
-            qs = qs.filter(
-                Q(task__task_no__icontains=search)
-                | product_search_q(search)
-            )
+            qs = qs.filter(Q(task__task_no__icontains=search) | product_search_q(search))
         return qs
 
     def _annotate_scope(self, qs):
@@ -489,9 +483,7 @@ class TaskLineWorkListView(LoginRequiredMixin, TemplateView):
             & Q(_has_line=False)
         )
 
-        my_lines = list(
-            qs.filter(cond_mine).order_by("-_mine_line", "-_mine_head", "-id")
-        )
+        my_lines = list(qs.filter(cond_mine).order_by("-_mine_line", "-_mine_head", "-id"))
         pool_lines = list(qs.filter(cond_pool).order_by("-id"))
 
         ctx.update(
@@ -644,14 +636,13 @@ class TaskLineWorkView(LoginRequiredMixin, View):
 
 class TaskDetailView(LoginRequiredMixin, DetailView):
     """任务详情。仅展示基本信息 + 明细行清单。"""
+
     model = WmsTask
     template_name = "console/task_detail.html"
     context_object_name = "task"
 
     def get_queryset(self):
-        qs = WmsTask.objects.select_related(
-            "owner", "warehouse", "created_by", "updated_by"
-        )
+        qs = WmsTask.objects.select_related("owner", "warehouse", "created_by", "updated_by")
         return _scope_task_queryset(
             qs,
             self.request.user,
@@ -703,6 +694,7 @@ class _JsonMixin:
 
 class TaskPostView(LoginRequiredMixin, View, _JsonMixin):
     """触发任务过账；统一委托任务过账处理器。"""
+
     http_method_names = ["post"]
 
     @transaction.atomic
@@ -734,6 +726,7 @@ class TaskPostView(LoginRequiredMixin, View, _JsonMixin):
 
 class TaskClaimView(LoginRequiredMixin, View, _JsonMixin):
     """领取/占用任务（如果你已有 tasking.services.claim_task）。"""
+
     http_method_names = ["post"]
 
     @transaction.atomic
@@ -767,6 +760,7 @@ class TaskClaimView(LoginRequiredMixin, View, _JsonMixin):
 
 class TaskLineSaveSnapshotView(LoginRequiredMixin, View, _JsonMixin):
     """以“快照覆盖”的方式保存行扫描（优先调用 save_receiving_snapshot）。"""
+
     http_method_names = ["post"]
 
     @transaction.atomic
@@ -801,7 +795,9 @@ class TaskLineSaveSnapshotView(LoginRequiredMixin, View, _JsonMixin):
                     task_line_id=line.id, items=items, operator=request.user, source=source
                 )
             else:
-                return self._err("未找到 save_receiving_snapshot/scan_task，请在 tasking.services 中对接。")
+                return self._err(
+                    "未找到 save_receiving_snapshot/scan_task，请在 tasking.services 中对接。"
+                )
 
             return self._ok({"line_id": line.id, "result": result})
         except ValueError as ve:
@@ -812,6 +808,7 @@ class TaskLineSaveSnapshotView(LoginRequiredMixin, View, _JsonMixin):
 
 class TaskLineFinalizeView(LoginRequiredMixin, View, _JsonMixin):
     """行完成/固化（如果你有 finalize_task_line）。"""
+
     http_method_names = ["post"]
 
     @transaction.atomic

@@ -87,10 +87,14 @@ class PickScanIntegrityTests(TestCase):
         )
 
         from allapp.inventory.models import InventoryDetail
+
         for line in (self.line_1, self.line_2):
             detail = InventoryDetail.objects.create(
-                owner=self.owner, product=self.product, location=line.from_location,
-                onhand_qty=line.qty_plan, allocated_qty=line.qty_plan,
+                owner=self.owner,
+                product=self.product,
+                location=line.from_location,
+                onhand_qty=line.qty_plan,
+                allocated_qty=line.qty_plan,
             )
             line.plan_meta = {"inventory_detail_id": detail.pk}
             line.save(update_fields=["plan_meta"])
@@ -99,7 +103,10 @@ class PickScanIntegrityTests(TestCase):
         WmsTask.objects.filter(pk=self.task.pk).update(task_type="DISPATCH")
         for index, quantity in enumerate((1, 2)):
             result = services.scan_task(
-                self.task.pk, self.product.sku, quantity, by_user=self.user,
+                self.task.pk,
+                self.product.sku,
+                quantity,
+                by_user=self.user,
                 client_seq=f"dispatch-{index}",
             )
             self.assertEqual(result["line_id"], (self.line_1, self.line_2)[index].pk)
@@ -219,9 +226,7 @@ class PickScanIntegrityTests(TestCase):
         self.assertEqual(result["resolved"]["uom_name"], "箱")
 
     def test_real_package_and_other_barcodes_apply_snapshot_and_remain_repeatable(self):
-        carton_uom = ProductUom.objects.create(
-            code="PICK-INT-CTN", name="箱", is_active=True
-        )
+        carton_uom = ProductUom.objects.create(code="PICK-INT-CTN", name="箱", is_active=True)
         package = ProductPackage.objects.create(
             product=self.product,
             uom=carton_uom,
@@ -348,9 +353,7 @@ class TaskingRelatedScopeTests(TestCase):
     def setUp(self):
         self.owner = Owner.objects.create(code="TASK-SCOPE", name="Task scope")
         self.warehouse = Warehouse.objects.create(code="TSCOPEWH", name="Task scope WH")
-        self.other_warehouse = Warehouse.objects.create(
-            code="TSCOPEOTH", name="Task scope other"
-        )
+        self.other_warehouse = Warehouse.objects.create(code="TSCOPEOTH", name="Task scope other")
         self.user = get_user_model().objects.create_user(
             username="task-scope-wh-user", warehouse=self.warehouse
         )
@@ -360,9 +363,7 @@ class TaskingRelatedScopeTests(TestCase):
         self.assisted_user = get_user_model().objects.create_user(
             username="task-scope-assisted", warehouse=self.warehouse
         )
-        self.unbound_user = get_user_model().objects.create_user(
-            username="task-scope-none"
-        )
+        self.unbound_user = get_user_model().objects.create_user(username="task-scope-none")
         UserRoleScope.objects.create(
             user=self.user,
             role=UserRoleScope.Role.WAREHOUSE_MANAGER,
@@ -541,9 +542,7 @@ class TaskingRelatedScopeTests(TestCase):
 
     @override_settings(OUTBOUND_LEGACY_AUTHZ_MODE="enforce")
     def test_generic_scan_requires_operator_permission(self):
-        request = self.factory.post(
-            f"/api/tasking/tasks/{self.task.id}/scan/", {}, format="json"
-        )
+        request = self.factory.post(f"/api/tasking/tasks/{self.task.id}/scan/", {}, format="json")
         force_authenticate(request, user=self.user)
 
         response = WmsTaskViewSet.as_view({"post": "scan"})(request, pk=self.task.id)
@@ -559,9 +558,7 @@ class TaskingRelatedScopeTests(TestCase):
         )
         force_authenticate(request, user=self.user)
 
-        response = WmsTaskLineViewSet.as_view({"post": "bind"})(
-            request, pk=self.line.id
-        )
+        response = WmsTaskLineViewSet.as_view({"post": "bind"})(request, pk=self.line.id)
 
         self.assertEqual(response.status_code, 403)
 
@@ -588,9 +585,7 @@ class TaskingRelatedScopeTests(TestCase):
         response = WmsTaskViewSet.as_view({"post": "create"})(request)
 
         self.assertEqual(response.status_code, 403)
-        self.assertFalse(
-            WmsTask.objects.filter(task_no="TASK-SCOPE-CROSS-CREATE").exists()
-        )
+        self.assertFalse(WmsTask.objects.filter(task_no="TASK-SCOPE-CROSS-CREATE").exists())
 
 
 @override_settings(OUTBOUND_LEGACY_AUTHZ_MODE="enforce")
@@ -599,9 +594,7 @@ class TaskingRoleCapabilityApiTests(TestCase):
 
     def setUp(self):
         self.owner = Owner.objects.create(code="TASK-ROLE", name="Task role owner")
-        self.warehouse = Warehouse.objects.create(
-            code="TASKROLEWH", name="Task role warehouse"
-        )
+        self.warehouse = Warehouse.objects.create(code="TASKROLEWH", name="Task role warehouse")
         self.manager = get_user_model().objects.create_user(
             username="task-role-manager", password="x", warehouse=self.warehouse
         )
@@ -647,15 +640,11 @@ class TaskingRoleCapabilityApiTests(TestCase):
         self.manager.user_permissions.add(
             Permission.objects.get(content_type=task_ct, codename="view_wmstask"),
             Permission.objects.get(content_type=task_ct, codename="add_wmstask"),
-            Permission.objects.get(
-                content_type=task_ct, codename="taskconfirm_as_wh_manager"
-            ),
+            Permission.objects.get(content_type=task_ct, codename="taskconfirm_as_wh_manager"),
         )
         for user in (self.operator, self.other_operator):
             user.user_permissions.add(
-                Permission.objects.get(
-                    content_type=task_ct, codename="claim_task_as_wh_operator"
-                )
+                Permission.objects.get(content_type=task_ct, codename="claim_task_as_wh_operator")
             )
         # A plain model read grant must not turn a boss or owner manager into
         # an operational task user.
@@ -688,9 +677,7 @@ class TaskingRoleCapabilityApiTests(TestCase):
             status=WmsTask.Status.RELEASED,
         )
         TaskAssignment.objects.create(task=self.own_task, assignee=self.operator)
-        TaskAssignment.objects.create(
-            task=self.other_task, assignee=self.other_operator
-        )
+        TaskAssignment.objects.create(task=self.other_task, assignee=self.other_operator)
         self.factory = APIRequestFactory()
 
     def _request(self, method, path, data=None, *, user):
@@ -719,9 +706,7 @@ class TaskingRoleCapabilityApiTests(TestCase):
         self,
     ):
         list_view = WmsTaskViewSet.as_view({"get": "list"})
-        response = list_view(
-            self._request("get", "/api/tasking/tasks/", user=self.operator)
-        )
+        response = list_view(self._request("get", "/api/tasking/tasks/", user=self.operator))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             {row["id"] for row in self._rows(response)},

@@ -28,9 +28,7 @@ class AssistedOutboundHistoryTests(TestCase):
     def setUp(self):
         self.factory = APIRequestFactory()
         self.warehouse = Warehouse.objects.create(code="HIST-WH", name="History WH")
-        self.other_warehouse = Warehouse.objects.create(
-            code="HIST-WH-2", name="Other History WH"
-        )
+        self.other_warehouse = Warehouse.objects.create(code="HIST-WH-2", name="Other History WH")
         self.operator = self._operator("history-operator", self.warehouse)
         self.shift_operator = self._operator("history-shift", self.warehouse)
         self.other_operator = self._operator("history-other", self.other_warehouse)
@@ -45,9 +43,7 @@ class AssistedOutboundHistoryTests(TestCase):
             code="HIST-CUST",
             name="History Customer",
         )
-        self.uom = ProductUom.objects.create(
-            code="HIST-EA", name="件", is_active=True
-        )
+        self.uom = ProductUom.objects.create(code="HIST-EA", name="件", is_active=True)
         self.product = Product.objects.create(
             owner=self.owner,
             code="HIST-PRODUCT",
@@ -176,17 +172,13 @@ class AssistedOutboundHistoryTests(TestCase):
             password="x",
             warehouse=self.warehouse,
         )
-        denied = self._view(
-            "history", "/api/outbound/assisted-orders/history/", unprivileged
-        )
+        denied = self._view("history", "/api/outbound/assisted-orders/history/", unprivileged)
         self.assertEqual(denied.status_code, 403, denied.data)
 
     def test_history_search_filters_and_disabled_owner_options(self):
         recent = self._order(assisted_by=self.shift_operator, suffix="recent")
         self._task(recent, suffix="recent")
-        old = self._order(
-            suffix="old", assisted_at=timezone.now() - timedelta(days=40)
-        )
+        old = self._order(suffix="old", assisted_at=timezone.now() - timedelta(days=40))
         self._task(old, suffix="old")
 
         response = self._view(
@@ -207,9 +199,7 @@ class AssistedOutboundHistoryTests(TestCase):
         self.assertEqual(dated.status_code, 200, dated.data)
         self.assertEqual([row["id"] for row in dated.data["results"]], [recent.id])
 
-        options = self._view(
-            "history_options", "/api/outbound/assisted-orders/history-options/"
-        )
+        options = self._view("history_options", "/api/outbound/assisted-orders/history-options/")
         self.assertEqual(options.status_code, 200, options.data)
         self.assertIn(self.owner.id, [row["id"] for row in options.data["owners"]])
         self.assertIn(
@@ -237,9 +227,7 @@ class AssistedOutboundHistoryTests(TestCase):
     def test_stats_use_same_status_model_and_exact_totals(self):
         ready = self._order(suffix="ready")
         self._task(ready, suffix="ready")
-        completed = self._order(
-            suffix="completed", assisted_by=self.shift_operator, is_closed=True
-        )
+        completed = self._order(suffix="completed", assisted_by=self.shift_operator, is_closed=True)
         self._task(
             completed,
             suffix="completed",

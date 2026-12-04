@@ -1,6 +1,10 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { validateApiBase } from '../../frontend/api-base-policy.mjs'
+import { validateApiBase, weixinProjectConfig } from '../../frontend/api-base-policy.mjs'
 
 describe('shared API build policy', () => {
   it('uses same-origin only for H5 builds', () => {
@@ -53,5 +57,36 @@ describe('shared API build policy', () => {
         mode: 'production',
       }),
     ).toBe('https://wms.example.com/api')
+  })
+})
+
+describe('WeChat release project', () => {
+  it('writes the configured ID, verifies the artifact, and requires URL checking', () => {
+    const root = mkdtempSync(join(tmpdir(), 'wms-weixin-'))
+    const options = { platform: 'mp-weixin', root }
+    const appid = 'wx' + randomBytes(8).toString('hex')
+    const manifest = (urlCheck, manifestId = '') => writeFileSync(join(root, 'manifest.json'), JSON.stringify({
+      'mp-weixin': { appid: manifestId, setting: { urlCheck } },
+    }))
+    try {
+      manifest(true)
+      expect(() => weixinProjectConfig(options)).toThrow(/AppID/)
+      const plugin = weixinProjectConfig({ ...options, appid })
+      const project = { appid: 'touristappid', setting: { urlCheck: true } }
+      const asset = { type: 'asset', source: JSON.stringify(project) }
+      plugin.generateBundle.handler({}, { 'project.config.json': asset })
+      expect(JSON.parse(asset.source)).toEqual({ ...project, appid })
+      writeFileSync(join(root, 'project.config.json'), asset.source)
+      plugin.writeBundle({ dir: root })
+      writeFileSync(join(root, 'project.config.json'), JSON.stringify(project))
+      expect(() => plugin.writeBundle({ dir: root })).toThrow(/approved/)
+      manifest(true, appid)
+      expect(weixinProjectConfig({ ...options, appid: '' })).toBeTruthy()
+      expect(() => weixinProjectConfig({ ...options, appid: 'invalid' })).toThrow(/AppID/)
+      manifest(false)
+      expect(() => weixinProjectConfig({ ...options, appid })).toThrow(/urlCheck/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

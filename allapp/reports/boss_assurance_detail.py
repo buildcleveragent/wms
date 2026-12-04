@@ -25,7 +25,7 @@ def assurance_details(access, section, start, end, params):
     notices = []
     extra = {}
 
-    def render(row):
+    def event_row(row):
         return {
             "id": row.pk,
             "title": row.get_charge_type_display(),
@@ -37,6 +37,7 @@ def assurance_details(access, section, start, end, params):
             "target": {"kind": "billing", "id": row.pk},
         }
 
+    render = event_row
     if section == "unpriced_events":
         qs = events.filter(pricing_status__in=["PENDING", "UNPRICED"])
     elif section == "missing_accruals":

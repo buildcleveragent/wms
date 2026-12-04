@@ -91,7 +91,10 @@
           </view>
           <view class="cart-controls">
             <button class="quantity-button" :disabled="cartLocked" @click="decrease(index)">−</button>
-            <input :key="quantityRevision" class="quantity-input" type="digit" :disabled="cartLocked" :value="item.qty" @blur="normalizeQuantity(index, $event)" />
+            <input class="quantity-input" type="digit" :disabled="cartLocked"
+              :value="quantityDrafts[item.cart_id] ?? item.qty"
+              @input="quantityDrafts[item.cart_id] = $event.detail.value"
+              @blur="commitQuantity(index)" />
             <button class="quantity-button add" :disabled="cartLocked" @click="increase(index)">＋</button>
             <picker class="unit-picker" mode="selector" :disabled="cartLocked" :range="item.unit_options.map((unit) => unitLabel(unit, item))" :value="item.unit_index" @change="changeUnit(index, $event)">
               <view class="unit-value">{{ unitLabel(selectedUnit(item), item) }} <text>⌄</text></view>
@@ -234,7 +237,7 @@ const pendingCheckout = ref(null)
 const restored = ref(false)
 const draftStockUnverified = ref(false)
 const scanQueryLoading = ref(false)
-const quantityRevision = ref(0)
+const quantityDrafts = ref({})
 const cartLocked = computed(() => submitting.value || !!pendingCheckout.value || !restored.value || draftStockUnverified.value)
 let restoredScope = ''
 let scanSequence = 0
@@ -349,18 +352,37 @@ async function allProducts(query, stillCurrent) {
   return []
 }
 
-function normalizeQuantity(index, event) {
+function commitQuantity(index, value) {
+  const item = cartItems.value[index]
+  if (!item || cartLocked.value) return false
+  const next = value ?? quantityDrafts.value[item.cart_id]
+  if (next === undefined) return true
+  const previous = item.qty
+  item.qty = next
+  const error = validateCartStock(cartItems.value)
+  if (error) {
+    item.qty = previous
+    uni.showToast({ title: error, icon: 'none' })
+    setFeedback(error, 'error')
+    return false
+  }
+  delete quantityDrafts.value[item.cart_id]
+  return true
+}
+function increase(index) {
+  const item = cartItems.value[index]
+  if (item) commitQuantity(index, toNumber(item.qty, 0) + 1)
+}
+function decrease(index) {
   const item = cartItems.value[index]
   if (!item || cartLocked.value) return
-  const previous = item.qty
-  item.qty = event?.detail?.value ?? item.qty
-  const error = validateCartStock(cartItems.value)
-  if (error) { item.qty = previous; quantityRevision.value++; uni.showToast({ title: error, icon: 'none' }); setFeedback(error, 'error') }
+  delete quantityDrafts.value[item.cart_id]
+  if (toNumber(item.qty, 1) <= 1) removeItem(index)
+  else item.qty = toNumber(item.qty, 1) - 1
 }
-function increase(index) { const item = cartItems.value[index]; if (!item || cartLocked.value) return; normalizeQuantity(index, { detail: { value: toNumber(item.qty, 0) + 1 } }) }
-function decrease(index) { const item = cartItems.value[index]; if (!item || cartLocked.value) return; if (toNumber(item.qty, 1) <= 1) removeItem(index); else item.qty = toNumber(item.qty, 1) - 1 }
 function removeItem(index) {
   if (!restored.value || submitting.value || pendingCheckout.value) return
+  delete quantityDrafts.value[cartItems.value[index].cart_id]
   cartItems.value.splice(index, 1)
   if (!cartItems.value.length && draftStockUnverified.value) {
     draftStockUnverified.value = false
@@ -369,6 +391,7 @@ function removeItem(index) {
 }
 function changeUnit(index, event) {
   const item = cartItems.value[index]; if (!item || cartLocked.value) return
+  if (!commitQuantity(index)) return
   const previous = item.unit_index; item.unit_index = Number(event?.detail?.value || 0)
   const error = validateCartStock(cartItems.value)
   if (error) { item.unit_index = previous; uni.showToast({ title: error, icon: 'none' }); return }
@@ -452,7 +475,7 @@ function setOnsitePrice(item, value) {
 }
 
 async function openPayment() {
-  if (cartLocked.value) return
+  if (cartLocked.value || !cartItems.value.every((_, index) => commitQuantity(index))) return
   if (!shiftIsOpen.value) { shiftPanelOpen.value = true; uni.showToast({ title: '请先开班', icon: 'none' }); return }
   const error = validateCart(cartItems.value)
   if (error) { uni.showToast({ title: error, icon: 'none' }); return }
@@ -510,7 +533,7 @@ async function submitPendingSnapshot() {
     if (!response?.sale?.id) throw new Error('销售响应不完整，请继续确认原请求')
     if (!isCurrentSession(auth, session)) return
     storageRemove(requestKey); storageRemove(requestDraftKey); pendingCheckout.value = null
-    cartItems.value = []; remark.value = ''; paymentReference.value = ''; amountReceived.value = ''; paymentMethod.value = 'WECHAT'; paymentOpen.value = false
+    quantityDrafts.value = {}; cartItems.value = []; remark.value = ''; paymentReference.value = ''; amountReceived.value = ''; paymentMethod.value = 'WECHAT'; paymentOpen.value = false
     const saleNo = response?.sale?.sale_no || response?.receipt?.sale_no || response?.orders?.[0]?.order_no || ''
     uni.showModal({ title: '销售已记录', content: saleNo ? `单号：${saleNo}` : '库存和销售记录已更新。', showCancel: false })
     await loadShift()
@@ -555,7 +578,7 @@ function restoreCheckoutState() {
 watch(() => businessScope(auth), (scope) => {
   restored.value = false; restoredScope = ''; cancelProductChoices(); clearSearch()
   draftStockUnverified.value = false
-  cartItems.value = []; pendingCheckout.value = null; currentShift.value = null
+  quantityDrafts.value = {}; cartItems.value = []; pendingCheckout.value = null; currentShift.value = null
   paymentOpen.value = false; shiftPanelOpen.value = false; submitting.value = false; shiftLoading.value = false
   remark.value = ''; amountReceived.value = ''; paymentReference.value = ''; paymentMethod.value = 'WECHAT'
   if (scope && restoreCheckoutState()) void loadShift()

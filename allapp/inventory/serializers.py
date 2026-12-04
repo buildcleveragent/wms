@@ -1,6 +1,9 @@
 from rest_framework import serializers
-from .models import InventorySummary
+
 from allapp.core.formatters import format_product_qty
+
+from .models import InventorySummary
+
 #
 # class OwnerInventorySummarySerializer(serializers.ModelSerializer):
 #     product_id = serializers.IntegerField(source="product.id", read_only=True)
@@ -25,6 +28,7 @@ from allapp.core.formatters import format_product_qty
 #             "locked_qty",
 #             "damaged_qty",
 #         ]
+
 
 class OwnerInventorySummarySerializer(serializers.ModelSerializer):
     product_id = serializers.IntegerField(source="product.id", read_only=True)

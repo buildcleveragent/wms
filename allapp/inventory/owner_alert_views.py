@@ -16,7 +16,6 @@ from allapp.accounts.audit import record_audit_event
 from allapp.baseinfo.models import Owner
 
 from .models import OwnerInventoryAlertPolicy, ProductInventoryAlertPolicy
-from .owner_permissions import owner_inventory_scope
 from .owner_alerts import (
     CATEGORIES,
     DEFAULTS,
@@ -25,6 +24,7 @@ from .owner_alerts import (
     effective,
     product_info,
 )
+from .owner_permissions import owner_inventory_scope
 
 
 class Conflict(APIException):

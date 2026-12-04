@@ -430,7 +430,10 @@ def stock_groups(scope, qs, page, size):
         )
         rows.append(
             {
-                "id": f"{row['warehouse_id']}:{row['owner_id']}:{row['product_id']}:{row['base_unit']}",
+                "id": (
+                    f"{row['warehouse_id']}:{row['owner_id']}"
+                    f":{row['product_id']}:{row['base_unit']}"
+                ),
                 "title": row["product__name"],
                 "fields": fields(
                     本期实际净增减=row["delta"],

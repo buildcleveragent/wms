@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
-
 from openpyxl import Workbook
 
 from allapp.baseinfo.models import Owner

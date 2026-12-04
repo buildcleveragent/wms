@@ -36,9 +36,7 @@ class AssistedIdempotencyFingerprintTests(SimpleTestCase):
             ship_to="测试地址",
             memo="备注",
             assistance_reason="现场委托",
-            lines=_Lines(
-                [SimpleNamespace(product_id=33, base_qty=Decimal("2.000"))]
-            ),
+            lines=_Lines([SimpleNamespace(product_id=33, base_qty=Decimal("2.000"))]),
         )
 
     def _payload(self):

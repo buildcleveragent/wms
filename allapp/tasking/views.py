@@ -10,6 +10,7 @@ DRF views / viewsets for allapp.tasking
 
 URL 参考（在 urls.py 中注册 router：见文件底部注释）
 """
+
 from __future__ import annotations
 
 import logging
@@ -18,23 +19,32 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.shortcuts import get_object_or_404
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError as DRFValidationError
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
-from django_filters.rest_framework import DjangoFilterBackend
 
 from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
 from allapp.outbound.authz import get_assisted_order_for_task
 
 from .models import (
-    WmsTask, WmsTaskLine, TaskAssignment, TaskStatusLog, TaskScanLog,
+    TaskAssignment,
+    TaskScanLog,
+    TaskStatusLog,
+    WmsTask,
+    WmsTaskLine,
 )
 from .serializers import (
-    WmsTaskSerializer, WmsTaskBriefSerializer, WmsTaskDetailSerializer,
+    TaskAssignmentSerializer,
+    TaskScanLogSerializer,
+    TaskStatusLogSerializer,
+    WmsTaskBriefSerializer,
+    WmsTaskDetailSerializer,
     WmsTaskLineSerializer,
-    TaskAssignmentSerializer, TaskStatusLogSerializer, TaskScanLogSerializer,
+    WmsTaskSerializer,
 )
 
 # 如果已经实现了服务层，这里统一集中引用；若尚未实现，可先注释这些调用。
@@ -187,9 +197,7 @@ class OwnerWarehouseScopedQuerysetMixin:
         scoped, reason = self._resolved_scope(qs, user)
         if reason in {"superuser", "unauthenticated"}:
             return scoped
-        mode = str(
-            getattr(settings, "OUTBOUND_LEGACY_AUTHZ_MODE", "enforce")
-        ).strip().lower()
+        mode = str(getattr(settings, "OUTBOUND_LEGACY_AUTHZ_MODE", "enforce")).strip().lower()
         if mode == "shadow":
             self._log_shadow_denial(qs, scoped, reason, user)
             logger.warning(
@@ -204,16 +212,12 @@ class OwnerWarehouseScopedQuerysetMixin:
         return self.scope_queryset(qs)
 
     def _legacy_mode(self) -> str:
-        return str(
-            getattr(settings, "OUTBOUND_LEGACY_AUTHZ_MODE", "enforce")
-        ).strip().lower()
+        return str(getattr(settings, "OUTBOUND_LEGACY_AUTHZ_MODE", "enforce")).strip().lower()
 
     def _write_scope(self, model, validated_data, instance=None):
         if model is WmsTask:
             owner = validated_data.get("owner", getattr(instance, "owner", None))
-            warehouse = validated_data.get(
-                "warehouse", getattr(instance, "warehouse", None)
-            )
+            warehouse = validated_data.get("warehouse", getattr(instance, "warehouse", None))
         elif model is WmsTaskLine:
             task = validated_data.get("task", getattr(instance, "task", None))
             owner = getattr(task, "owner", None)
@@ -268,12 +272,9 @@ class OwnerWarehouseScopedQuerysetMixin:
         if model is WmsTask:
             target_task = instance
         elif model is WmsTaskLine:
-            target_task = (validated_data or {}).get(
-                "task", getattr(instance, "task", None)
-            )
+            target_task = (validated_data or {}).get("task", getattr(instance, "task", None))
         is_assisted = bool(
-            target_task is not None
-            and get_assisted_order_for_task(target_task) is not None
+            target_task is not None and get_assisted_order_for_task(target_task) is not None
         )
         if self._legacy_mode() == "shadow" and not is_assisted:
             logger.warning(
@@ -297,9 +298,7 @@ class OwnerWarehouseScopedQuerysetMixin:
         if user and user.is_authenticated and user.is_superuser:
             return
         scope = AccessScope.for_user(user)
-        scoped, reason = self._resolved_scope(
-            WmsTask.objects.filter(pk=task.pk), user
-        )
+        scoped, reason = self._resolved_scope(WmsTask.objects.filter(pk=task.pk), user)
         allowed = bool(
             user
             and user.is_authenticated
@@ -367,10 +366,9 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     """
 
     permission_classes = [TaskingOperationalPermission]
-    queryset = (
-        WmsTask.objects.select_related("owner", "warehouse", "created_by", "updated_by")
-        .all()
-    )
+    queryset = WmsTask.objects.select_related(
+        "owner", "warehouse", "created_by", "updated_by"
+    ).all()
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = {
@@ -393,8 +391,17 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     }
     search_fields = ["task_no", "task_group_no", "ref_no", "remark"]
     ordering_fields = [
-        "id", "task_no", "task_type", "status", "priority",
-        "released_at", "planned_start", "planned_end", "started_at", "finished_at", "created_at",
+        "id",
+        "task_no",
+        "task_type",
+        "status",
+        "priority",
+        "released_at",
+        "planned_start",
+        "planned_end",
+        "started_at",
+        "finished_at",
+        "created_at",
     ]
     ordering = ["-created_at"]
 
@@ -408,20 +415,26 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     # -------- 任务生命周期动作（调用服务层；如未实现则返回 501） --------
     def _svc_or_501(self, fn_name: str, *args, **kwargs):
         if task_svc is None:
-            return Response({"detail": f"services.{fn_name} 尚未实现"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+            return Response(
+                {"detail": f"services.{fn_name} 尚未实现"}, status=status.HTTP_501_NOT_IMPLEMENTED
+            )
         fn = getattr(task_svc, fn_name, None)
         if not callable(fn):
-            return Response({"detail": f"services.{fn_name} 未找到"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+            return Response(
+                {"detail": f"services.{fn_name} 未找到"}, status=status.HTTP_501_NOT_IMPLEMENTED
+            )
         return fn(*args, **kwargs)
 
     @action(detail=True, methods=["get", "post"], url_path="reallocate-sale-line")
     def reallocate_sale_line(self, request, pk=None):
         from django.core.exceptions import ValidationError
+
         from allapp.outbound.pick_reallocation import (
             can_reallocate,
             mark_reallocatable_lines,
             reallocate_sale_line,
         )
+
         from .serializers import PickReallocationInput
 
         task = self.get_object()
@@ -579,7 +592,9 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     def scan(self, request, pk=None):
         task = self.get_object()
         if task.task_type == WmsTask.TaskType.RELOC:
-            raise DRFValidationError("移库任务必须通过 /api/relocation/pda/tasks/{id}/record/ 执行。")
+            raise DRFValidationError(
+                "移库任务必须通过 /api/relocation/pda/tasks/{id}/record/ 执行。"
+            )
         self._gate_task_action(
             task,
             permission=_TASKING_OPERATOR_PERMISSION,
@@ -604,10 +619,9 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
 class WmsTaskLineViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     permission_classes = [TaskingOperationalPermission]
     serializer_class = WmsTaskLineSerializer
-    queryset = (
-        WmsTaskLine.objects.select_related("task", "product", "from_location", "to_location")
-        .all()
-    )
+    queryset = WmsTaskLine.objects.select_related(
+        "task", "product", "from_location", "to_location"
+    ).all()
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = {
@@ -623,9 +637,7 @@ class WmsTaskLineViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSe
     @action(detail=True, methods=["post"], url_path="bind")
     def bind(self, request, pk=None):
         line = self.get_object()
-        self._gate_generic_write(
-            operation="change", model=WmsTaskLine, instance=line
-        )
+        self._gate_generic_write(operation="change", model=WmsTaskLine, instance=line)
         # 绑定外部对象（GenericForeignKey）
         content_type_id = request.data.get("content_type_id")
         object_id = request.data.get("object_id")
@@ -638,9 +650,7 @@ class WmsTaskLineViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSe
     @action(detail=True, methods=["post"], url_path="unbind")
     def unbind(self, request, pk=None):
         line = self.get_object()
-        self._gate_generic_write(
-            operation="change", model=WmsTaskLine, instance=line
-        )
+        self._gate_generic_write(operation="change", model=WmsTaskLine, instance=line)
         partial = {"bound_content_type": None, "bound_object_id": None}
         ser = self.get_serializer(line, data=partial, partial=True)
         ser.is_valid(raise_exception=True)
@@ -672,8 +682,15 @@ class TaskStatusLogViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ReadOnlyM
 class TaskScanLogViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = [TaskingOperationalPermission]
     serializer_class = TaskScanLogSerializer
-    queryset = TaskScanLog.objects.select_related("task", "task_line", "product", "location", "by_user").all()
+    queryset = TaskScanLog.objects.select_related(
+        "task", "task_line", "product", "location", "by_user"
+    ).all()
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = {"task": ["exact"], "task_line": ["exact"], "product": ["exact"], "location": ["exact"]}
+    filterset_fields = {
+        "task": ["exact"],
+        "task_line": ["exact"],
+        "product": ["exact"],
+        "location": ["exact"],
+    }
     ordering_fields = ["created_at", "id"]
     ordering = ["-created_at", "-id"]

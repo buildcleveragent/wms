@@ -328,7 +328,10 @@ def _validate_prices_and_shape(items, products):
         is_gift = raw.get("is_gift", False)
         onsite_price = raw.get("onsite_price", False)
         if onsite_price and (product.price is not None or is_gift or explicit_amount is not None):
-            _error("onsite_price", f"{product.code} 请重新核对档案，现场定价只适用于未定价商品的正单价。")
+            _error(
+                "onsite_price",
+                f"{product.code} 请重新核对档案，现场定价只适用于未定价商品的正单价。",
+            )
         if is_gift:
             price_source = "gift"
             if product.price is None:

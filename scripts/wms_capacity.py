@@ -540,7 +540,7 @@ def local_artifact(parent, reference):
 
 def build_report(observations, client_dirs, profile):
     external = load(observations)
-    # Only the collector supplies latency/request counts. External telemetry supplies server metrics.
+    # The collector measures latency and counts requests. Server metrics come from telemetry.
     output = {k: external[k] for k in ("deployment_identity", "resource_limits")}
     output.update(runs=[], warmup_seconds=profile["capacity"]["warmup_seconds"])
     seen = set()

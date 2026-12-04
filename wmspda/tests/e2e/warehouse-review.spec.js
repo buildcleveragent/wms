@@ -102,7 +102,7 @@ test('mobile rejects with a mandatory reason and shows a read-only result', asyn
   await expect(page.getByText('最近仓库退回原因：配送地址需确认')).toBeVisible()
   await expect(page.locator('.reject-button')).toHaveCount(0)
   await expect(page.getByText('订单已退回', { exact: true })).not.toBeVisible()
-  await page.evaluate(() => uni.pageScrollTo({ scrollTop: 0, duration: 0 }))
+  await page.locator('.status').scrollIntoViewIfNeeded()
   await page.screenshot({ path: '/tmp/wms-warehouse-review-mobile.png', fullPage: true })
   expect(context.mutations[0].payload.reason).toBe('配送地址需确认')
   expect(context.errors).toEqual([])

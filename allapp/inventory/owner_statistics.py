@@ -124,6 +124,7 @@ AGGREGATES = """category, base_unit, MIN(base_unit_name) AS base_unit_name, curr
     SUM(posting_status <> 'POSTED') AS posting_pending_count"""
 
 
+# Only fixed grouping, ordering and predicate fragments enter SQL. Values are bound.
 class OwnerStatistics(OwnerHistory):
     """Aggregate business facts in MySQL before paginating complete calendar groups."""
 
@@ -188,6 +189,10 @@ class OwnerStatistics(OwnerHistory):
             names = [c[0] for c in cursor.description]
             return [dict(zip(names, row)) for row in cursor.fetchall()]
 
+    def count_facts(self, where, params):
+        sql = f"SELECT COUNT(*) AS n FROM statistics_facts WHERE {where}"  # nosec B608
+        return self.query(sql, params)[0]["n"]
+
     def where(self):
         where, params = super().where()
         for column in ("base_unit", "currency"):
@@ -209,7 +214,7 @@ class OwnerStatistics(OwnerHistory):
     def summary(self):
         where, params = self.where()
         totals = self.query(
-            f"SELECT {AGGREGATES} FROM statistics_facts WHERE {where} "
+            f"SELECT {AGGREGATES} FROM statistics_facts WHERE {where} "  # nosec B608
             "GROUP BY category, base_unit, currency ORDER BY category, base_unit, currency",
             params,
         )
@@ -246,14 +251,15 @@ class OwnerStatistics(OwnerHistory):
         where, params = self.where()
         grouping = self.group_expression(view)
         grouped = (
-            f"SELECT {grouping} AS group_key FROM statistics_facts WHERE {where} GROUP BY group_key"
+            f"SELECT {grouping} AS group_key FROM statistics_facts "  # nosec B608
+            f"WHERE {where} GROUP BY group_key"
         )
-        count = self.query(f"SELECT COUNT(*) AS n FROM ({grouped}) groups_count", params)[0]["n"]
+        count = self.count_rows(grouped, params)
         if export and count > MAX_EXPORT_ROWS:
             raise ExportTooLarge()
         page, size = self.filters["page"], self.filters["page_size"]
         limit, offset = (MAX_EXPORT_ROWS, 0) if export else (size, (page - 1) * size)
-        order = self.filters["order"].upper()
+        order = self.sql_order
         sort = (
             f"group_key IS NULL, group_key {order}"
             if view == "periods"
@@ -267,7 +273,7 @@ class OwnerStatistics(OwnerHistory):
             "MIN(warehouse_name) AS warehouse_name, MIN(counterparty) AS counterparty, "
             "MIN(category) AS category, COUNT(DISTINCT product_id) AS product_count "
             f"FROM statistics_facts WHERE {where} GROUP BY group_key "
-            f"ORDER BY {sort} LIMIT %s OFFSET %s",
+            f"ORDER BY {sort} LIMIT %s OFFSET %s",  # nosec B608
             [*params, limit, offset],
         )
         if rows:
@@ -275,7 +281,7 @@ class OwnerStatistics(OwnerHistory):
             totals = self.query(
                 f"SELECT {grouping} AS group_key, {AGGREGATES} FROM statistics_facts "
                 f"WHERE {where} AND ({chosen}) GROUP BY group_key, category, base_unit, currency "
-                "ORDER BY category, base_unit, currency",
+                "ORDER BY category, base_unit, currency",  # nosec B608
                 [*params, *(r["group_key"] for r in rows)],
             )
             by_key = {}
@@ -353,14 +359,13 @@ class OwnerStatistics(OwnerHistory):
         where, params = self.where()
         where += " AND event_id = %s"
         params.append(event_id)
-        count = self.query(f"SELECT COUNT(*) AS n FROM statistics_facts WHERE {where}", params)[0][
-            "n"
-        ]
+        count = self.count_facts(where, params)
         if not count:
             raise NotFound("当前货主和筛选条件下没有收发明细。")
         page, size = self.filters["page"], self.filters["page_size"]
         rows = self.query(
-            f"SELECT * FROM statistics_facts WHERE {where} ORDER BY id LIMIT %s OFFSET %s",
+            f"SELECT * FROM statistics_facts WHERE {where} "  # nosec B608
+            "ORDER BY id LIMIT %s OFFSET %s",
             [*params, size, (page - 1) * size],
         )
         evidence = self.receipt_evidence({r["receipt_id"] for r in rows if r["receipt_id"]})
@@ -386,15 +391,13 @@ class OwnerStatistics(OwnerHistory):
         view = self.filters["view"]
         if view == "events":
             where, params = self.where()
-            count = self.query(f"SELECT COUNT(*) AS n FROM statistics_facts WHERE {where}", params)[
-                0
-            ]["n"]
+            count = self.count_facts(where, params)
             if count > MAX_EXPORT_ROWS:
                 raise ExportTooLarge()
-            order = self.filters["order"].upper()
+            order = self.sql_order
             rows = self.query(
                 f"SELECT * FROM statistics_facts WHERE {where} "
-                f"ORDER BY posted_at IS NULL, posted_at {order}, id {order}",
+                f"ORDER BY posted_at IS NULL, posted_at {order}, id {order}",  # nosec B608
                 params,
             )
             headers = [

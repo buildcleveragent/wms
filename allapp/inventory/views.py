@@ -80,6 +80,7 @@ class OwnerInventorySummaryViewSet(mixins.ListModelMixin, viewsets.GenericViewSe
         qs = InventorySummary.objects.filter(is_active=True, owner_id=scope.single_owner_id)
 
         from .owner_export import filter_summary
+
         q = (self.request.query_params.get("search") or "").strip()
         return (
             filter_summary(qs, q)
@@ -126,7 +127,9 @@ class CompanyInventorySummaryViewSet(mixins.ListModelMixin, viewsets.GenericView
         warehouses = Warehouse.objects.all()
         if not scope.is_global:
             warehouses = warehouses.filter(id__in=scope.warehouse_ids)
-        return Response(list(warehouses.order_by("name", "code", "id").values("id", "code", "name")))
+        return Response(
+            list(warehouses.order_by("name", "code", "id").values("id", "code", "name"))
+        )
 
     def _check_company_level_permission(self, user):
         if user.is_superuser:

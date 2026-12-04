@@ -22,13 +22,15 @@ class ReviewDetailTests(PhysicalReviewFixture, TestCase):
         self.assertEqual(self.post_review(task).status_code, 200)
 
     def test_order_product_and_pick_evidence_survive_posting(self):
+        self.product.spec = "每件十二个"
+        self.product.save(update_fields=["spec"])
         task = self.ready_pick()
         order = OutboundOrder.objects.get(pk=task.source_pk)
         order.memo = "轻放"
         order.ship_to = "客户配送地址"
         order.delivery_method = "OWN_TRUCK"
         order.save(update_fields=["memo", "ship_to", "delivery_method"])
-        self.product.spec = "每件十二个"
+        self.product.spec = "主档更新后的规格"
         self.product.save(update_fields=["spec"])
         body = self.context(task).data
         self.assertEqual(body["order"]["customer_name"], self.customer.name)

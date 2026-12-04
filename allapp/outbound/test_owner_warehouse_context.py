@@ -1,15 +1,15 @@
-from io import BytesIO, StringIO
 from decimal import Decimal
+from io import BytesIO, StringIO
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
-from rest_framework.test import APIRequestFactory, force_authenticate
 from openpyxl import Workbook
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import UserRoleScope
 from allapp.baseinfo.models import Customer, Owner, OwnerWarehouseBinding
@@ -315,9 +315,7 @@ class DropShipImportWarehouseTests(TestCase):
         return SimpleUploadedFile(
             filename,
             output.getvalue(),
-            content_type=(
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            ),
+            content_type=("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         )
 
     def _import(self, *, filename="drop-ship.xlsx", warehouse_marker=...):
@@ -428,9 +426,7 @@ class DropShipImportWarehouseTests(TestCase):
         )
         force_authenticate(request, user=self.user)
 
-        response = OutboundOrderViewSet.as_view({"post": "import_drop_ship_excel"})(
-            request
-        )
+        response = OutboundOrderViewSet.as_view({"post": "import_drop_ship_excel"})(request)
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["total_rows"], 3)
@@ -442,9 +438,7 @@ class DropShipImportWarehouseTests(TestCase):
         self.assertEqual(len(response.data["skips"]), 1)
         created = OutboundOrder.objects.get(src_bill_no="DROP-ORDER-SUCCESS")
         self.assertEqual(created.warehouse_id, self.warehouse.id)
-        self.assertFalse(
-            OutboundOrder.objects.filter(src_bill_no="DROP-ORDER-FAIL").exists()
-        )
+        self.assertFalse(OutboundOrder.objects.filter(src_bill_no="DROP-ORDER-FAIL").exists())
 
 
 class SeedOwnerWarehouseBindingsCommandTests(TestCase):

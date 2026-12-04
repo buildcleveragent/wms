@@ -528,15 +528,19 @@ class OutboundOrderAdmin(admin.ModelAdmin):
 
         reason = (request.POST.get("reason") or "").strip()
         if not request.POST.get("apply") or not reason or len(reason) > 500:
-            return TemplateResponse(request, "admin/outbound/outboundorder/warehouse_reject.html", {
-                **self.admin_site.each_context(request),
-                "title": "仓库退回出库订单",
-                "opts": self.model._meta,
-                "orders": queryset,
-                "action_checkbox_name": ACTION_CHECKBOX_NAME,
-                "reason": reason,
-                "error": "请填写 1 至 500 字的退回原因。" if request.POST.get("apply") else "",
-            })
+            return TemplateResponse(
+                request,
+                "admin/outbound/outboundorder/warehouse_reject.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "title": "仓库退回出库订单",
+                    "opts": self.model._meta,
+                    "orders": queryset,
+                    "action_checkbox_name": ACTION_CHECKBOX_NAME,
+                    "reason": reason,
+                    "error": "请填写 1 至 500 字的退回原因。" if request.POST.get("apply") else "",
+                },
+            )
         ok, err = 0, []
         for order in queryset:
             try:

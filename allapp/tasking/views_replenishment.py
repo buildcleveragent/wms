@@ -333,7 +333,9 @@ class ReplenishmentTaskViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ReplenishmentTaskSerializer
 
     def get_queryset(self):
-        return replenishment_task_queryset(self.request.user, self.request.query_params, self.action)
+        return replenishment_task_queryset(
+            self.request.user, self.request.query_params, self.action
+        )
 
     @action(detail=True, methods=["post"])
     def claim(self, request, pk=None):

@@ -39,7 +39,6 @@ from allapp.products.models import (
     ProductUom,
 )
 
-
 HEADERS = [
     "收件人姓名",
     "收件人手机/电话",
@@ -256,9 +255,7 @@ class DropShipImportSecurityTests(TestCase):
         ):
             with self.subTest(merchant_code=merchant_code):
                 result = self.service().import_file(
-                    self.workbook_file(
-                        [self.row(order_no=order_no, merchant_code=merchant_code)]
-                    )
+                    self.workbook_file([self.row(order_no=order_no, merchant_code=merchant_code)])
                 )
                 self.assertEqual(result["success_count"], 1, result)
 
@@ -287,9 +284,7 @@ class DropShipImportSecurityTests(TestCase):
                 )
                 self.assertEqual(result["fail_count"], 1, result)
                 self.assertIn(message, result["errors"][0]["reason"])
-                self.assertFalse(
-                    OutboundOrder.objects.filter(src_bill_no=order_no).exists()
-                )
+                self.assertFalse(OutboundOrder.objects.filter(src_bill_no=order_no).exists())
 
     def test_external_identifier_must_be_currently_effective(self):
         now = timezone.now()
@@ -316,9 +311,7 @@ class DropShipImportSecurityTests(TestCase):
             source_system="ECOM",
             external_code="ECOM-DELETED",
         )
-        ProductExternalIdentifier.all_objects.filter(pk=deleted.pk).update(
-            is_deleted=True
-        )
+        ProductExternalIdentifier.all_objects.filter(pk=deleted.pk).update(is_deleted=True)
 
         rows = [
             self.row(order_no=f"INACTIVE-{index}", merchant_code=value)
@@ -333,9 +326,7 @@ class DropShipImportSecurityTests(TestCase):
 
         set_identifier_active(retired, True)
         reactivated = self.service().import_file(
-            self.workbook_file(
-                [self.row(order_no="REACTIVATED", merchant_code="ERP-RETIRED")]
-            )
+            self.workbook_file([self.row(order_no="REACTIVATED", merchant_code="ERP-RETIRED")])
         )
         self.assertEqual(reactivated["success_count"], 1, reactivated)
 
@@ -380,9 +371,7 @@ class DropShipImportSecurityTests(TestCase):
         conflict._identifier_service_write = True
         conflict.save()
         conflicted = self.service().import_file(
-            self.workbook_file(
-                [self.row(order_no="CONFLICT", merchant_code=self.product.code)]
-            )
+            self.workbook_file([self.row(order_no="CONFLICT", merchant_code=self.product.code)])
         )
         self.assertEqual(conflicted["fail_count"], 1, conflicted)
         self.assertIn("编码冲突", conflicted["errors"][0]["reason"])
@@ -435,9 +424,7 @@ class DropShipImportSecurityTests(TestCase):
             ),
             self.assertLogs("allapp.outbound.drop_ship_import", level="ERROR") as logs,
         ):
-            result = service.import_file(
-                self.workbook_file([self.row(order_no="UNKNOWN")])
-            )
+            result = service.import_file(self.workbook_file([self.row(order_no="UNKNOWN")]))
 
         self.assertEqual(result["errors"][0]["reason"], GENERIC_ROW_ERROR)
         self.assertNotIn("secret database detail", result["errors"][0]["reason"])

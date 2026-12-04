@@ -13,6 +13,7 @@ def table(label):
     return connection.ops.quote_name(apps.get_model(label)._meta.db_table)
 
 
+# All substitutions below are quoted Django model table names.
 def facts_sql():
     """Return an owner-parameterized, reusable CTE defining ``facts``."""
     tables = {
@@ -202,7 +203,7 @@ facts AS (
          OR NULLIF(posting_batch, '') IS NOT NULL)), 0) AS countable
     FROM classified
 )
-""".format(**tables)
+""".format(**tables)  # nosec B608
 
 
 NUMBERING_SQL = """

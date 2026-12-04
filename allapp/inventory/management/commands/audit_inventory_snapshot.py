@@ -7,7 +7,9 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from allapp.inventory.snapshot_audit import DIMENSIONS, audit_day as _audit_day
+from allapp.inventory.snapshot_audit import DIMENSIONS
+from allapp.inventory.snapshot_audit import audit_day as _audit_day
+
 
 def _review_rows(audit, source, as_of):
     findings = audit["issues"].copy()

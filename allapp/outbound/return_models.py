@@ -7,6 +7,7 @@ from django.db.models import Q
 from allapp.core.models import BaseModel
 from allapp.core.product_identity import ProductIdentitySnapshotMixin
 
+
 class ReturnOrder(BaseModel):
     class Status(models.TextChoices):
         DRAFT = "DRAFT", "草稿"

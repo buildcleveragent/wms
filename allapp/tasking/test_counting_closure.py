@@ -12,8 +12,8 @@ from allapp.baseinfo.models import Owner, OwnerWarehouseBinding
 from allapp.inventory.models import InventoryDetail
 from allapp.locations.models import Location, Subwarehouse, Warehouse
 from allapp.products.models import Product, ProductUom
-from allapp.tasking.count_views import CountLineSerializer
 from allapp.tasking.admin import CountWizardForm
+from allapp.tasking.count_views import CountLineSerializer
 from allapp.tasking.counting import (
     approve_count_task,
     assert_inventory_not_count_locked,
@@ -96,9 +96,7 @@ class CountProductionClosureTests(TestCase):
         self.assertEqual(result["outcome"], "AUTO_POSTED_NO_DIFF")
         self.assertEqual(task.status, WmsTask.Status.COMPLETED)
         self.assertEqual(task.posting_status, WmsTask.PostingStatus.POSTED)
-        self.assertFalse(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     @override_settings(COUNT_MAX_TIMES=1)
     def test_zero_physical_count_is_counted_and_waits_for_approval(self):
@@ -119,9 +117,7 @@ class CountProductionClosureTests(TestCase):
         self.assertEqual(extra.qty_diff, Decimal("-5.0000"))
         self.assertEqual(result["outcome"], "PENDING_APPROVAL")
         self.assertEqual(task.review_status, WmsTask.ReviewStatus.PENDING)
-        self.assertTrue(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertTrue(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     @override_settings(COUNT_MAX_TIMES=2)
     def test_difference_creates_released_recount_and_keeps_lock(self):
@@ -144,9 +140,7 @@ class CountProductionClosureTests(TestCase):
         self.assertEqual(recount.status, WmsTask.Status.RELEASED)
         self.assertEqual(recount.assignments.get().assignee_id, self.manager.id)
         self.assertTrue(
-            CountScopeLock.objects.filter(
-                active_task=recount, released_at__isnull=True
-            ).exists()
+            CountScopeLock.objects.filter(active_task=recount, released_at__isnull=True).exists()
         )
 
     def test_scope_lock_blocks_other_inventory_changes(self):
@@ -197,9 +191,7 @@ class CountProductionClosureTests(TestCase):
 
         self.detail.refresh_from_db()
         self.assertEqual(self.detail.onhand_qty, Decimal("4.0000"))
-        self.assertFalse(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     @override_settings(COUNT_MAX_TIMES=1)
     def test_rejected_difference_does_not_change_inventory_and_releases_lock(self):
@@ -216,9 +208,7 @@ class CountProductionClosureTests(TestCase):
 
         self.detail.refresh_from_db()
         self.assertEqual(self.detail.onhand_qty, Decimal("5.0000"))
-        self.assertFalse(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     def test_auto_post_failure_is_retryable_and_keeps_lock(self):
         task = self.create_and_release()
@@ -238,23 +228,17 @@ class CountProductionClosureTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(result["outcome"], "POSTING_FAILED")
         self.assertEqual(task.posting_status, WmsTask.PostingStatus.FAILED)
-        self.assertTrue(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertTrue(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
         post_count_task(task.id, by_user=self.manager)
         task.refresh_from_db()
         self.assertEqual(task.posting_status, WmsTask.PostingStatus.POSTED)
-        self.assertFalse(
-            CountScopeLock.objects.filter(released_at__isnull=True).exists()
-        )
+        self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     def test_blind_line_hides_book_quantity_from_operator(self):
         task = self.create_and_release()
         line = task.lines.select_related("task", "product", "from_location").get()
-        operator = get_user_model().objects.create_user(
-            username="count-operator", password="x"
-        )
+        operator = get_user_model().objects.create_user(username="count-operator", password="x")
         request = APIRequestFactory().get("/")
         request.user = operator
 
@@ -299,23 +283,17 @@ class CountProductionClosureTests(TestCase):
         self.assertFalse(first["idempotent"])
         self.assertTrue(retry["idempotent"])
         self.assertEqual(
-            TaskScanLog.objects.filter(
-                task=task, status=TaskScanLog.ScanStatus.OK
-            ).count(),
+            TaskScanLog.objects.filter(task=task, status=TaskScanLog.ScanStatus.OK).count(),
             1,
         )
         self.assertEqual(
-            TaskScanLog.objects.filter(
-                task=task, status=TaskScanLog.ScanStatus.IGNORED
-            ).count(),
+            TaskScanLog.objects.filter(task=task, status=TaskScanLog.ScanStatus.IGNORED).count(),
             1,
         )
 
     def test_operator_api_lists_claims_and_records_blind_zero_count(self):
         task = self.create_and_release()
-        operator = get_user_model().objects.create_user(
-            username="count-api-operator", password="x"
-        )
+        operator = get_user_model().objects.create_user(username="count-api-operator", password="x")
         operator.user_permissions.add(
             Permission.objects.get(
                 content_type__app_label="tasking", codename="claim_task_as_wh_operator"

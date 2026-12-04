@@ -28,11 +28,7 @@ TASK_VIEW_PERMISSION = "tasking.view_wmstask"
 
 def legacy_authz_mode() -> str:
     value = str(getattr(settings, "OUTBOUND_LEGACY_AUTHZ_MODE", "enforce") or "enforce")
-    return (
-        value.strip().lower()
-        if value.strip().lower() in {"shadow", "enforce"}
-        else "enforce"
-    )
+    return value.strip().lower() if value.strip().lower() in {"shadow", "enforce"} else "enforce"
 
 
 def is_assisted_operator(user) -> bool:
@@ -57,8 +53,7 @@ def is_assisted_operator(user) -> bool:
 def require_assisted_operator(user) -> None:
     if not is_assisted_operator(user):
         raise PermissionDenied(
-            "代办出库账号必须具有单一有效仓库操作员范围，"
-            "并同时具有代办出库和仓库操作权限。"
+            "代办出库账号必须具有单一有效仓库操作员范围，" "并同时具有代办出库和仓库操作权限。"
         )
 
 
@@ -156,9 +151,7 @@ def strict_pick_queryset(qs: QuerySet, user) -> QuerySet:
         active_assignment = TaskAssignment.objects.filter(
             task_id=OuterRef("pk"), finished_at__isnull=True
         )
-        scoped = scoped.annotate(
-            _has_active_assignment=Exists(active_assignment)
-        ).filter(
+        scoped = scoped.annotate(_has_active_assignment=Exists(active_assignment)).filter(
             Q(assignments__assignee_id=user.pk)
             | Q(created_by_id=user.pk)
             | Q(picked_by_id=user.pk)
@@ -175,9 +168,7 @@ def _shadow_has_denied_rows(base_qs: QuerySet, scoped_qs: QuerySet) -> bool:
         return True
 
 
-def apply_legacy_scope(
-    *, base_qs: QuerySet, scoped_qs: QuerySet, user, endpoint: str
-) -> QuerySet:
+def apply_legacy_scope(*, base_qs: QuerySet, scoped_qs: QuerySet, user, endpoint: str) -> QuerySet:
     """Always enforce scope; ``shadow`` now only preserves rollout telemetry."""
 
     if legacy_authz_mode() == "shadow" and _shadow_has_denied_rows(base_qs, scoped_qs):
@@ -208,10 +199,7 @@ def can_use_task_actions(user) -> bool:
     return bool(
         user
         and getattr(user, "is_authenticated", False)
-        and (
-            getattr(user, "is_superuser", False)
-            or user.has_perm(TASK_OPERATOR_PERMISSION)
-        )
+        and (getattr(user, "is_superuser", False) or user.has_perm(TASK_OPERATOR_PERMISSION))
     )
 
 

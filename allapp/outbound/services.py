@@ -223,8 +223,8 @@ def submit_owner_draft(order, *, by_user, validation_items=None):
         raise ValidationError("仓库已变化，请重新加载订单。")
     validate_standard_draft_edit_preconditions(locked, by_user)
     if locked.outbound_type == "SALES":
-        from .reorder import validate_submission
         from .pricing import pricing_applies, saved_pricing_lines
+        from .reorder import validate_submission
 
         if customer_code(locked.customer_id, locked.owner_id).strip().upper() == "CASH":
             errors = cash_recipient_errors(locked.contact, locked.contact_phone, locked.ship_to)

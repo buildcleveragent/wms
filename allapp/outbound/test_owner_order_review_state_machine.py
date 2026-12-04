@@ -22,13 +22,9 @@ class OwnerOrderReviewStateMachineTests(TestCase):
     def setUp(self):
         self.owner = Owner.objects.create(code="FLOW-OWN", name="Flow Owner")
         self.warehouse = Warehouse.objects.create(code="FLOW-WH", name="Flow WH")
-        self.other_warehouse = Warehouse.objects.create(
-            code="FLOW-WH-2", name="Flow WH 2"
-        )
+        self.other_warehouse = Warehouse.objects.create(code="FLOW-WH-2", name="Flow WH 2")
         OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
-        OwnerWarehouseBinding.objects.create(
-            owner=self.owner, warehouse=self.other_warehouse
-        )
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.other_warehouse)
         submit_perm = Permission.objects.get(
             content_type__app_label="outbound",
             codename="submit_outbound_as_owner_buyers",
@@ -156,12 +152,8 @@ class OwnerOrderReviewStateMachineTests(TestCase):
                             "updated_at",
                         ]
                     )
-                with mock.patch(
-                    "allapp.outbound.services.allocate_inventory"
-                ) as allocate:
-                    response = self.call(
-                        "owner_approve", "post", order, user=self.manager
-                    )
+                with mock.patch("allapp.outbound.services.allocate_inventory") as allocate:
+                    response = self.call("owner_approve", "post", order, user=self.manager)
                 self.assertEqual(response.status_code, 400, response.data)
                 allocate.assert_not_called()
                 order.refresh_from_db()
@@ -250,12 +242,13 @@ class OwnerOrderReviewStateMachineTests(TestCase):
         self.assertEqual(order.customer_id, self.customer_2.id)
         self.assertEqual(order.lines.get().base_qty, Decimal("2.000"))
         self.assertTrue(OutboundOrderLine.all_objects.get(pk=old_line_id).is_deleted)
-        catalog_order = OutboundOrderViewSet._optimized_order_queryset().get(
-            pk=order.pk
-        )
+        catalog_order = OutboundOrderViewSet._optimized_order_queryset().get(pk=order.pk)
         self.assertEqual(catalog_order.catalog_total_qty, Decimal("2.000"))
         from allapp.outbound.serializers import OutboundOrderReadSerializer
-        self.assertEqual(OutboundOrderReadSerializer(catalog_order).data["total_amount"], Decimal("18.00"))
+
+        self.assertEqual(
+            OutboundOrderReadSerializer(catalog_order).data["total_amount"], Decimal("18.00")
+        )
 
         active_line_id = order.lines.get().id
         repeated = self.call(
@@ -273,9 +266,7 @@ class OwnerOrderReviewStateMachineTests(TestCase):
         order = self.make_order(submit="DRAFT", approval="OWNER_PENDING")
         request = self.factory.get(f"/api/outbound/orders/{order.pk}/edit-context/")
         force_authenticate(request, user=self.salesperson)
-        response = OutboundOrderViewSet.as_view({"get": "edit_context"})(
-            request, pk=order.pk
-        )
+        response = OutboundOrderViewSet.as_view({"get": "edit_context"})(request, pk=order.pk)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["warehouse"]["id"], self.warehouse.id)
         self.assertEqual(response.data["customer"]["code"], self.customer.code)
@@ -329,9 +320,7 @@ class OwnerOrderReviewStateMachineTests(TestCase):
 
         order.refresh_from_db()
         self.assertEqual(order.lines.get().base_qty, Decimal("2.000"))
-        self.assertEqual(
-            list(order.lines.values_list("id", flat=True)), active_line_ids
-        )
+        self.assertEqual(list(order.lines.values_list("id", flat=True)), active_line_ids)
         self.assertEqual(
             OutboundOrderLine.all_objects.filter(order=order).count(),
             all_line_count,

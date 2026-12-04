@@ -2,7 +2,7 @@
 <script setup>
 import {computed,ref} from 'vue'
 import {onLoad,onShow,onHide,onUnload} from '@dcloudio/uni-app'
-import Workspace from '../../../frontend/shared/customer-returns/Workspace.vue'
+import Workspace from '@wms/shared-components/customer-returns/Workspace.vue'
 import {request,uploadAuthenticatedFile,returnPhotoURL} from '@/utils/request'
 import {useAuth} from '@/store/auth'
 const auth=useAuth(), visible=ref(false),recordId=ref(0),originalId=ref(0),filterOrder=ref(0)

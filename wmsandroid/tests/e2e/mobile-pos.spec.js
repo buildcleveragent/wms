@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { camera, expectMobileHealthy, installLoggedInMocks, product, scan } from './mobile-fixtures'
 
@@ -59,6 +60,7 @@ test('POS search, scan, cart and checkout all use the default saleable zones', a
   const cart = page.getByTestId('pos-cart-product')
   await expect(cart).toContainText('拣货区＋存储区可售 10 盒 · 本行 2 盒')
   const quantity = cart.locator('.quantity-input input')
+  await expect(quantity).toHaveValue('2')
   await quantity.fill('7')
   await quantity.blur()
   await expect(cart).toContainText('拣货区＋存储区可售 10 盒 · 本行 7 盒')
@@ -91,7 +93,7 @@ test('POS search, scan, cart and checkout all use the default saleable zones', a
 
 test('retry sends a saved checkout with its original explicit zone and request ID', async ({ page }) => {
   const payload = {
-    idempotency_key: '06b71cca-9bcb-4d73-9912-8ae4eb9c6a03', src_bill_no: '',
+    idempotency_key: randomUUID(), src_bill_no: '',
     stock_zone_type: 3, remark: '原收款备注', // Historical receiving-zone request.
     items: [{ product_id: product.id, qty: '1.000', price: '5.8000', amount: '5.80' }],
     payment: { method: 'CASH', amount_received: '6.00', reference_no: '' },

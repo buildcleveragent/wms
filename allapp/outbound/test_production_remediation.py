@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -6,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import AuditEvent, UserRoleScope
@@ -138,6 +140,8 @@ class OutboundProductionRemediationTests(TestCase):
             subwarehouse=self.subwarehouse,
             location=self.location,
             product=self.product,
+            production_date=timezone.now().date(),
+            expiry_date=timezone.now().date() + timedelta(days=90),
             onhand_qty=Decimal(qty),
             allocated_qty=Decimal("0.0000"),
             locked_qty=Decimal("0.0000"),
@@ -528,6 +532,8 @@ class OutboundProductionRemediationTests(TestCase):
             subwarehouse=self.subwarehouse,
             location=second_location,
             product=self.product,
+            production_date=timezone.now().date(),
+            expiry_date=timezone.now().date() + timedelta(days=90),
             onhand_qty=Decimal("10.0000"),
             allocated_qty=Decimal("1.0000"),
             locked_qty=Decimal("0.0000"),
@@ -864,6 +870,8 @@ class OutboundAdminHardeningTests(TestCase):
             subwarehouse=self.subwarehouse,
             location=self.location,
             product=self.product,
+            production_date=timezone.now().date(),
+            expiry_date=timezone.now().date() + timedelta(days=90),
             onhand_qty=Decimal("10.0000"),
             allocated_qty=Decimal("0.0000"),
             locked_qty=Decimal("0.0000"),
@@ -918,6 +926,8 @@ class OutboundAdminHardeningTests(TestCase):
             subwarehouse=self.subwarehouse,
             location=self.location,
             product=self.product,
+            production_date=timezone.now().date(),
+            expiry_date=timezone.now().date() + timedelta(days=90),
             onhand_qty=Decimal("10.0000"),
             allocated_qty=Decimal("0.0000"),
             locked_qty=Decimal("0.0000"),

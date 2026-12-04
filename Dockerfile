@@ -1,7 +1,8 @@
-FROM python:3.12.15-slim-trixie@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d AS base
+FROM python:3.12.15-slim-trixie@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704 AS base
 ARG DEBIAN_MIRROR=https://deb.debian.org
-RUN sed -i "s|http://deb.debian.org/debian$|${DEBIAN_MIRROR}/debian|" /etc/apt/sources.list.d/debian.sources \
-    && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
+RUN sed -i "s|http://deb.debian.org/|${DEBIAN_MIRROR}/|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 \
+        -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
     && apt-get upgrade -y --no-install-recommends
 
 FROM base AS builder
@@ -23,9 +24,8 @@ RUN apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && python -m venv /opt/venv \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin wms
-COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/* \
-    && rm -rf /wheels
+RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --find-links=/wheels /wheels/*
 
 WORKDIR /app
 COPY --chown=wms:wms . /app

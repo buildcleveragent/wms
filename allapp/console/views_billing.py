@@ -134,11 +134,15 @@ class BillingOverviewView(BillingConsoleBaseView):
         "billing.view_billingaccrual",
     )
 
-    def _charge_summary_rows(self, qs, *, current_bill: Bill | None, owner_id, warehouse_id, period_id):
+    def _charge_summary_rows(
+        self, qs, *, current_bill: Bill | None, owner_id, warehouse_id, period_id
+    ):
         rows = []
         data = (
             qs.values("charge_type")
-            .annotate(accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount"))
+            .annotate(
+                accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount")
+            )
             .order_by("charge_type")
         )
         for row in data:
@@ -153,11 +157,7 @@ class BillingOverviewView(BillingConsoleBaseView):
                     charge_type=row["charge_type"],
                 )
                 base_url = reverse("console:billing_bill_detail", args=[current_bill.id])
-                detail_url = (
-                    f"{base_url}?{query}"
-                    if query
-                    else base_url
-                )
+                detail_url = f"{base_url}?{query}" if query else base_url
             rows.append(
                 {
                     "charge_type": row["charge_type"],
@@ -176,7 +176,9 @@ class BillingOverviewView(BillingConsoleBaseView):
         rows = []
         data = (
             qs.values("status")
-            .annotate(accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount"))
+            .annotate(
+                accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount")
+            )
             .order_by("status")
         )
         for row in data:
@@ -198,7 +200,9 @@ class BillingOverviewView(BillingConsoleBaseView):
         rows = []
         data = (
             qs.values("service_date")
-            .annotate(accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount"))
+            .annotate(
+                accrual_count=Count("id"), subtotal=Sum("amount"), tax_total=Sum("tax_amount")
+            )
             .order_by("service_date")
         )
         for row in data:
@@ -214,11 +218,7 @@ class BillingOverviewView(BillingConsoleBaseView):
                     date_to=row["service_date"].isoformat(),
                 )
                 base_url = reverse("console:billing_bill_detail", args=[current_bill.id])
-                detail_url = (
-                    f"{base_url}?{query}"
-                    if query
-                    else base_url
-                )
+                detail_url = f"{base_url}?{query}" if query else base_url
             rows.append(
                 {
                     "service_date": row["service_date"],
@@ -238,7 +238,9 @@ class BillingOverviewView(BillingConsoleBaseView):
         ctx = super().get_context_data(**kwargs)
 
         selected_owner_id = self._validate_scoped_param("owner", self._scoped_owner_id())
-        selected_warehouse_id = self._validate_scoped_param("warehouse", self._scoped_warehouse_id())
+        selected_warehouse_id = self._validate_scoped_param(
+            "warehouse", self._scoped_warehouse_id()
+        )
         selected_period_id = self._validate_scoped_param("period", None)
 
         periods = self._scope_queryset(BillingPeriod.objects.select_related("owner", "warehouse"))
@@ -274,8 +276,10 @@ class BillingOverviewView(BillingConsoleBaseView):
 
         if selected_period:
             ctx["inventory_close_warnings"] = inventory_close_warnings(
-                selected_period.owner_id, selected_period.warehouse_id,
-                selected_period.start_date, selected_period.end_date,
+                selected_period.owner_id,
+                selected_period.warehouse_id,
+                selected_period.start_date,
+                selected_period.end_date,
             )
             preview_qs = _preview_queryset(selected_period)
             aggregates = preview_qs.aggregate(
@@ -316,8 +320,7 @@ class BillingOverviewView(BillingConsoleBaseView):
                 period_id=selected_period.id,
             )
             recent_accruals = list(
-                preview_qs.select_related("rule", "event")
-                .order_by("-service_date", "-id")[:10]
+                preview_qs.select_related("rule", "event").order_by("-service_date", "-id")[:10]
             )
 
         detail_query = _build_query(
@@ -328,11 +331,7 @@ class BillingOverviewView(BillingConsoleBaseView):
         detail_url = ""
         if current_bill and self._user_can_view_bills():
             base_url = reverse("console:billing_bill_detail", args=[current_bill.id])
-            detail_url = (
-                f"{base_url}?{detail_query}"
-                if detail_query
-                else base_url
-            )
+            detail_url = f"{base_url}?{detail_query}" if detail_query else base_url
 
         ctx.update(
             {
@@ -413,8 +412,7 @@ class BillingBillDetailView(BillingConsoleBaseView):
             lines_qs = lines_qs.filter(service_date__lte=date_to)
         if keyword:
             lines_qs = lines_qs.filter(
-                Q(description__icontains=keyword)
-                | Q(accrual__acc_fingerprint__icontains=keyword)
+                Q(description__icontains=keyword) | Q(accrual__acc_fingerprint__icontains=keyword)
             )
 
         filtered_aggregates = lines_qs.aggregate(

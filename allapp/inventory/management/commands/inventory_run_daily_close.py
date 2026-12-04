@@ -31,7 +31,8 @@ class Command(BaseCommand):
             except ValueError as exc:
                 raise CommandError(str(exc)) from exc
             self.stdout.write(
-                f"{day} owner={owner} warehouse={warehouse} {close.quality} 发现 {len(close.issues)} 项"
+                f"{day} owner={owner} warehouse={warehouse} "
+                f"{close.quality} 发现 {len(close.issues)} 项"
             )
             return
         while True:

@@ -400,8 +400,10 @@ class OwnershipTransferTests(TransferFixtures, TestCase):
     def test_reallocation_keeps_source_owner_and_posts_only_the_new_reservation(self):
         from django.contrib.auth import get_user_model
         from django.contrib.auth.models import Permission
+
         from allapp.accounts.models import UserRoleScope
         from allapp.locations.models import Location
+
         from .pick_reallocation import reallocate_sale_line
 
         order, task = self.create_order()

@@ -22,6 +22,7 @@
     - unlock 利用 pre_adjustment_amount 字段恢复封顶前的原始金额
     - 红冲保留完整审计轨迹，原始记录不变，新建反向 accrual
 """
+
 import dataclasses
 import datetime
 from decimal import Decimal
@@ -29,9 +30,9 @@ from itertools import groupby
 from typing import Optional
 
 from django.db import transaction
-from django.utils import timezone
 from django.db.models import Q
 from django.db.utils import IntegrityError
+from django.utils import timezone
 
 from allapp.billing.enums import (
     AccrualStatus,
@@ -47,7 +48,6 @@ from allapp.billing.models import (
     BillingPeriod,
     BillingRule,
 )
-
 from allapp.inventory.daily_close_advisory import inventory_close_warnings
 
 from ._common import (
@@ -62,15 +62,12 @@ from ._reconciliation import (
 )
 from .integrity import ensure_close_readiness
 
-
 # ============================================================================
 # Period 获取/创建辅助
 # ============================================================================
 
 
-def _get_or_create_period_locked(
-    *, owner_id, warehouse_id, label, start_date, end_date
-):
+def _get_or_create_period_locked(*, owner_id, warehouse_id, label, start_date, end_date):
     """
     获取或创建 BillingPeriod，并加行锁。
 
@@ -86,9 +83,7 @@ def _get_or_create_period_locked(
             owner_id=owner_id,
             warehouse_id=warehouse_id,
             label=label,
-            defaults=dict(
-                start_date=start_date, end_date=end_date, status=PeriodStatus.OPEN
-            ),
+            defaults=dict(start_date=start_date, end_date=end_date, status=PeriodStatus.OPEN),
         )
     except IntegrityError:
         period = BillingPeriod.objects.filter(
@@ -134,9 +129,7 @@ def _scoped_cap_rules(owner_id, warehouse_id, start_date, end_date):
     )
 
 
-def _apply_period_caps(
-    period, owner_id, warehouse_id, start_date, end_date, *, adjust_fn
-):
+def _apply_period_caps(period, owner_id, warehouse_id, start_date, end_date, *, adjust_fn):
     """
     应用「按账期」封顶（PER_PERIOD cap）。
 
@@ -179,9 +172,7 @@ def _apply_period_bundles(period, *, adjust_fn, bundle_type=None):
            - FIXED: 该打包组总额强制调整为恰好等于 bundle_price（多退少补）
     """
     bundle_keys = list(
-        BillingAccrual.objects.filter(
-            period=period, status=AccrualStatus.LOCKED, is_reversal=False
-        )
+        BillingAccrual.objects.filter(period=period, status=AccrualStatus.LOCKED, is_reversal=False)
         .exclude(bundle_key="")
         .values_list("bundle_key", flat=True)
         .distinct()
@@ -305,9 +296,7 @@ def _dedup_locked_accruals(period: BillingPeriod) -> int:
     # 查询该 period 下所有已锁定、非冲销、有 event 关联的 accrual
     # 按 event_id 分组，同组内按 created_at 倒序（最新在前）
     accruals = list(
-        BillingAccrual.objects.filter(
-            period=period, status=AccrualStatus.LOCKED, is_reversal=False
-        )
+        BillingAccrual.objects.filter(period=period, status=AccrualStatus.LOCKED, is_reversal=False)
         .exclude(event__isnull=True)
         .order_by("event_id", "-created_at")
         .select_related("rule")
@@ -435,16 +424,12 @@ def lock_period(
                 }
             )
             detail["period_adjustments"] = adjustments
-            BillingEvent.objects.filter(pk=accrual.event_id).update(
-                pricing_detail=detail
-            )
+            BillingEvent.objects.filter(pk=accrual.event_id).update(pricing_detail=detail)
             accrual.event.pricing_detail = detail
         _save_adjusted_accrual(accrual, new_amount)
 
     # 固定打包先定价，所有 CAP 最后作为硬上限生效。
-    _apply_period_bundles(
-        period, adjust_fn=_lock_adjust_fn, bundle_type=BundleType.FIXED
-    )
+    _apply_period_bundles(period, adjust_fn=_lock_adjust_fn, bundle_type=BundleType.FIXED)
     _apply_period_caps(
         period, owner_id, warehouse_id, start_date, end_date, adjust_fn=_lock_adjust_fn
     )
@@ -573,9 +558,7 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
         for dup in group[1:]:
             dup._voided_by_dedup = True
             dup.adjusted_amount = Decimal("0.00")
-            dup.adjustment_reason = (
-                f"voided_by_dedup:kept_accrual={group[0].accrual_id}"
-            )
+            dup.adjustment_reason = f"voided_by_dedup:kept_accrual={group[0].accrual_id}"
 
     # 从 previews 中移除被去重的条目（它们不参与后续封顶/打包计算）
     active_previews = {k: v for k, v in previews.items() if not v._voided_by_dedup}
@@ -693,16 +676,12 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
         if not r or r.bundle_type != BundleType.CAP or not r.bundle_price:
             continue
         running = Decimal("0")
-        for p in sorted(
-            involved, key=lambda item: (item.service_date, item.accrual_id)
-        ):
+        for p in sorted(involved, key=lambda item: (item.service_date, item.accrual_id)):
             allowed = max(Decimal("0"), Decimal(r.bundle_price) - running)
             new_amt = min(p.adjusted_amount, allowed)
             if new_amt != p.adjusted_amount:
                 p.adjusted_amount = new_amt
-                p.adjustment_reason = (
-                    f"per_period_bundle_cap:bundle_key={bk},cap={r.bundle_price}"
-                )
+                p.adjustment_reason = f"per_period_bundle_cap:bundle_key={bk},cap={r.bundle_price}"
             running += new_amt
 
     # 重算税额（active + voided 都要算）
@@ -713,9 +692,7 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
         else:
             p.adjusted_tax_amount = Decimal("0.00")
 
-    accrual_list = sorted(
-        all_previews.values(), key=lambda p: (p.service_date, p.accrual_id)
-    )
+    accrual_list = sorted(all_previews.values(), key=lambda p: (p.service_date, p.accrual_id))
     adjustments_applied = sum(1 for p in accrual_list if p.adjustment_reason)
 
     logger.info(
@@ -732,12 +709,8 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
         "inventory_close_warnings": warnings,
         "original_subtotal": _q(sum(p.original_amount for p in accrual_list), "0.01"),
         "adjusted_subtotal": _q(sum(p.adjusted_amount for p in accrual_list), "0.01"),
-        "original_tax_total": _q(
-            sum(p.original_tax_amount for p in accrual_list), "0.01"
-        ),
-        "adjusted_tax_total": _q(
-            sum(p.adjusted_tax_amount for p in accrual_list), "0.01"
-        ),
+        "original_tax_total": _q(sum(p.original_tax_amount for p in accrual_list), "0.01"),
+        "adjusted_tax_total": _q(sum(p.adjusted_tax_amount for p in accrual_list), "0.01"),
         "adjustments_applied": adjustments_applied,
         "accruals": [
             {
@@ -801,9 +774,7 @@ def unlock_period(period: BillingPeriod, *, by_user=None, reason: str = "") -> d
     raise ValueError(f"Cannot unlock period with status {period.status}.")
 
 
-def _unlock_closed_period(
-    period: BillingPeriod, *, by_user=None, reason: str = ""
-) -> dict:
+def _unlock_closed_period(period: BillingPeriod, *, by_user=None, reason: str = "") -> dict:
     """
     直接回退: 将 CLOSED（未开票）的 period 恢复为 OPEN。
 
@@ -816,23 +787,19 @@ def _unlock_closed_period(
         3. Period 状态 CLOSED → OPEN
     """
     if Bill.objects.filter(period=period).exclude(status=BillStatus.VOID).exists():
-        raise ValueError(
-            "Period has an active bill. Use red-reversal via INVOICED status instead."
-        )
+        raise ValueError("Period has an active bill. Use red-reversal via INVOICED status instead.")
 
     accruals = BillingAccrual.objects.filter(
         period=period, status=AccrualStatus.LOCKED
     ).select_related("rule")
     reverted = 0
     for a in accruals:
-        if a.pre_adjustment_amount is not None and Decimal(
-            a.pre_adjustment_amount
-        ) != Decimal(a.amount):
+        if a.pre_adjustment_amount is not None and Decimal(a.pre_adjustment_amount) != Decimal(
+            a.amount
+        ):
             a.amount = a.pre_adjustment_amount
             a.tax_amount = (
-                _q(a.amount * (a.rule.tax_rate or 0), "0.01")
-                if a.rule.taxable
-                else Decimal("0.00")
+                _q(a.amount * (a.rule.tax_rate or 0), "0.01") if a.rule.taxable else Decimal("0.00")
             )
             if a.quantity and a.quantity > 0:
                 a.unit_price = _q(a.amount / a.quantity, "0.0001")
@@ -867,9 +834,7 @@ def _unlock_closed_period(
     period.closed_by = None
     period.invoiced_at = None
     period.invoiced_by = None
-    period.save(
-        update_fields=["status", "closed_at", "closed_by", "invoiced_at", "invoiced_by"]
-    )
+    period.save(update_fields=["status", "closed_at", "closed_by", "invoiced_at", "invoiced_by"])
 
     logger.info(
         "unlock_period (rollback): period=%s accruals_reverted=%d reason=%s",
@@ -887,9 +852,7 @@ def _unlock_closed_period(
     }
 
 
-def _unlock_invoiced_period(
-    period: BillingPeriod, *, by_user=None, reason: str = ""
-) -> dict:
+def _unlock_invoiced_period(period: BillingPeriod, *, by_user=None, reason: str = "") -> dict:
     """
     红冲: 对已开票的 period 创建反向冲销记录。
 
@@ -968,8 +931,7 @@ def _unlock_invoiced_period(
             mismatched_fields = [
                 field
                 for field in comparison_fields
-                if getattr(existing_reversal, field)
-                != getattr(expected_reversal, field)
+                if getattr(existing_reversal, field) != getattr(expected_reversal, field)
             ]
             # A completed prior attempt detaches reversals from the period,
             # while an interrupted/in-flight attempt may still point at it.
@@ -991,9 +953,7 @@ def _unlock_invoiced_period(
         created_count += 1
 
     # 解绑原 INVOICED accrual 与 period（保留记录用于审计，但不影响 period 重新使用）
-    BillingAccrual.objects.filter(period=period, status=AccrualStatus.INVOICED).update(
-        period=None
-    )
+    BillingAccrual.objects.filter(period=period, status=AccrualStatus.INVOICED).update(period=None)
 
     # 红冲 accrual 也解绑（它们是 VOID 状态，不应留在 period 上干扰后续 lock）
     BillingAccrual.objects.filter(
@@ -1006,9 +966,7 @@ def _unlock_invoiced_period(
     period.closed_by = None
     period.invoiced_at = None
     period.invoiced_by = None
-    period.save(
-        update_fields=["status", "closed_at", "closed_by", "invoiced_at", "invoiced_by"]
-    )
+    period.save(update_fields=["status", "closed_at", "closed_by", "invoiced_at", "invoiced_by"])
 
     logger.info(
         "unlock_period (red-reversal): period=%s reversals_created=%d bill_voided=%s reason=%s",

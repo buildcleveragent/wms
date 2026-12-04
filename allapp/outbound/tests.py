@@ -25,12 +25,8 @@ from allapp.tasking.models import WmsTask, WmsTaskLine
 class OutboundWarehouseScopeTests(TestCase):
     def setUp(self):
         self.owner = Owner.objects.create(name="Owner Outbound", code="OWN-OUT")
-        self.user = get_user_model().objects.create_user(
-            username="outbound-sales", password="x"
-        )
-        self.warehouse = Warehouse.objects.create(
-            code="WH-OUT-1", name="Warehouse Outbound 1"
-        )
+        self.user = get_user_model().objects.create_user(username="outbound-sales", password="x")
+        self.warehouse = Warehouse.objects.create(code="WH-OUT-1", name="Warehouse Outbound 1")
         self.subwarehouse = Subwarehouse.objects.create(
             warehouse=self.warehouse,
             code="SWOUT1",
@@ -47,9 +43,7 @@ class OutboundWarehouseScopeTests(TestCase):
             code="CUS-OUT",
             name="Customer Outbound",
         )
-        self.base_uom = ProductUom.objects.create(
-            code="PCS-OUT", name="件", is_active=True
-        )
+        self.base_uom = ProductUom.objects.create(code="PCS-OUT", name="件", is_active=True)
         self.product = Product.objects.create(
             owner=self.owner,
             code="SKU-OUT",
@@ -174,11 +168,15 @@ class OutboundWarehouseScopeTests(TestCase):
 
     def test_outbound_order_api_submit_reject_and_cancel_status_transitions(self):
         from allapp.baseinfo.models import OwnerWarehouseBinding
+
         OwnerWarehouseBinding.objects.get_or_create(owner=self.owner, warehouse=self.warehouse)
         self.customer.salesperson = self.api_user
         self.customer.save()
         InventoryDetail.objects.create(
-            owner=self.owner, product=self.product, location=self.location, onhand_qty=10,
+            owner=self.owner,
+            product=self.product,
+            location=self.location,
+            onhand_qty=10,
         )
         order = OutboundOrder.objects.create(
             owner=self.owner,
@@ -234,9 +232,7 @@ class OutboundWarehouseScopeTests(TestCase):
     ):
         view = OutboundOrderViewSet.as_view({"get": "import_drop_ship_template"})
 
-        response = view(
-            self._api_request("get", "/api/outbound/orders/import-drop-ship-template/")
-        )
+        response = view(self._api_request("get", "/api/outbound/orders/import-drop-ship-template/"))
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(
@@ -244,13 +240,9 @@ class OutboundWarehouseScopeTests(TestCase):
             response["Content-Type"],
         )
         self.assertIn("filename*=UTF-8", response["Content-Disposition"])
-        workbook = load_workbook(
-            BytesIO(b"".join(response.streaming_content)), read_only=False
-        )
+        workbook = load_workbook(BytesIO(b"".join(response.streaming_content)), read_only=False)
         try:
-            merchant_code = next(
-                cell for cell in workbook.active[1] if cell.value == "商家编码"
-            )
+            merchant_code = next(cell for cell in workbook.active[1] if cell.value == "商家编码")
             self.assertIsNotNone(merchant_code.comment)
             self.assertIn("货主商品编码", merchant_code.comment.text)
             self.assertIn("外部系统商品编码", merchant_code.comment.text)
@@ -328,9 +320,7 @@ class OutboundWarehouseScopeTests(TestCase):
 
 class OutboundConcurrencyTests(TransactionTestCase):
     def setUp(self):
-        self.owner = Owner.objects.create(
-            name="Owner Outbound Concurrent", code="OWN-OUT-C"
-        )
+        self.owner = Owner.objects.create(name="Owner Outbound Concurrent", code="OWN-OUT-C")
         self.user = get_user_model().objects.create_user(
             username="outbound-concurrent-user", password="x"
         )
@@ -353,9 +343,7 @@ class OutboundConcurrencyTests(TransactionTestCase):
             code="CUS-OUT-C",
             name="Customer Outbound Concurrent",
         )
-        self.base_uom = ProductUom.objects.create(
-            code="PCS-OUT-C", name="件", is_active=True
-        )
+        self.base_uom = ProductUom.objects.create(code="PCS-OUT-C", name="件", is_active=True)
         self.product = Product.objects.create(
             owner=self.owner,
             code="SKU-OUT-C",
@@ -402,9 +390,7 @@ class OutboundConcurrencyTests(TransactionTestCase):
             if not reserved_task_entered.is_set():
                 reserved_task_entered.set()
                 if not release_reserved_task.wait(timeout=5):
-                    raise AssertionError(
-                        "timed out waiting to release outbound concurrent test"
-                    )
+                    raise AssertionError("timed out waiting to release outbound concurrent test")
             return real_get_or_create_reserved_task(current_order, by_user=by_user)
 
         def invoke():

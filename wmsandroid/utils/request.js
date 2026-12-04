@@ -1,3 +1,5 @@
+import { warehouseBrowserOrigin } from '../../frontend/shared/warehouseOrigin'
+
 export function normalizeApiBaseUrl(value = '') {
   const url = String(value || '').trim().replace(/\/+$/, '')
   if (!url) return ''
@@ -5,7 +7,7 @@ export function normalizeApiBaseUrl(value = '') {
   return url
 }
 
-export const BASE_URL = normalizeApiBaseUrl(import.meta.env?.VITE_API_BASE_URL || '')
+export const BASE_URL = normalizeApiBaseUrl(import.meta.env?.VITE_API_BASE_URL || '') || warehouseBrowserOrigin()
 
 function requireApiBaseUrl() {
   if (BASE_URL) return BASE_URL

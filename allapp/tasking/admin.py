@@ -1533,7 +1533,9 @@ class WmsTaskAdmin(admin.ModelAdmin):
                 form.add_error(None, ValidationError(exc.messages))
             else:
                 suffix = "（已按最大行数截断）" if truncated else ""
-                messages.success(request, f"已创建盘点任务 {task.task_no}，生成行数：{created}{suffix}")
+                messages.success(
+                    request, f"已创建盘点任务 {task.task_no}，生成行数：{created}{suffix}"
+                )
                 return redirect("admin:tasking_wmstask_change", object_id=task.pk)
 
         return render(request, "admin/tasking/count_wizard.html", {"form": form})

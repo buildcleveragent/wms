@@ -56,6 +56,22 @@ describe('购物车页面数量与纠错', () => {
     return cart
   }
 
+  for (const [name, user, owner] of [['更换账号', 12, 2], ['更换货主', 1, 22]]) {
+    it(name + '后打开旧购物车将清空并返回选仓', () => {
+      const cart = preparedCart()
+      mocks.auth.user.id = user
+      mocks.auth.user.owner_id = owner
+      const wrapper = render()
+      mocks.onLoad()
+      expect(cart.items).toHaveLength(0)
+      expect(cart.warehouse_id).toBeNull()
+      expect(uni.redirectTo).toHaveBeenCalledWith({ url: '/pages/warehouses/select' })
+      wrapper.unmount()
+      mocks.auth.user.id = 1
+      mocks.auth.user.owner_id = 2
+    })
+  }
+
   it('零数量显示行内错误并禁用提交', async () => {
     preparedCart()
     const wrapper = render()

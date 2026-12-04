@@ -17,6 +17,7 @@ def half_even(expression):
     )
 
 
+# The templates interpolate quoted model tables and locally defined SQL expressions.
 def statistics_sql(*, personal=False):
     tables = {
         key: table(label)
@@ -56,7 +57,7 @@ def statistics_sql(*, personal=False):
           WHERE own_return.id = b.customer_return_id AND original.created_by_id = %s)
         OR EXISTS (SELECT 1 FROM {sale} own_sale
           WHERE b.document_key = CONCAT('pos:', own_sale.id) AND own_sale.cashier_id = %s)
-        """.format(**tables)
+        """.format(**tables)  # nosec B608
     return (
         facts_sql()
         + """
@@ -232,7 +233,7 @@ def statistics_sql(*, personal=False):
     FROM cumulative_prices c LEFT JOIN {unit} u
       ON u.code COLLATE utf8mb4_unicode_ci = c.base_unit COLLATE utf8mb4_unicode_ci
 )
-""".format(
+""".format(  # nosec B608
             **tables,
             personal_filter=personal_filter,
             rounded=half_even("cumulative_amount"),

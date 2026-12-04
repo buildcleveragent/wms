@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test'
 
+async function selectOwner(page) {
+  await page.route('**/api/catalog/owners?**', route => route.fulfill({
+    json: { count: 1, next: null, results: [{ id: 7, code: 'OWNER7', name: '测试货主' }] },
+  }))
+  await page.goto('/#/pages/inbound/createwithoutorder/selectowner')
+  await page.getByTestId('owner-row').filter({ hasText: '测试货主' }).click()
+  await expect(page).toHaveURL(/pages\/products\/search/)
+}
+
 const candidate = {
   lookup_id: 'efdd7979-b070-46a8-88b3-b3a4e60cc548',
   barcode: '6921168509256',
@@ -75,12 +84,7 @@ test('unknown GTIN can be created immediately and added to the receiving cart', 
     })
   })
 
-  await page.goto('/')
-  await page.evaluate(async () => {
-    const { useCart } = await import('/store/cart.js')
-    useCart().setOwner({ id: 7, name: '测试货主' })
-    window.location.hash = '#/pages/products/search'
-  })
+  await selectOwner(page)
 
   const searchInput = page.getByTestId('product-search-input').locator('input')
   // The uni-app dev server compiles a page on first navigation.
@@ -164,12 +168,7 @@ test('unknown GTIN shows a specific retryable backend error and request id', asy
     })
   })
 
-  await page.goto('/')
-  await page.evaluate(async () => {
-    const { useCart } = await import('/store/cart.js')
-    useCart().setOwner({ id: 7, name: '测试货主' })
-    window.location.hash = '#/pages/products/search'
-  })
+  await selectOwner(page)
 
   const searchInput = page.getByTestId('product-search-input').locator('input')
   await expect(searchInput).toBeVisible({ timeout: 20_000 })

@@ -104,14 +104,16 @@ class PickReallocationTests(PhysicalReviewFixture, TestCase):
         self.assertEqual(result.status_code, 200, result.data)
         self.assertFalse(result.data["idempotent"])
         from django.core.exceptions import ValidationError
+
         from allapp.tasking.plugins.handlers import get_posting_handler
 
         with self.assertRaises(ValidationError):
             get_posting_handler().handle(task=task, by_user=self.reviewer)
         task.refresh_from_db()
         self.assertEqual(task.posting_status, "NOT_READY")
-        from allapp.tasking.services import save_receiving_snapshot
         from rest_framework.exceptions import ValidationError as APIValidationError
+
+        from allapp.tasking.services import save_receiving_snapshot
 
         with self.assertRaises(APIValidationError):
             save_receiving_snapshot(line.pk, [], self.picker)
@@ -272,6 +274,7 @@ class PickReallocationTests(PhysicalReviewFixture, TestCase):
 
     def test_lot_barcode_can_pick_later_reserved_line_in_same_location(self):
         from unittest.mock import patch
+
         from allapp.outbound.services import confirm_warehouse_order
         from allapp.tasking.models import TaskAssignment
 
@@ -316,8 +319,9 @@ class PickReallocationTests(PhysicalReviewFixture, TestCase):
 
     def test_expiry_after_approval_rechecks_final_post_and_allows_explicit_reallocation(self):
         from datetime import timedelta
-        from django.utils import timezone
         from unittest.mock import patch
+
+        from django.utils import timezone
 
         today = timezone.now().date()
         self.product.expiry_control = True

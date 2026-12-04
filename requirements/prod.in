@@ -7,6 +7,7 @@ gunicorn>=23.0,<24.0; sys_platform != "win32"
 
 # 错误追踪
 sentry-sdk>=2.0,<3.0
+certifi>=2026.10.18
 
 # 性能优化（可选）
 # gevent>=24.0

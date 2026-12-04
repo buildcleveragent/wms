@@ -49,6 +49,7 @@ class SaleEligibilityTests(ReorderFixture, TestCase):
 
     def test_owner_approve_reserves_only_valid_fefo_stock(self):
         from django.utils import timezone as django_timezone
+
         from allapp.tasking.models import WmsTaskLine
 
         today = django_timezone.now().date()

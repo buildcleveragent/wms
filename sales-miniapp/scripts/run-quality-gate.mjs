@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -52,9 +53,7 @@ const testDatabaseName = safeTestDatabaseName(process.env.DB_TEST_NAME || 'wms_d
 const backendEnv = {
   ...process.env,
   APP_ENV: 'test',
-  SECRET_KEY:
-    process.env.SECRET_KEY ||
-    'sale-mini-test-key-0123456789abcdef0123456789abcdef0123456789abcdef',
+  SECRET_KEY: process.env.SECRET_KEY || randomBytes(48).toString('base64url'),
   DB_TEST_NAME: testDatabaseName,
   ...(runDb
     ? { DB_NAME: testDatabaseName }

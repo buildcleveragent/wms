@@ -68,7 +68,11 @@ class InventorySnapshotBalanceTests(TestCase):
                     row = self.detail
                 else:
                     row = InventoryDetail(
-                        owner=self.owner, product=self.product, location=self.detail.location
+                        owner=self.owner,
+                        product=self.product,
+                        location=self.detail.location,
+                        production_date=self.detail.production_date,
+                        expiry_date=self.detail.expiry_date,
                     )
                 row.container = box
                 row.onhand_qty, row.allocated_qty, row.locked_qty, row.damaged_qty = (
@@ -153,6 +157,8 @@ class InventorySnapshotBalanceTests(TestCase):
             status="OK",
             review_status="APPROVED",
             scan_snapshot_rev=0,
+            mfg_date=self.detail.production_date,
+            exp_date=self.detail.expiry_date,
             fp="hold-midnight",
         )
         posting_time = datetime.combine(self.first_day + timedelta(days=1), time(23, 59, 59))
@@ -188,6 +194,8 @@ class InventorySnapshotBalanceTests(TestCase):
                 tx_type="ISSUE",
                 src_model="WmsTask",
                 src_id=1,
+                production_date=self.detail.production_date,
+                expiry_date=self.detail.expiry_date,
                 qty_delta=-5,
                 posted_at=datetime.combine(self.first_day + timedelta(days=1), time(12)),
             )

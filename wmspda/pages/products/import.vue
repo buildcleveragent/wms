@@ -144,7 +144,10 @@ const uploading = ref(false)
 const result = ref(null)
 const selectedFile = reactive({ path: '', name: '', size: 0 })
 const warehouses = ref([])
-const warehouseIndex = ref(0)
+const selectedWarehouseId = ref(null)
+let selectionAccount
+let optionsRequest = 0
+let hasSelectedWarehouse = false
 
 const profileReady = computed(() => auth.profileLoaded)
 const canImport = computed(() => auth.canImportProducts)
@@ -155,7 +158,8 @@ const warehouseLabels = computed(() => [
   '不选择（仅建档）',
   ...readyWarehouses.value.map((item) => `${item.code} · ${item.name} · ${item.default_receive_location?.code || ''}`),
 ])
-const selectedWarehouse = computed(() => readyWarehouses.value[warehouseIndex.value - 1] || null)
+const warehouseIndex = computed(() => readyWarehouses.value.findIndex(item => item.id === selectedWarehouseId.value) + 1)
+const selectedWarehouse = computed(() => canReceive.value && readyWarehouses.value[warehouseIndex.value - 1] || null)
 const selectedWarehouseLabel = computed(() => warehouseLabels.value[warehouseIndex.value] || warehouseLabels.value[0])
 const unreadyWarehouseCount = computed(() => warehouses.value.filter((item) => !item.receipt_ready).length)
 
@@ -169,15 +173,31 @@ onShow(async () => {
 })
 
 async function loadWarehouseOptions() {
+  const request = ++optionsRequest
+  const account = auth.profile?.user?.id
+  if (selectionAccount !== account) {
+    selectionAccount = account
+    hasSelectedWarehouse = false
+    warehouses.value = []
+    selectedWarehouseId.value = null
+  }
   const data = await api.productImportWarehouses()
+  if (request !== optionsRequest || account !== auth.profile?.user?.id || !canReceive.value) return
   warehouses.value = Array.isArray(data?.results) ? data.results : []
-  warehouseIndex.value = readyWarehouses.value.findIndex((item) => (
-    item.name === '大仓' && item.default_receive_location?.code === '8-1-1-1'
-  )) + 1
+  if (!hasSelectedWarehouse) {
+    const preferred = readyWarehouses.value.find(item => (
+      item.name === '大仓' && item.default_receive_location?.code === '8-1-1-1'
+    ))
+    selectedWarehouseId.value = preferred?.id ?? null
+  } else if (!selectedWarehouse.value) {
+    selectedWarehouseId.value = null
+  }
 }
 
 function selectWarehouse(event) {
-  warehouseIndex.value = Number(event?.detail?.value || 0)
+  hasSelectedWarehouse = true
+  const index = Number(event.detail.value)
+  selectedWarehouseId.value = readyWarehouses.value[index - 1]?.id ?? null
 }
 
 function formatSize(size) {

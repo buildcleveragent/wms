@@ -344,9 +344,7 @@ class InventoryWarehouseScopeTests(TestCase):
         self.assertFalse(InventoryTransaction.objects.filter(src_id=task.pk).exists())
         self.assertFalse(InventorySummary.objects.filter(owner=self.owner).exists())
         self.assertFalse(PostingJournal.objects.filter(src_id=task.pk).exists())
-        self.assertFalse(
-            TaskScanLog.objects.filter(task=task, posted_at__isnull=False).exists()
-        )
+        self.assertFalse(TaskScanLog.objects.filter(task=task, posted_at__isnull=False).exists())
 
     def test_tracking_repair_commands_export_and_apply_csv(self):
         tracked_product = Product.objects.create(
@@ -547,22 +545,26 @@ class InventoryWarehouseScopeTests(TestCase):
             posted_at="2026-04-02 12:00:00",
         )
 
-        with tempfile.NamedTemporaryFile(
-            "w+",
-            newline="",
-            suffix=".csv",
-            encoding="utf-8-sig",
-        ) as template_file, tempfile.NamedTemporaryFile(
-            "w+",
-            newline="",
-            suffix=".csv",
-            encoding="utf-8-sig",
-        ) as reply_file, tempfile.NamedTemporaryFile(
-            "w+",
-            newline="",
-            suffix=".csv",
-            encoding="utf-8-sig",
-        ) as merged_file:
+        with (
+            tempfile.NamedTemporaryFile(
+                "w+",
+                newline="",
+                suffix=".csv",
+                encoding="utf-8-sig",
+            ) as template_file,
+            tempfile.NamedTemporaryFile(
+                "w+",
+                newline="",
+                suffix=".csv",
+                encoding="utf-8-sig",
+            ) as reply_file,
+            tempfile.NamedTemporaryFile(
+                "w+",
+                newline="",
+                suffix=".csv",
+                encoding="utf-8-sig",
+            ) as merged_file,
+        ):
             call_command(
                 "export_inventory_tracking_repair_template",
                 template_file.name,

@@ -12,16 +12,18 @@ pytest-xdist
 coverage
 
 # 代码质量
-black
+black>=26.10.1
 flake8
 isort
 ruff
 
 # 操作手册构建与静态验收
 beautifulsoup4
+soupsieve>=4.0
 mistune
 
 # Git hooks
 pre-commit
 # Activation scripts and downloaded seed wheels require the upstream security fixes.
-virtualenv>=21.7.13,<22
+virtualenv>=21.14.13,<22
+filelock>=4.2.1,<5

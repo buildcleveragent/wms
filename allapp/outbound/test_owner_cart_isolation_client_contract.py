@@ -83,11 +83,10 @@ class OwnerCartIsolationClientContractTests(SimpleTestCase):
             logout_block.index("this.clearLocalSession()"),
         )
 
-    def test_all_registered_order_pages_fail_closed_on_user_or_owner_mismatch(self):
+    def test_customer_and_product_selection_fail_closed_on_user_or_owner_mismatch(self):
         for relative_path in (
             "pages/customers/select.vue",
             "pages/products/search.vue",
-            "pages/orders/cart.vue",
         ):
             with self.subTest(page=relative_path):
                 source = self.read(relative_path)

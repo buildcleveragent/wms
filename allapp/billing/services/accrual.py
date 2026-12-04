@@ -436,7 +436,9 @@ def accrue_storage_for_date(
 
         pilot_rows = _pilot_inventory_rows(owner_id, warehouse_id, service_date)
         if pilot_rows is not None:
-            approximate_snapshot = _inventory_rows_source_quality(pilot_rows) == SourceQuality.APPROXIMATE
+            approximate_snapshot = (
+                _inventory_rows_source_quality(pilot_rows) == SourceQuality.APPROXIMATE
+            )
             qs = [{"onhand": sum(row.onhand_qty for row in pilot_rows)}]
         else:
             approximate_snapshot = InventorySnapshotDaily.objects.filter(

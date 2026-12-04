@@ -1,4 +1,4 @@
-"""Back up and restore synthetic WMS documents in disposable MySQL 8 instances and Docker volumes."""
+"""Back up and restore synthetic WMS documents using disposable MySQL 8 and Docker volumes."""
 
 import argparse
 import hashlib

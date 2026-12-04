@@ -8,6 +8,7 @@ DRF serializers for allapp.tasking models
 
 如需更强的嵌套写入/并发控制，请在 Service 层实现并在此调用。
 """
+
 from __future__ import annotations
 
 from typing import Any, Dict, Optional, Type
@@ -16,15 +17,30 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import (
-    # 基类
-    WmsTask, WmsTaskLine, TaskAssignment, TaskStatusLog, TaskScanLog,
-    # Extra - 头
-    ReceiveTaskExtra, PutawayTaskExtra, PickTaskExtra, PackTaskExtra, LoadTaskExtra,
-    DispatchTaskExtra, ReplenishTaskExtra, RelocTaskExtra, CountTaskExtra,
-    # Extra - 行
-    ReceiveLineExtra, PutawayLineExtra, PickLineExtra, PackLineExtra, LoadLineExtra,
-    DispatchLineExtra, ReplenishLineExtra, RelocLineExtra, CountLineExtra,
+from .models import (  # 基类; Extra - 头; Extra - 行
+    CountLineExtra,
+    CountTaskExtra,
+    DispatchLineExtra,
+    DispatchTaskExtra,
+    LoadLineExtra,
+    LoadTaskExtra,
+    PackLineExtra,
+    PackTaskExtra,
+    PickLineExtra,
+    PickTaskExtra,
+    PutawayLineExtra,
+    PutawayTaskExtra,
+    ReceiveLineExtra,
+    ReceiveTaskExtra,
+    RelocLineExtra,
+    RelocTaskExtra,
+    ReplenishLineExtra,
+    ReplenishTaskExtra,
+    TaskAssignment,
+    TaskScanLog,
+    TaskStatusLog,
+    WmsTask,
+    WmsTaskLine,
 )
 
 # --------- Helpers ---------
@@ -76,6 +92,7 @@ class ChoiceDisplayMixin:
 
 # --------- Atomic/primitive serializers ---------
 
+
 class PickReallocationInput(serializers.Serializer):
     line_id = serializers.IntegerField(min_value=1)
     reason = serializers.CharField(max_length=250)
@@ -90,7 +107,11 @@ class TaskAssignmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskAssignment
         fields = [
-            "id", "task", "assignee", "accepted_at", "finished_at",
+            "id",
+            "task",
+            "assignee",
+            "accepted_at",
+            "finished_at",
         ]
         read_only_fields = ["id"]
 
@@ -99,7 +120,13 @@ class TaskStatusLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskStatusLog
         fields = [
-            "id", "task", "old_status", "new_status", "changed_by", "changed_at", "note",
+            "id",
+            "task",
+            "old_status",
+            "new_status",
+            "changed_by",
+            "changed_at",
+            "note",
         ]
         read_only_fields = ["id", "changed_at"]
 
@@ -118,25 +145,56 @@ class TaskScanLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskScanLog
         fields = [
-            "id", "task", "task_line", "product", "product_package", "location",
-            "method", "source", "by_user",
-            "barcode", "label_key",
-            "code_type", "uom_code", "uom_name", "pack_qty", "matched_fields",
-            "qty_aux", "qty_base", "qty_base_delta",
-            "lot_no", "mfg_date", "exp_date", "container_no",
-            "review_status", "reason_code", "remark",
-            "reviewed_by", "reviewed_at",
-            "fp", "created_at",
+            "id",
+            "task",
+            "task_line",
+            "product",
+            "product_package",
+            "location",
+            "method",
+            "source",
+            "by_user",
+            "barcode",
+            "label_key",
+            "code_type",
+            "uom_code",
+            "uom_name",
+            "pack_qty",
+            "matched_fields",
+            "qty_aux",
+            "qty_base",
+            "qty_base_delta",
+            "lot_no",
+            "mfg_date",
+            "exp_date",
+            "container_no",
+            "review_status",
+            "reason_code",
+            "remark",
+            "reviewed_by",
+            "reviewed_at",
+            "fp",
+            "created_at",
         ]
         read_only_fields = ["id", "created_at"]
 
 
 # --------- Extra (Head) ---------
 
+
 class ReceiveTaskExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReceiveTaskExtra
-        fields = ["id", "task", "receive_mode", "appt_start", "appt_end", "dock_code", "vehicle_no", "qc_required"]
+        fields = [
+            "id",
+            "task",
+            "receive_mode",
+            "appt_start",
+            "appt_end",
+            "dock_code",
+            "vehicle_no",
+            "qc_required",
+        ]
         read_only_fields = ["id"]
 
 
@@ -158,9 +216,14 @@ class PackTaskExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = PackTaskExtra
         fields = [
-            "id", "task",
-            "default_carrier_code", "default_service_level", "label_tpl_code", "default_pack_code",
-            "check_policy", "check_ratio",
+            "id",
+            "task",
+            "default_carrier_code",
+            "default_service_level",
+            "label_tpl_code",
+            "default_pack_code",
+            "check_policy",
+            "check_ratio",
         ]
         read_only_fields = ["id"]
 
@@ -183,8 +246,15 @@ class ReplenishTaskExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReplenishTaskExtra
         fields = [
-            "id", "task", "trigger", "policy", "request", "demand_order_ids",
-            "src_zone", "dst_zone", "policy_code"
+            "id",
+            "task",
+            "trigger",
+            "policy",
+            "request",
+            "demand_order_ids",
+            "src_zone",
+            "dst_zone",
+            "policy_code",
         ]
         read_only_fields = ["id"]
 
@@ -193,9 +263,21 @@ class RelocTaskExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = RelocTaskExtra
         fields = [
-            "id", "task", "src_zone", "dst_zone", "policy_code", "reason_code",
-            "trigger", "request", "reason", "execution_state", "exception_code",
-            "exception_note", "exception_by", "root_container", "target_parent_container",
+            "id",
+            "task",
+            "src_zone",
+            "dst_zone",
+            "policy_code",
+            "reason_code",
+            "trigger",
+            "request",
+            "reason",
+            "execution_state",
+            "exception_code",
+            "exception_note",
+            "exception_by",
+            "root_container",
+            "target_parent_container",
         ]
         read_only_fields = fields
 
@@ -204,21 +286,39 @@ class CountTaskExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = CountTaskExtra
         fields = [
-            "id", "task", "scope", "blind", "freeze", "recount_threshold",
-            "scope_payload", "root_task", "parent_task", "round_no", "snapshot_at",
+            "id",
+            "task",
+            "scope",
+            "blind",
+            "freeze",
+            "recount_threshold",
+            "scope_payload",
+            "root_task",
+            "parent_task",
+            "round_no",
+            "snapshot_at",
         ]
         read_only_fields = ["id", "root_task", "parent_task", "round_no", "snapshot_at"]
 
 
 # --------- Extra (Line) ---------
 
+
 class ReceiveLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReceiveLineExtra
         fields = [
-            "id", "line", "from_lpn", "lot_no", "mfg_date", "exp_date",
-            "qty_ok", "qty_damage", "qty_reject",
-            "damage_reason_code", "reject_reason_code",
+            "id",
+            "line",
+            "from_lpn",
+            "lot_no",
+            "mfg_date",
+            "exp_date",
+            "qty_ok",
+            "qty_damage",
+            "qty_reject",
+            "damage_reason_code",
+            "reject_reason_code",
         ]
         read_only_fields = ["id"]
 
@@ -227,7 +327,13 @@ class PutawayLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = PutawayLineExtra
         fields = [
-            "id", "line", "plan_to_location", "to_location", "from_lpn", "to_lpn", "qty_moved",
+            "id",
+            "line",
+            "plan_to_location",
+            "to_location",
+            "from_lpn",
+            "to_lpn",
+            "qty_moved",
         ]
         read_only_fields = ["id"]
 
@@ -236,8 +342,14 @@ class PickLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = PickLineExtra
         fields = [
-            "id", "line", "from_location", "from_lpn", "to_container_no",
-            "qty_picked", "qty_short", "short_reason",
+            "id",
+            "line",
+            "from_location",
+            "from_lpn",
+            "to_container_no",
+            "qty_picked",
+            "qty_short",
+            "short_reason",
         ]
         read_only_fields = ["id"]
 
@@ -253,8 +365,14 @@ class LoadLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = LoadLineExtra
         fields = [
-            "id", "line", "to_container", "to_container_no", "container_seal_no",
-            "loaded_at", "loaded_by", "gross_weight_kg",
+            "id",
+            "line",
+            "to_container",
+            "to_container_no",
+            "container_seal_no",
+            "loaded_at",
+            "loaded_by",
+            "gross_weight_kg",
         ]
         read_only_fields = ["id"]
 
@@ -263,9 +381,17 @@ class DispatchLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = DispatchLineExtra
         fields = [
-            "id", "line", "package_container", "package_lpn",
-            "carrier_code", "waybill_no", "route_code",
-            "piece_no", "piece_total", "handed_over_at", "handed_over_by",
+            "id",
+            "line",
+            "package_container",
+            "package_lpn",
+            "carrier_code",
+            "waybill_no",
+            "route_code",
+            "piece_no",
+            "piece_total",
+            "handed_over_at",
+            "handed_over_by",
         ]
         read_only_fields = ["id"]
 
@@ -274,7 +400,13 @@ class ReplenishLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReplenishLineExtra
         fields = [
-            "id", "line", "from_location", "to_location", "from_lpn", "to_lpn", "qty_move",
+            "id",
+            "line",
+            "from_location",
+            "to_location",
+            "from_lpn",
+            "to_lpn",
+            "qty_move",
         ]
         read_only_fields = ["id", "from_location", "to_location", "qty_move"]
 
@@ -283,8 +415,16 @@ class RelocLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = RelocLineExtra
         fields = [
-            "id", "line", "from_location", "to_location", "from_lpn", "to_lpn",
-            "from_container", "to_container", "qty_move", "reason_code",
+            "id",
+            "line",
+            "from_location",
+            "to_location",
+            "from_lpn",
+            "to_lpn",
+            "from_container",
+            "to_container",
+            "qty_move",
+            "reason_code",
         ]
         read_only_fields = fields
 
@@ -305,39 +445,53 @@ class CountLineExtraSerializer(serializers.ModelSerializer):
     class Meta:
         model = CountLineExtra
         fields = [
-            "id", "line", "lot_no", "exp_date", "lpn_no", "qty_counted",
-            "qty_book", "qty_diff", "count_status", "method", "countorder",
+            "id",
+            "line",
+            "lot_no",
+            "exp_date",
+            "lpn_no",
+            "qty_counted",
+            "qty_book",
+            "qty_diff",
+            "count_status",
+            "method",
+            "countorder",
         ]
         read_only_fields = ["id", "qty_book", "qty_diff", "count_status", "countorder"]
 
 
 # 注册便于动态选择
-TASK_EXTRA_MAP.update({
-    "RECEIVE": ReceiveTaskExtraSerializer,
-    "PUTAWAY": PutawayTaskExtraSerializer,
-    "PICK": PickTaskExtraSerializer,
-    "PACK": PackTaskExtraSerializer,
-    "LOAD": LoadTaskExtraSerializer,
-    "DISPATCH": DispatchTaskExtraSerializer,
-    "REPLEN": ReplenishTaskExtraSerializer,
-    "RELOC": RelocTaskExtraSerializer,
-    "COUNT": CountTaskExtraSerializer,
-})
+TASK_EXTRA_MAP.update(
+    {
+        "RECEIVE": ReceiveTaskExtraSerializer,
+        "PUTAWAY": PutawayTaskExtraSerializer,
+        "PICK": PickTaskExtraSerializer,
+        "PACK": PackTaskExtraSerializer,
+        "LOAD": LoadTaskExtraSerializer,
+        "DISPATCH": DispatchTaskExtraSerializer,
+        "REPLEN": ReplenishTaskExtraSerializer,
+        "RELOC": RelocTaskExtraSerializer,
+        "COUNT": CountTaskExtraSerializer,
+    }
+)
 
-LINE_EXTRA_MAP.update({
-    "RECEIVE": ReceiveLineExtraSerializer,
-    "PUTAWAY": PutawayLineExtraSerializer,
-    "PICK": PickLineExtraSerializer,
-    "PACK": PackLineExtraSerializer,
-    "LOAD": LoadLineExtraSerializer,
-    "DISPATCH": DispatchLineExtraSerializer,
-    "REPLEN": ReplenishLineExtraSerializer,
-    "RELOC": RelocLineExtraSerializer,
-    "COUNT": CountLineExtraSerializer,
-})
+LINE_EXTRA_MAP.update(
+    {
+        "RECEIVE": ReceiveLineExtraSerializer,
+        "PUTAWAY": PutawayLineExtraSerializer,
+        "PICK": PickLineExtraSerializer,
+        "PACK": PackLineExtraSerializer,
+        "LOAD": LoadLineExtraSerializer,
+        "DISPATCH": DispatchLineExtraSerializer,
+        "REPLEN": ReplenishLineExtraSerializer,
+        "RELOC": RelocLineExtraSerializer,
+        "COUNT": CountLineExtraSerializer,
+    }
+)
 
 
 # --------- Core line & task serializers ---------
+
 
 class WmsTaskLineSerializer(serializers.ModelSerializer):
     """行：支持读取/写入 Extra。
@@ -377,12 +531,23 @@ class WmsTaskLineSerializer(serializers.ModelSerializer):
     class Meta:
         model = WmsTaskLine
         fields = [
-            "id", "task", "product", "from_location", "to_location",
-            "qty_plan", "qty_done", "remark",
-            "src_model", "src_id", "rule_key", "plan_meta",
-            "bound_content_type", "bound_object_id",
+            "id",
+            "task",
+            "product",
+            "from_location",
+            "to_location",
+            "qty_plan",
+            "qty_done",
+            "remark",
+            "src_model",
+            "src_id",
+            "rule_key",
+            "plan_meta",
+            "bound_content_type",
+            "bound_object_id",
             # 扩展
-            "extra", "extra_payload",
+            "extra",
+            "extra_payload",
         ]
         read_only_fields = ["id", "extra"]
 
@@ -392,7 +557,9 @@ class WmsTaskLineSerializer(serializers.ModelSerializer):
         ser_cls = LINE_EXTRA_MAP.get((ttype or "").upper())
         if not ser_cls:
             return None
-        rel_name = ser_cls.Meta.model._meta.default_related_name or ser_cls.Meta.model.__name__.lower()
+        rel_name = (
+            ser_cls.Meta.model._meta.default_related_name or ser_cls.Meta.model.__name__.lower()
+        )
         extra_obj = getattr(obj, rel_name, None)
         if not extra_obj:
             return None
@@ -458,20 +625,48 @@ class WmsTaskSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
     class Meta:
         model = WmsTask
         fields = [
-            "id", "owner", "warehouse",
-            "task_group_no", "released_at",
-            "task_no", "task_type", "status", "priority",
-            "planned_start", "planned_end", "started_at", "finished_at",
-            "ref_no", "source_app", "source_model", "source_pk",
-            "remark", "created_by", "updated_by", "created_at", "updated_at",
+            "id",
+            "owner",
+            "warehouse",
+            "task_group_no",
+            "released_at",
+            "task_no",
+            "task_type",
+            "status",
+            "priority",
+            "planned_start",
+            "planned_end",
+            "started_at",
+            "finished_at",
+            "ref_no",
+            "source_app",
+            "source_model",
+            "source_pk",
+            "remark",
+            "created_by",
+            "updated_by",
+            "created_at",
+            "updated_at",
             # display
-            "task_type_display", "status_display", "priority_display",
+            "task_type_display",
+            "status_display",
+            "priority_display",
             # 嵌套
             "lines",
             # Extra
-            "extra", "extra_payload",
+            "extra",
+            "extra_payload",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "task_type_display", "status_display", "priority_display", "extra", "lines"]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "task_type_display",
+            "status_display",
+            "priority_display",
+            "extra",
+            "lines",
+        ]
 
     # ---- display helpers ----
     def get_task_type_display(self, obj):
@@ -489,7 +684,9 @@ class WmsTaskSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
         ser_cls = TASK_EXTRA_MAP.get((ttype or "").upper())
         if not ser_cls:
             return None
-        rel_name = ser_cls.Meta.model._meta.default_related_name or ser_cls.Meta.model.__name__.lower()
+        rel_name = (
+            ser_cls.Meta.model._meta.default_related_name or ser_cls.Meta.model.__name__.lower()
+        )
         extra_obj = getattr(obj, rel_name, None)
         if not extra_obj:
             return None
@@ -526,10 +723,10 @@ class WmsTaskSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
 
     @transaction.atomic
     def update(self, instance: WmsTask, validated_data: Dict[str, Any]) -> WmsTask:
-        if (
-            instance.task_type in {WmsTask.TaskType.COUNT, WmsTask.TaskType.RELOC}
-            or validated_data.get("task_type") in {WmsTask.TaskType.COUNT, WmsTask.TaskType.RELOC}
-        ):
+        if instance.task_type in {
+            WmsTask.TaskType.COUNT,
+            WmsTask.TaskType.RELOC,
+        } or validated_data.get("task_type") in {WmsTask.TaskType.COUNT, WmsTask.TaskType.RELOC}:
             raise serializers.ValidationError("盘点/移库任务必须通过对应专用接口操作。")
         extra_payload = validated_data.pop("extra_payload", None)
         task = super().update(instance, validated_data)
@@ -540,6 +737,7 @@ class WmsTaskSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
 
 # --------- Convenience list/detail serializers ---------
 
+
 class WmsTaskBriefSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
     task_type_display = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
@@ -548,9 +746,20 @@ class WmsTaskBriefSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
     class Meta:
         model = WmsTask
         fields = [
-            "id", "task_no", "task_type", "task_type_display", "status", "status_display",
-            "priority", "priority_display", "owner", "warehouse", "planned_start", "planned_end",
-            "created_at", "updated_at",
+            "id",
+            "task_no",
+            "task_type",
+            "task_type_display",
+            "status",
+            "status_display",
+            "priority",
+            "priority_display",
+            "owner",
+            "warehouse",
+            "planned_start",
+            "planned_end",
+            "created_at",
+            "updated_at",
         ]
         read_only_fields = fields
 
@@ -566,6 +775,7 @@ class WmsTaskBriefSerializer(serializers.ModelSerializer, ChoiceDisplayMixin):
 
 class WmsTaskDetailSerializer(WmsTaskSerializer):
     """Detail = Task + Lines + Head Extra (只读)。"""
+
     lines = WmsTaskLineSerializer(many=True, read_only=True)
 
     class Meta(WmsTaskSerializer.Meta):
@@ -573,6 +783,7 @@ class WmsTaskDetailSerializer(WmsTaskSerializer):
 
 
 # --------- Collections for secondary entities ---------
+
 
 class TaskAssignmentBriefSerializer(TaskAssignmentSerializer):
     class Meta(TaskAssignmentSerializer.Meta):
@@ -591,19 +802,34 @@ class TaskScanLogBriefSerializer(TaskScanLogSerializer):
 
 __all__ = [
     # Core
-    "WmsTaskSerializer", "WmsTaskBriefSerializer", "WmsTaskDetailSerializer",
+    "WmsTaskSerializer",
+    "WmsTaskBriefSerializer",
+    "WmsTaskDetailSerializer",
     "WmsTaskLineSerializer",
     # Secondary
-    "TaskAssignmentSerializer", "TaskAssignmentBriefSerializer",
-    "TaskStatusLogSerializer", "TaskStatusLogBriefSerializer",
-    "TaskScanLogSerializer", "TaskScanLogBriefSerializer",
+    "TaskAssignmentSerializer",
+    "TaskAssignmentBriefSerializer",
+    "TaskStatusLogSerializer",
+    "TaskStatusLogBriefSerializer",
+    "TaskScanLogSerializer",
+    "TaskScanLogBriefSerializer",
     # Extra
-    "ReceiveTaskExtraSerializer", "PutawayTaskExtraSerializer", "PickTaskExtraSerializer",
-    "PackTaskExtraSerializer", "LoadTaskExtraSerializer", "DispatchTaskExtraSerializer",
-    "ReplenishTaskExtraSerializer", "RelocTaskExtraSerializer",
-    "ReceiveLineExtraSerializer", "PutawayLineExtraSerializer", "PickLineExtraSerializer",
-    "PackLineExtraSerializer", "LoadLineExtraSerializer", "DispatchLineExtraSerializer",
-    "ReplenishLineExtraSerializer", "RelocLineExtraSerializer",
+    "ReceiveTaskExtraSerializer",
+    "PutawayTaskExtraSerializer",
+    "PickTaskExtraSerializer",
+    "PackTaskExtraSerializer",
+    "LoadTaskExtraSerializer",
+    "DispatchTaskExtraSerializer",
+    "ReplenishTaskExtraSerializer",
+    "RelocTaskExtraSerializer",
+    "ReceiveLineExtraSerializer",
+    "PutawayLineExtraSerializer",
+    "PickLineExtraSerializer",
+    "PackLineExtraSerializer",
+    "LoadLineExtraSerializer",
+    "DispatchLineExtraSerializer",
+    "ReplenishLineExtraSerializer",
+    "RelocLineExtraSerializer",
 ]
 
 

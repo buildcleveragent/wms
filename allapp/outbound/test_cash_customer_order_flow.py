@@ -114,9 +114,7 @@ class CashCustomerOrderFlowTests(TestCase):
     def test_cash_customer_requires_each_receiver_field_without_writing_order(self):
         for field in ("contact", "contact_phone", "ship_to"):
             with self.subTest(field=field):
-                response = self.create_order(
-                    self.order_payload(self.cash_customer, **{field: ""})
-                )
+                response = self.create_order(self.order_payload(self.cash_customer, **{field: ""}))
                 self.assertEqual(response.status_code, 400, response.data)
                 self.assertIn(field, response.data)
 

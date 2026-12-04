@@ -1,5 +1,5 @@
 import { defineConfig, loadEnv } from 'vite'
-import uni from '@dcloudio/vite-plugin-uni'
+import uniPlugin from '@dcloudio/vite-plugin-uni'
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +27,8 @@ function androidNetworkSecurityPlugin({ platform, apiBaseUrl }) {
     },
   }
 }
+
+const uni = uniPlugin.default ?? uniPlugin
 
 export default defineConfig(({ mode }) => {
   const platform = process.env.UNI_PLATFORM || 'h5'

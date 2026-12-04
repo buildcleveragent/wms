@@ -38,7 +38,7 @@ describe('mobile app contracts', () => {
     // androidNetworkSecurity.test.js independently verifies that the optional
     // third host equals the build's HTTP API host, and is absent for HTTPS.
     expect(networkConfig).not.toContain('includeSubdomains="true"')
-    expect(read('vite.config.js')).toContain('wmsandroid-network-security-config')
+    expect(read('vite.config.mjs')).toContain('wmsandroid-network-security-config')
   })
 
   it('gates POS and after-sales separately', () => {

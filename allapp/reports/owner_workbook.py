@@ -61,6 +61,7 @@ class Sheet:
         self.ws.auto_filter.ref = f"A1:{get_column_letter(len(self.headers))}{self.parts[-1][1]+1}"
 
 
+# Table identifiers come from model metadata. The report binds all filter values.
 def facts(report):
     where, args = report.where()
     # Scope source documents before attributing customers or original salespeople.
@@ -70,10 +71,12 @@ def facts(report):
       FROM (SELECT * FROM statistics_facts WHERE {where}) f
       LEFT JOIN {table('outbound.OutboundOrder')} o ON o.id=f.outbound_id AND o.owner_id=%s
       LEFT JOIN {table('inbound.InboundOrder')} i ON i.id=f.inbound_id AND i.owner_id=%s
-      LEFT JOIN {table('inbound.CustomerReturn')} ret ON ret.id=f.customer_return_id AND ret.owner_id=%s
-      LEFT JOIN {table('outbound.OutboundOrder')} orig ON orig.id=ret.original_order_id AND orig.owner_id=%s
+      LEFT JOIN {table('inbound.CustomerReturn')} ret
+        ON ret.id=f.customer_return_id AND ret.owner_id=%s
+      LEFT JOIN {table('outbound.OutboundOrder')} orig
+        ON orig.id=ret.original_order_id AND orig.owner_id=%s
       LEFT JOIN {table('pos.PosSale')} sale ON f.document_key=CONCAT('pos:',sale.id)
-      ORDER BY f.posted_at,f.id"""
+      ORDER BY f.posted_at,f.id"""  # nosec B608
     from datetime import timezone
 
     cutoff = report.cutoff
@@ -143,7 +146,10 @@ def write_workbook(path, job, owner):
             owner=owner, role="owner_salesperson"
         ).values_list("user_id", "user__first_name", "user__last_name")
     }
-    fact_header = "记录编号 原始单号 单据关联键 时间 商品编号 商品编码 商品名称 仓库 批次 业务类型 数量变动 单位 币种 已计价金额 入账状态 客户ID 业务员ID 收货记录ID"
+    fact_header = (
+        "记录编号 原始单号 单据关联键 时间 商品编号 商品编码 商品名称 仓库 批次 业务类型 "
+        "数量变动 单位 币种 已计价金额 入账状态 客户ID 业务员ID 收货记录ID"
+    )
     inbound = sheet("实际入库明细", fact_header, "成功入账的正常收货，良品及破损计入，拒收单列")
     outbound = sheet("实际出库明细", fact_header, "正常出库按实物复核及现有 POS 等实际出库来源")
     others = sheet("其他库存业务", fact_header, "退货、回补、调整、转货及待核对分别展示")

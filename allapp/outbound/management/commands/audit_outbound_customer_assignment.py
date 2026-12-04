@@ -69,6 +69,4 @@ class Command(BaseCommand):
             )
         )
         if rows:
-            raise CommandError(
-                f"发现 {len(rows)} 张可编辑订单的客户业务员归属不一致。"
-            )
+            raise CommandError(f"发现 {len(rows)} 张可编辑订单的客户业务员归属不一致。")

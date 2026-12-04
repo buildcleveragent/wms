@@ -26,7 +26,7 @@ for (const width of [1280, 390]) {
       ] } })
       if (path.endsWith('/import-excel/')) {
         imports += 1
-        if (imports === 2) expect(route.request().postData()).toContain('name="warehouse_id"')
+        if (imports === 2) expect(route.request().postData()).toMatch(/name="warehouse_id"\r?\n\r?\n1\r?\n/)
         return route.fulfill({ json: {
           total_rows: 1, created_count: imports === 1 ? 1 : 0,
           created: imports === 1 ? [{ ...product, received_qty: '0' }] : [],
@@ -52,7 +52,26 @@ for (const width of [1280, 390]) {
       if (attempt === 1) {
         await page.locator('.picker-box').click()
         if (width < 768) {
-          await page.locator('.uni-picker-content .uni-picker-item').filter({ hasText: '测试仓库' }).click()
+          const items = page.locator('.uni-picker-content .uni-picker-item')
+          const current = await items.first().boundingBox()
+          const target = await items.filter({ hasText: '测试仓库' }).boundingBox()
+          const x = current.x + current.width / 2
+          const y = current.y + current.height / 2
+          const distance = target.y - current.y
+          const touch = await page.context().newCDPSession(page)
+          try {
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+            // Drag slowly across one option, then release without triggering inertial scrolling.
+            for (let step = 1; step <= 10; step++) {
+              const point = { x, y: y - distance * step / 10 }
+              await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] })
+              await page.waitForTimeout(40)
+            }
+            await page.waitForTimeout(250)
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+          } finally {
+            await touch.detach()
+          }
           await page.locator('.uni-picker-action-confirm').click()
         } else {
           await page.locator('.uni-picker-select .uni-picker-item').filter({ hasText: '测试仓库' }).click()

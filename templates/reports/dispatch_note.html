@@ -30,7 +30,14 @@
     .print-actions button { padding:6px 10px; }
     .preview-warning { border:2px solid #b42318; color:#b42318; font-weight:700; padding:6px; text-align:center; margin-bottom:8px; }
 
-    @media print { .sheet { width: auto; margin:0; border:none; padding: 0; } .print-actions { display:none; } }
+    @media print {
+      table { table-layout: fixed; }
+      th, td { padding: 5px 4px; overflow-wrap: anywhere; }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
+      .sheet { width: auto; margin: 0; border: none; padding: 0; }
+      .print-actions { display: none; }
+    }
   </style>
 </head>
 <body>
@@ -62,8 +69,8 @@
   <table class="mt8">
     <thead>
       <tr>
-        <th style="width:8%">仓库SKU编码</th>
-        <th style="width:26%">商品名称</th>
+        <th style="width:15%">仓库SKU编码</th>
+        <th style="width:25%">商品名称</th>
         <th style="width:14%">规格</th>
         <th style="width:10%">数量</th>
         <th style="width:6%">单位</th>

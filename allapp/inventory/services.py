@@ -67,8 +67,6 @@ from django.utils import timezone
 
 from allapp.core.utils.log_context import build_log_payload
 from allapp.inventory.locking import lock_warehouses_for_inventory_write
-from allapp.inventory.operation_time import inventory_now, inventory_operation
-from allapp.inventory.sale_eligibility import require_sale_layers, selling_task
 from allapp.inventory.models import (
     InventoryDetail,
     InventorySummary,
@@ -76,6 +74,8 @@ from allapp.inventory.models import (
     InvTxType,
     PostingJournal,
 )
+from allapp.inventory.operation_time import inventory_now, inventory_operation
+from allapp.inventory.sale_eligibility import require_sale_layers, selling_task
 from allapp.locations.models import Location
 from allapp.tasking.models import TaskScanLog, WmsTask, WmsTaskLine
 
@@ -153,8 +153,10 @@ def _lock_and_validate_scans(
         raise ValidationError("过账扫描包含重复记录。")
 
     # 与标准处理器保持相同锁序：task -> journal -> task lines -> scans。
-    valid_lines = {line.pk: line for line in WmsTaskLine.objects.select_for_update()
-                   .filter(task_id=task.id).order_by("id")}
+    valid_lines = {
+        line.pk: line
+        for line in WmsTaskLine.objects.select_for_update().filter(task_id=task.id).order_by("id")
+    }
     valid_line_ids = set(valid_lines)
     locked_scans = list(
         TaskScanLog.objects.select_for_update()
@@ -939,6 +941,7 @@ def _group_receive_like(
     manual_sources = {}
     if qty_task_type == "PICK" and not is_pos_pick:
         from allapp.tasking.pick_inventory import validate_manual_pick_scans
+
         manual_sources, _ = validate_manual_pick_scans(task, scans)
 
     for s in scans:
@@ -1874,13 +1877,17 @@ def post_task(
     )
 
     if task_type == "PICK" and (task.source_app or "").lower() != "pos":
-        from allapp.tasking.pick_inventory import validate_manual_pick_scans
         from allapp.accounts.audit import record_audit_event
+        from allapp.tasking.pick_inventory import validate_manual_pick_scans
+
         _, recovered = validate_manual_pick_scans(task, scans)
         if recovered:
             record_audit_event(
-                action="inventory.pick.resolve_manual_source", module="inventory",
-                user=user, obj=task, metadata={"resolved_scans": recovered},
+                action="inventory.pick.resolve_manual_source",
+                module="inventory",
+                user=user,
+                obj=task,
+                metadata={"resolved_scans": recovered},
             )
 
     # 4) 聚合 + 入账

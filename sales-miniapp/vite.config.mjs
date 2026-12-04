@@ -1,6 +1,8 @@
 import { defineConfig, loadEnv } from 'vite'
-import uni from '@dcloudio/vite-plugin-uni'
-import { validateApiBase, validateWeixinManifest } from '../frontend/api-base-policy.mjs'
+import uniPlugin from '@dcloudio/vite-plugin-uni'
+import { validateApiBase, weixinProjectConfig } from '../frontend/api-base-policy.mjs'
+
+const uni = uniPlugin.default ?? uniPlugin
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -11,6 +13,6 @@ export default defineConfig(({ mode }) => {
     mode,
     allowPrivate: env.VITE_ALLOW_PRIVATE_API === 'true',
   })
-  validateWeixinManifest({ platform })
-  return { plugins: [uni()] }
+  const weixin = weixinProjectConfig({ platform, appid: env.WMS_MALL_WEIXIN_APPID })
+  return { plugins: [uni(), weixin] }
 })

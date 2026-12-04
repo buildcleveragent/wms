@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { validateOwnerApiBase } from '../utils/api-base-policy.js'
+import { validateOwnerApiBase } from '../utils/api-base-policy.mjs'
 import { renderAndroidNetworkSecurityConfig } from '../config/androidNetworkSecurity.mjs'
 import { validateApiBase } from '../../frontend/api-base-policy.mjs'
 
@@ -54,7 +54,7 @@ it('validates the runtime base with the actual compiled platform', async () => {
 })
 
 it('validates an Android origin in a JS context with no browser URL API', () => {
-  const source = fs.readFileSync('utils/api-base-policy.js', 'utf8').replace('export function', 'function')
+  const source = fs.readFileSync('utils/api-base-policy.mjs', 'utf8').replace('export function', 'function')
   expect(vm.runInNewContext(`${source}\nvalidateOwnerApiBase(options)`, {options: android})).toBe('http://8.148.198.200:8080')
 })
 

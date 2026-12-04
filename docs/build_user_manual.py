@@ -388,7 +388,7 @@ def build_word_html(document: str, *, base_dir: Path) -> str:
         else:
             candidate = path.with_name(f"{path.stem}-word{path.suffix}")
             word_path = candidate if candidate.exists() else path
-        image["src"] = word_path.as_uri()
+        image["src"] = Path(os.path.relpath(word_path, base_dir)).as_posix()
         classes = set(image.get("class", []))
         if "cover-logo" in classes:
             width = "88"
@@ -463,7 +463,13 @@ def convert_docx(word_html: Path, docx_path: Path) -> None:
         runtime_dir = temp_dir / "runtime"
         runtime_dir.mkdir(mode=0o700)
         input_html = temp_dir / f"{docx_path.stem}.html"
-        input_html.write_text(word_html.read_text(encoding="utf-8"), encoding="utf-8")
+        # The Writer input is staged outside the manual's asset directory.
+        document = BeautifulSoup(word_html.read_text(encoding="utf-8"), "html.parser")
+        for image in document.find_all("img", src=True):
+            src = image["src"]
+            if not src.startswith(("data:", "http://", "https://", "file:")):
+                image["src"] = (word_html.parent / src).resolve().as_uri()
+        input_html.write_text(str(document), encoding="utf-8")
         docx_path.unlink(missing_ok=True)
         environment = os.environ.copy()
         environment.update(

@@ -30,9 +30,7 @@ class CustomerAssignmentGuardTests(TestCase):
             codename="submit_outbound_as_owner_buyers",
         )
         self.salesperson = self._salesperson("customer-guard-sales", submit_permission)
-        self.other_salesperson = self._salesperson(
-            "customer-guard-other", submit_permission
-        )
+        self.other_salesperson = self._salesperson("customer-guard-other", submit_permission)
         self.customer = Customer.objects.create(
             owner=self.owner,
             salesperson=self.salesperson,
@@ -191,9 +189,7 @@ class CustomerAssignmentGuardTests(TestCase):
         )
         force_authenticate(request, user=self.salesperson)
 
-        response = OutboundOrderViewSet.as_view({"put": "update"})(
-            request, pk=order.pk
-        )
+        response = OutboundOrderViewSet.as_view({"put": "update"})(request, pk=order.pk)
 
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("customer_id", response.data)
@@ -226,12 +222,8 @@ class CustomerAssignmentGuardTests(TestCase):
 
         self.assertEqual(len(data), 3)
         self.assertTrue(all(row["owner_name"] == self.owner.name for row in data))
-        self.assertTrue(
-            all(row["warehouse_name"] == self.warehouse.name for row in data)
-        )
-        self.assertTrue(
-            all(row["customer_name"] == self.customer.name for row in data)
-        )
+        self.assertTrue(all(row["warehouse_name"] == self.warehouse.name for row in data))
+        self.assertTrue(all(row["customer_name"] == self.customer.name for row in data))
 
 
 class CustomerAssignmentAuditCommandTests(TestCase):
@@ -282,9 +274,7 @@ class CustomerAssignmentAuditCommandTests(TestCase):
 
         report = json.loads(stdout.getvalue())
         self.assertEqual(report["finding_count"], 1)
-        self.assertEqual(
-            [row["order_id"] for row in report["orders"]], [mismatch.id]
-        )
+        self.assertEqual([row["order_id"] for row in report["orders"]], [mismatch.id])
 
     def test_command_succeeds_when_no_assignment_mismatch_exists(self):
         self._order(self.customer, created_by=self.assignee)

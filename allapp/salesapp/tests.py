@@ -1,5 +1,6 @@
 import base64
 import json
+import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -3051,7 +3052,7 @@ class SaleMiniApiTests(TestCase):
             amount=Decimal("19.00"),
             amount_cents=1900,
         )
-        api_v3_key = "0123456789abcdef0123456789abcdef"
+        api_v3_key = secrets.token_hex(16)
         platform_private_key = rsa.generate_private_key(
             public_exponent=65537,
             key_size=2048,

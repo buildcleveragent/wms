@@ -518,7 +518,11 @@ def release_count_task(task_id: int, *, by_user) -> WmsTask:
         existing_by_location[lock.location_id].append(lock)
     for row in candidates:
         conflict = next(
-            (lock for lock in existing_by_location[row["location_id"]] if _locks_overlap(lock, row)),
+            (
+                lock
+                for lock in existing_by_location[row["location_id"]]
+                if _locks_overlap(lock, row)
+            ),
             None,
         )
         if conflict:

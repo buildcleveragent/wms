@@ -152,6 +152,7 @@ class BossTodayDetailsApi(ActivityApiMixin, APIView):
 
     def get(self, request):
         from rest_framework.exceptions import ValidationError
+
         from .boss_today import business_details
 
         access, scope = self.context(request)

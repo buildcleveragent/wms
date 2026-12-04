@@ -1,6 +1,7 @@
-// Older installations use the warehouse LAN endpoint when no build override is set.
+import { warehouseBrowserOrigin } from '../../frontend/shared/warehouseOrigin'
+
 const configuredBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
-export const BASE_URL = configuredBase.replace(/\/+$/, '') || 'http://192.168.1.6:8001'
+export const BASE_URL = configuredBase.replace(/\/+$/, '') || warehouseBrowserOrigin()
 
 const PRODUCT_IMPORT_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000
 const ACCESS_TOKEN_STORAGE_KEY = 'access'

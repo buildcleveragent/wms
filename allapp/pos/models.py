@@ -7,6 +7,7 @@ from django.db import models
 
 from allapp.core.product_identity import ProductIdentitySnapshotMixin
 
+
 class PosSale(models.Model):
     class Status(models.TextChoices):
         COMPLETED = "COMPLETED", "已完成"

@@ -6,8 +6,8 @@ from rest_framework.exceptions import PermissionDenied
 
 from allapp.core.owner_exports import bounded_rows, export_params, owner_scope, xlsx_download
 
-from .authz import strict_order_queryset
 from .amounts import line_amount
+from .authz import strict_order_queryset
 from .models import OutboundOrder
 from .order_filters import filter_orders
 
@@ -93,8 +93,7 @@ def export_orders(request):
         for key in ("processing_mode", "submit_status", "approval_status")
     }
     choices["approval_status"] = {
-        code: OutboundOrder.approval_status_label(code)
-        for code in choices["approval_status"]
+        code: OutboundOrder.approval_status_label(code) for code in choices["approval_status"]
     }
     rows = []
     for record in records:

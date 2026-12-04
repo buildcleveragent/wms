@@ -24,8 +24,8 @@ from django.views import View
 
 from allapp.baseinfo.models import Owner
 from allapp.inventory.sale_eligibility import sale_layers
-from allapp.products.models import Brand, Product, ProductCategory
 from allapp.products.identifier_lookup import filter_by_product_search
+from allapp.products.models import Brand, Product, ProductCategory
 from allapp.salesapp.models import SaleProductConfig
 from allapp.salesapp.salemini_api import _category_subtree_ids
 
@@ -113,12 +113,8 @@ def _product_queryset(params):
         .annotate(
             available_qty_for_sale=_available_qty_subquery(),
             has_sale_mini_config=Exists(matching_config),
-            has_sale_mini_price=Exists(
-                matching_config.filter(sale_price__isnull=False)
-            ),
-            is_sale_mini_listed=Exists(
-                matching_config.filter(is_active=True, is_listed=True)
-            ),
+            has_sale_mini_price=Exists(matching_config.filter(sale_price__isnull=False)),
+            is_sale_mini_listed=Exists(matching_config.filter(is_active=True, is_listed=True)),
             has_mismatched_config=Exists(mismatched_config),
             is_recommended_config=Exists(matching_config.filter(is_recommended=True)),
             is_hot_config=Exists(matching_config.filter(is_hot=True)),
@@ -192,7 +188,9 @@ def _config_map(products):
 
 def _row_for_product(product, config):
     warnings = []
-    effective_price = config.sale_price if config and config.sale_price is not None else product.price
+    effective_price = (
+        config.sale_price if config and config.sale_price is not None else product.price
+    )
     if not product.owner.is_active:
         warnings.append("货主停用")
     if not product.is_active:
@@ -329,9 +327,7 @@ class SaleMiniProductListingView(LoginRequiredMixin, View):
             "stock_display_choices": SaleProductConfig.StockDisplay.choices,
             "filters": request.GET,
             "query_without_page": self._query_without_page(request),
-            "admin_config_changelist_url": reverse(
-                "admin:salesapp_saleproductconfig_changelist"
-            ),
+            "admin_config_changelist_url": reverse("admin:salesapp_saleproductconfig_changelist"),
             "summary": {
                 "total": summary_base.count(),
                 "listed": summary_base.filter(is_sale_mini_listed=True).count(),
@@ -402,9 +398,7 @@ class SaleMiniProductListingView(LoginRequiredMixin, View):
                 raise ValidationError("商品基础价格为空，不能同步。")
             config.sale_price = product.price
         elif action == "set_market_price":
-            config.market_price = _decimal_or_none(
-                request.POST.get("market_price"), "market_price"
-            )
+            config.market_price = _decimal_or_none(request.POST.get("market_price"), "market_price")
         elif action == "set_stock_display":
             stock_display = request.POST.get("stock_display")
             valid = {key for key, _label in SaleProductConfig.StockDisplay.choices}
@@ -417,16 +411,12 @@ class SaleMiniProductListingView(LoginRequiredMixin, View):
             config.is_new = request.POST.get("is_new") == "1"
         elif action == "set_rules":
             enable_qty_rules = request.POST.get("enable_qty_rules") == "1"
-            max_order_qty = _decimal_or_none(
-                request.POST.get("max_order_qty"), "max_order_qty"
-            )
+            max_order_qty = _decimal_or_none(request.POST.get("max_order_qty"), "max_order_qty")
             if enable_qty_rules:
                 min_order_qty = _positive_decimal(
                     request.POST.get("min_order_qty"), "min_order_qty"
                 )
-                multiple_qty = _positive_decimal(
-                    request.POST.get("multiple_qty"), "multiple_qty"
-                )
+                multiple_qty = _positive_decimal(request.POST.get("multiple_qty"), "multiple_qty")
                 if max_order_qty is not None and max_order_qty < min_order_qty:
                     raise ValidationError("最大购买量不能小于起购数量。")
                 config.min_order_qty = min_order_qty

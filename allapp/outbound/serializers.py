@@ -27,6 +27,7 @@ from .models import OutboundOrder, OutboundOrderLine
 
 logger = logging.getLogger(__name__)
 
+
 # 兼容不同字段命名的小工具
 def _get(obj, names, default=None):
     for n in names:
@@ -34,6 +35,7 @@ def _get(obj, names, default=None):
             v = getattr(obj, n)
             return v() if callable(v) else v
     return default
+
 
 class ConfirmPricingLineSerializer(serializers.Serializer):
     line_id = serializers.IntegerField()
@@ -74,9 +76,7 @@ class ConfirmPricingSerializer(serializers.Serializer):
 
         missing_ids = set(db_lines.keys()) - set(payload_ids)
         if missing_ids:
-            raise serializers.ValidationError(
-                f"还有订单行未定价：{sorted(missing_ids)}"
-            )
+            raise serializers.ValidationError(f"还有订单行未定价：{sorted(missing_ids)}")
 
         return attrs
 
@@ -109,14 +109,14 @@ class OutboundOrderLineCreateSerializer(serializers.Serializer):
     base_uom_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     catalog_version = serializers.CharField(required=False, allow_blank=True, max_length=64)
     unit_unverified = serializers.BooleanField(required=False, default=False)
-    uom_id     = serializers.IntegerField(required=False, allow_null=True)  # 如需包装下单可使用
+    uom_id = serializers.IntegerField(required=False, allow_null=True)  # 如需包装下单可使用
     qty = serializers.DecimalField(
         max_digits=14,
         decimal_places=3,
         min_value=Decimal("0.001"),
     )  # 约定为“基本单位数量”
     # price      = serializers.DecimalField(max_digits=18, decimal_places=4)  # 约定为“基本单位单价”
-    price      = serializers.DecimalField(
+    price = serializers.DecimalField(
         max_digits=14,
         decimal_places=4,
         min_value=Decimal("0"),
@@ -233,9 +233,7 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
             )
 
         package_ids = {
-            item["package_id"]
-            for item in data["items"]
-            if item.get("package_id") is not None
+            item["package_id"] for item in data["items"] if item.get("package_id") is not None
         }
         packages = {
             package.id: package
@@ -261,9 +259,9 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         {"items": f"所选包装不存在、未启用，或不属于商品 {product.name}。"}
                     )
-                expected_base_qty = (
-                    package_qty * Decimal(package.qty_in_base)
-                ).quantize(Decimal("0.001"))
+                expected_base_qty = (package_qty * Decimal(package.qty_in_base)).quantize(
+                    Decimal("0.001")
+                )
                 if item["qty"] != expected_base_qty:
                     raise serializers.ValidationError(
                         {
@@ -279,9 +277,7 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
             item["package_qty"] = package_qty
             supplied_price = item.get("price")
             price = (
-                supplied_price
-                if supplied_price is not None
-                else get_default_product_price(product)
+                supplied_price if supplied_price is not None else get_default_product_price(product)
             )
             item["product"] = product
             # 仓库代办出库只负责货物流转：已知价格可由操作员填写，未填则
@@ -308,10 +304,9 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
                     }
                 )
 
-        if (
-            (customer.owner_customer_code or "").strip().upper() == "CASH"
-            and data.get("delivery_method") != "PICKUP"
-        ):
+        if (customer.owner_customer_code or "").strip().upper() == "CASH" and data.get(
+            "delivery_method"
+        ) != "PICKUP":
             if not data["contact"]:
                 raise serializers.ValidationError({"contact": "散客代发必须填写收件人。"})
             if not data["contact_phone"]:
@@ -327,6 +322,8 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
         data["new_owner"] = new_owner
         data["customer"] = customer
         return data
+
+
 # class OutboundOrderCreateSerializer(serializers.Serializer):
 #     # 不再接收 owner_id / warehouse_id
 #     customer_id     = serializers.IntegerField(required=False, allow_null=True)
@@ -455,6 +452,7 @@ class AssistedOutboundOrderCreateSerializer(serializers.Serializer):
 #
 #         return order
 
+
 class OutboundOrderCreateSerializer(serializers.Serializer):
     # owner 永远从显式货主角色范围解析；warehouse 可由货主业务员选择。
     warehouse_id = serializers.IntegerField(
@@ -462,20 +460,20 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
         required=True,
         error_messages={"required": "请选择出库仓库。"},
     )
-    customer_id     = serializers.IntegerField(required=False, allow_null=True)
-    supplier_id     = serializers.IntegerField(required=False, allow_null=True)
-    outbound_type   = serializers.CharField(required=False, default="SALES")
+    customer_id = serializers.IntegerField(required=False, allow_null=True)
+    supplier_id = serializers.IntegerField(required=False, allow_null=True)
+    outbound_type = serializers.CharField(required=False, default="SALES")
     delivery_method = serializers.CharField(required=False, allow_null=True)
-    etd             = serializers.DateTimeField(required=False, allow_null=True)
-    remark          = serializers.CharField(required=False, allow_blank=True, default="")
-    items           = OutboundOrderLineCreateSerializer(many=True)
+    etd = serializers.DateTimeField(required=False, allow_null=True)
+    remark = serializers.CharField(required=False, allow_blank=True, default="")
+    items = OutboundOrderLineCreateSerializer(many=True)
     reorder_source_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
 
     # 新增：一件代发/收件信息
-    src_bill_no   = serializers.CharField(required=False, allow_blank=True)
-    contact       = serializers.CharField(required=False, allow_blank=True)
+    src_bill_no = serializers.CharField(required=False, allow_blank=True)
+    contact = serializers.CharField(required=False, allow_blank=True)
     contact_phone = serializers.CharField(required=False, allow_blank=True)
-    ship_to       = serializers.CharField(required=False, allow_blank=True)
+    ship_to = serializers.CharField(required=False, allow_blank=True)
 
     # ---------- 内部辅助 ----------
     def _allowed(self, model_field_name):
@@ -491,9 +489,7 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
             return None
         Customer = apps.get_model("baseinfo", "Customer")
         customer = (
-            Customer.objects.only(
-                "id", "owner_id", "salesperson_id", "code", "name", "is_active"
-            )
+            Customer.objects.only("id", "owner_id", "salesperson_id", "code", "name", "is_active")
             .filter(pk=customer_id, is_active=True)
             .first()
         )
@@ -591,9 +587,7 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
                 errors[index] = {"price": f"{label} 价格配置错误：{exc}"}
                 continue
             if lowest is not None and price < lowest:
-                errors[index] = {
-                    "price": f"{label} 成交价不能低于 {lowest}。"
-                }
+                errors[index] = {"price": f"{label} 成交价不能低于 {lowest}。"}
 
         if any(errors):
             raise serializers.ValidationError({"items": errors})
@@ -608,8 +602,7 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
         }
         if hasattr(exc, "message_dict"):
             return {
-                aliases.get(field, field): messages
-                for field, messages in exc.message_dict.items()
+                aliases.get(field, field): messages for field, messages in exc.message_dict.items()
             }
         return {"non_field_errors": list(exc.messages)}
 
@@ -638,24 +631,18 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
         if not warehouse_id:
             raise serializers.ValidationError({"warehouse_id": "请选择出库仓库。"})
         if not structural_only and not owner_can_use_warehouse(owner_id, warehouse_id):
-            raise serializers.ValidationError(
-                {"warehouse_id": "仓库不可用或未关联当前货主。"}
-            )
+            raise serializers.ValidationError({"warehouse_id": "仓库不可用或未关联当前货主。"})
 
         # With USE_TZ=False DRF normalizes offset-aware input to naive UTC.
         # WMS business timestamps are local warehouse time, so preserve the
         # represented instant as a local naive value before persisting it.
-        raw_etd = (
-            self.initial_data.get("etd")
-            if hasattr(self.initial_data, "get")
-            else None
-        )
+        raw_etd = self.initial_data.get("etd") if hasattr(self.initial_data, "get") else None
         if not settings.USE_TZ and isinstance(raw_etd, str):
             parsed_etd = parse_datetime(raw_etd)
             if parsed_etd is not None and parsed_etd.tzinfo is not None:
-                data["etd"] = parsed_etd.astimezone(
-                    ZoneInfo(settings.TIME_ZONE)
-                ).replace(tzinfo=None)
+                data["etd"] = parsed_etd.astimezone(ZoneInfo(settings.TIME_ZONE)).replace(
+                    tzinfo=None
+                )
 
         # 出库类型 / 配送方式 choices 校验（若模型定义了）
         ot = data.get("outbound_type", "SALES")
@@ -673,13 +660,17 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
         # 退供 vs 销售 的客户/供应商约束
         if ot == "SUPPLIER_RETURN":
             if not data.get("supplier_id") or data.get("customer_id"):
-                raise serializers.ValidationError("退供单必须提供 supplier_id 且 customer_id 为空。")
+                raise serializers.ValidationError(
+                    "退供单必须提供 supplier_id 且 customer_id 为空。"
+                )
             if not structural_only:
                 self._assert_supplier_belongs_to_owner(data["supplier_id"], owner_id)
             customer = None
         else:
             if not data.get("customer_id") or data.get("supplier_id"):
-                raise serializers.ValidationError("非退供出库单必须提供 customer_id 且 supplier_id 为空。")
+                raise serializers.ValidationError(
+                    "非退供出库单必须提供 customer_id 且 supplier_id 为空。"
+                )
             customer = None if structural_only else self._get_customer(data.get("customer_id"))
 
         # 一致性：客户、商品均需属于当前用户的 owner
@@ -692,10 +683,10 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
                 )
 
         # 清洗字符串
-        data["src_bill_no"]   = (data.get("src_bill_no") or "").strip() or None
-        data["contact"]       = (data.get("contact") or "").strip()
+        data["src_bill_no"] = (data.get("src_bill_no") or "").strip() or None
+        data["contact"] = (data.get("contact") or "").strip()
         data["contact_phone"] = (data.get("contact_phone") or "").strip()
-        data["ship_to"]       = (data.get("ship_to") or "").strip()
+        data["ship_to"] = (data.get("ship_to") or "").strip()
 
         # 一件代发客户：收件信息必填
         if self._is_cash_customer(customer) and not self.context.get("allow_problem_draft"):
@@ -716,33 +707,33 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
             len(validated.get("items", [])),
         )
 
-        OutboundOrder     = apps.get_model("outbound", "OutboundOrder")
+        OutboundOrder = apps.get_model("outbound", "OutboundOrder")
         OutboundOrderLine = apps.get_model("outbound", "OutboundOrderLine")
 
-        req  = self.context.get("request")
+        req = self.context.get("request")
         user = getattr(req, "user", None)
 
-        owner_id     = validated["owner_id__from_user"]
+        owner_id = validated["owner_id__from_user"]
         warehouse_id = validated["warehouse_id__from_user"]
 
         order = OutboundOrder.objects.create(
-            owner_id        = owner_id,
-            customer_id     = validated.get("customer_id"),
-            supplier_id     = validated.get("supplier_id"),
-            warehouse_id    = warehouse_id,
-            outbound_type   = validated.get("outbound_type", "SALES"),
-            delivery_method = validated.get("delivery_method"),
-            etd             = validated.get("etd"),
-            memo            = validated.get("remark", ""),
-            src_bill_no     = validated.get("src_bill_no"),
-            idempotency_key = validated.get("idempotency_key"),
-            idempotency_fingerprint = validated.get("idempotency_fingerprint", ""),
-            contact         = validated.get("contact", ""),
-            contact_phone   = validated.get("contact_phone", ""),
-            ship_to         = validated.get("ship_to", ""),
-            created_by      = user if (user and user.is_authenticated) else None,
-            biz_date        = date.today(),
-            submit_status   = validated.get("submit_status", "SUBMITTED"),
+            owner_id=owner_id,
+            customer_id=validated.get("customer_id"),
+            supplier_id=validated.get("supplier_id"),
+            warehouse_id=warehouse_id,
+            outbound_type=validated.get("outbound_type", "SALES"),
+            delivery_method=validated.get("delivery_method"),
+            etd=validated.get("etd"),
+            memo=validated.get("remark", ""),
+            src_bill_no=validated.get("src_bill_no"),
+            idempotency_key=validated.get("idempotency_key"),
+            idempotency_fingerprint=validated.get("idempotency_fingerprint", ""),
+            contact=validated.get("contact", ""),
+            contact_phone=validated.get("contact_phone", ""),
+            ship_to=validated.get("ship_to", ""),
+            created_by=user if (user and user.is_authenticated) else None,
+            biz_date=date.today(),
+            submit_status=validated.get("submit_status", "SUBMITTED"),
         )
 
         items = validated["items"]
@@ -776,17 +767,18 @@ class OutboundOrderDraftUpdateSerializer(OutboundOrderCreateSerializer):
         error_messages={"required": "缺少订单编辑版本，请重新进入编辑。"},
     )
 
+
 class OutboundOrderLineReadSerializer(serializers.ModelSerializer):
     product_spec = serializers.CharField(source="frozen_product_spec", read_only=True)
     brand_model = serializers.CharField(source="frozen_brand_model", read_only=True)
     product_display_name = serializers.CharField(read_only=True)
     is_priced = serializers.BooleanField(read_only=True)
     product_name = serializers.SerializerMethodField()
-    product_sku  = serializers.SerializerMethodField()
-    amount       = serializers.SerializerMethodField()
+    product_sku = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
 
     class Meta:
-        model  = OutboundOrderLine
+        model = OutboundOrderLine
         fields = [
             "id",
             "line_no",
@@ -815,7 +807,7 @@ class OutboundOrderLineReadSerializer(serializers.ModelSerializer):
         return obj.frozen_product_name
 
     def get_product_sku(self, obj):
-        return _get(obj.product, ["sku","code","barcode"], "")
+        return _get(obj.product, ["sku", "code", "barcode"], "")
 
     def get_amount(self, obj):
         if not obj.is_priced:
@@ -825,29 +817,26 @@ class OutboundOrderLineReadSerializer(serializers.ModelSerializer):
         except Exception:
             return Decimal("0.00")
 
+
 class OutboundOrderReadSerializer(serializers.ModelSerializer):
     approved_by_warehouse_name = serializers.SerializerMethodField()
     can_withdraw = serializers.SerializerMethodField()
     can_reorder = serializers.SerializerMethodField()
-    customer_name        = serializers.CharField(
-        source="customer.name", read_only=True, allow_null=True
-    )
-    warehouse_name       = serializers.CharField(
-        source="warehouse.name", read_only=True
-    )
-    owner_name           = serializers.CharField(source="owner.name", read_only=True)
-    submit_status_name   = serializers.SerializerMethodField()
+    customer_name = serializers.CharField(source="customer.name", read_only=True, allow_null=True)
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+    owner_name = serializers.CharField(source="owner.name", read_only=True)
+    submit_status_name = serializers.SerializerMethodField()
     approval_status_name = serializers.SerializerMethodField()
-    total_amount         = serializers.SerializerMethodField()
-    total_qty            = serializers.SerializerMethodField()
+    total_amount = serializers.SerializerMethodField()
+    total_qty = serializers.SerializerMethodField()
     amount_status = serializers.SerializerMethodField()
     priced_amount = serializers.SerializerMethodField()
     unpriced_line_count = serializers.SerializerMethodField()
-    created_by_name      = serializers.SerializerMethodField()
-    priced_by_name       = serializers.SerializerMethodField()
-    can_edit             = serializers.SerializerMethodField()
-    can_submit           = serializers.SerializerMethodField()
-    can_owner_review     = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+    priced_by_name = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_owner_review = serializers.SerializerMethodField()
     # ✅ 你的模型 OutboundOrderLine.order 的 related_name = "lines"
     #    所以这里不要写 source="lines"，直接这样写即可
     lines = OutboundOrderLineReadSerializer(many=True, read_only=True)
@@ -911,7 +900,9 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
             "can_reorder",
         ]
         read_only_fields = [
-            "warehouse_reject_reason", "approved_by_warehouse", "approved_at_warehouse",
+            "warehouse_reject_reason",
+            "approved_by_warehouse",
+            "approved_at_warehouse",
         ]
 
     def _access_scope(self):
@@ -920,8 +911,8 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
         if not hasattr(self, "_resolved_access_scope"):
             request = self.context.get("request")
             user = getattr(request, "user", None)
-            self._resolved_access_scope = (
-                self.context.get("access_scope") or AccessScope.for_user(user)
+            self._resolved_access_scope = self.context.get("access_scope") or AccessScope.for_user(
+                user
             )
         return self._resolved_access_scope
 
@@ -933,7 +924,8 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
         user = getattr(self.context.get("request"), "user", None)
         scope = self._access_scope()
         return bool(
-            user and user.is_authenticated
+            user
+            and user.is_authenticated
             and obj.created_by_id == user.pk
             and obj.processing_mode == "STANDARD"
             and obj.submit_status == "SUBMITTED"
@@ -957,17 +949,22 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
         user = getattr(self.context.get("request"), "user", None)
         scope = self._access_scope()
         if not (
-            user and scope.is_valid and scope.single_owner_id
+            user
+            and scope.is_valid
+            and scope.single_owner_id
             and "owner_salesperson" in scope.roles
             and user.has_perm("outbound.submit_outbound_as_owner_buyers")
-            and obj.owner_id == scope.single_owner_id and obj.created_by_id == user.pk
-            and obj.outbound_type == "SALES" and not obj.is_deleted
+            and obj.owner_id == scope.single_owner_id
+            and obj.created_by_id == user.pk
+            and obj.outbound_type == "SALES"
+            and not obj.is_deleted
             and not (obj.memo or "").startswith("[POS]")
         ):
             return False
         if hasattr(obj, "owner_pos_link"):
             return not (obj.owner_pos_link or obj.owner_pos_line)
         from .reorder import non_pos_orders
+
         return non_pos_orders(OutboundOrder.objects.filter(pk=obj.pk)).exists()
 
     def get_can_submit(self, obj):
@@ -1015,7 +1012,7 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
         if not u:
             return ""
         # 你的 User 模型有 name 字段
-        return (getattr(u, "name", None) or getattr(u, "username", None) or "")
+        return getattr(u, "name", None) or getattr(u, "username", None) or ""
 
     def get_total_qty(self, obj):
         if hasattr(obj, "catalog_total_qty"):

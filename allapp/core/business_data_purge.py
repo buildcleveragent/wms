@@ -690,8 +690,12 @@ def execute_purge(
         evidence_plan = {}
         keys = []
         if attachment_table in report.present_purged_tables:
-            attachments = InventoryCloseAttachment.objects.using(alias).select_for_update().order_by("pk")
-            for key, close_id in attachments.values_list("storage_key", "review__close_id").iterator():
+            attachments = (
+                InventoryCloseAttachment.objects.using(alias).select_for_update().order_by("pk")
+            )
+            for key, close_id in attachments.values_list(
+                "storage_key", "review__close_id"
+            ).iterator():
                 evidence_path(key, close_id=close_id)
                 keys.append(key)
             if keys:

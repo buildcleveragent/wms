@@ -1,4 +1,4 @@
-import { validateOwnerApiBase } from '../utils/api-base-policy.js'
+import { validateOwnerApiBase } from '../utils/api-base-policy.mjs'
 
 export function renderAndroidNetworkSecurityConfig(options) {
   const base = validateOwnerApiBase({ ...options, platform: 'app', appPlatform: 'android' })

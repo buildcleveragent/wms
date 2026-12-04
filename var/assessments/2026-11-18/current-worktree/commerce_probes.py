@@ -1,4 +1,5 @@
 """Audit only. Run named cases under the repository's validated MySQL test lease."""
+
 from decimal import Decimal
 
 from django.test import TestCase
@@ -22,8 +23,15 @@ class BuyerOrderProbes(TestCase):
             self.assertEqual(added.status_code, 200)
             carts.append(added.data["cart_id"])
             lines.append(line)
-        return dict(cart_ids=carts, lines=lines, contact="Fixture", contact_phone="13800000000",
-                    ship_to="Synthetic warehouse", delivery_method="OWN_TRUCK", payment_method="OFFLINE")
+        return dict(
+            cart_ids=carts,
+            lines=lines,
+            contact="Fixture",
+            contact_phone="13800000000",
+            ship_to="Synthetic warehouse",
+            delivery_method="OWN_TRUCK",
+            payment_method="OFFLINE",
+        )
 
     def test_same_cart_after_lost_receipt(self):
         payload = self.payload([(self.product, 2)])
@@ -34,10 +42,21 @@ class BuyerOrderProbes(TestCase):
         self.assertTrue(new_preview.data["ok"])
         replay = self.client.post("/api/sale-mini/orders/", payload, format="json")
         detail = InventoryDetail.objects.get(product=self.product)
-        observed = (replay.status_code, SaleMiniOrderMapping.objects.filter(buyer_user=self.buyer).count(),
-                    str(detail.allocated_qty), str(detail.available_qty), first.data["payable_amount"],
-                    replay.data.get("payable_amount"), first.data["id"] == replay.data.get("id"))
-        self.assertEqual(observed[1:4], (1, "2.0000", "8.0000"), f"Observed replay status, mapping_count, allocated, available, first_amount, second_amount, same_order: {observed}")
+        observed = (
+            replay.status_code,
+            SaleMiniOrderMapping.objects.filter(buyer_user=self.buyer).count(),
+            str(detail.allocated_qty),
+            str(detail.available_qty),
+            first.data["payable_amount"],
+            replay.data.get("payable_amount"),
+            first.data["id"] == replay.data.get("id"),
+        )
+        self.assertEqual(
+            observed[1:4],
+            (1, "2.0000", "8.0000"),
+            "Observed replay status, mapping_count, allocated, available, "
+            f"first_amount, second_amount, same_order: {observed}",
+        )
 
     def test_package_filter_preserves_order_amount(self):
         other_product = self._create_other_owner_sale_binding()[-1]
@@ -56,7 +75,15 @@ class BuyerOrderProbes(TestCase):
         rows = groups.data["results"]
         group = self.client.get(f"/api/sale-mini/orders/{first_id}/")
         self.assertEqual(group.status_code, 200)
-        matched = [(row["status"], row["payable_amount"], row.get("order_count",1)) for row in rows]
-        overview = (group.data["status"], group.data["payable_amount"], group.data.get("order_count",1))
-        self.assertTrue(all(item == overview for item in matched),
-                        f"Completed tab rows {matched}, detail {overview}")
+        matched = [
+            (row["status"], row["payable_amount"], row.get("order_count", 1)) for row in rows
+        ]
+        overview = (
+            group.data["status"],
+            group.data["payable_amount"],
+            group.data.get("order_count", 1),
+        )
+        self.assertTrue(
+            all(item == overview for item in matched),
+            f"Completed tab rows {matched}, detail {overview}",
+        )

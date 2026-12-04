@@ -6,8 +6,8 @@ from allapp.core.owner_exports import bounded_rows, export_params, xlsx_download
 from allapp.products.identifier_lookup import product_search_q
 
 from .models import InventoryDetail, InventorySummary
-from .owner_permissions import owner_inventory_scope
 from .owner_detail import QTY_FIELDS, InventoryFilters, _base, _filtered, inventory_groups
+from .owner_permissions import owner_inventory_scope
 
 QUANTITY_HEADERS = ["现有数量", "可用数量", "分配数量", "锁定数量", "残次数量"]
 PRODUCT_HEADERS = ["商品编码", "SKU", "商品名称", "规格"]

@@ -256,6 +256,7 @@ class OutboundDocumentTests(PhysicalReviewFixture, TestCase):
             src_id=second.pk,
             plan_meta=line.plan_meta,
         )
+        self.stock.refresh_from_db()
         self.stock.allocated_qty += Decimal(1)
         self.stock.save()
         line.qty_done = Decimal("2")
@@ -363,6 +364,7 @@ class OutboundDocumentTests(PhysicalReviewFixture, TestCase):
     def test_completed_history_uses_same_read_permission_as_printing(self):
         from django.contrib.auth import get_user_model
         from django.contrib.auth.models import Permission
+
         from allapp.accounts.models import UserRoleScope
 
         task = self.posted()

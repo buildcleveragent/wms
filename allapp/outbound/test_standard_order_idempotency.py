@@ -1,8 +1,9 @@
-from decimal import Decimal
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-import threading
+from decimal import Decimal
 from unittest import mock
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -137,7 +138,7 @@ class StandardOrderIdempotencyTests(TestCase):
         self.assertFalse(OutboundOrder.objects.exists())
 
     def test_same_key_and_payload_replays_one_complete_order(self):
-        key = "order-idempotency-0001"
+        key = uuid4().hex
 
         created = self.create(self.payload(), key=key)
         replayed = self.create(
@@ -166,12 +167,8 @@ class StandardOrderIdempotencyTests(TestCase):
 
     def test_same_key_with_changed_payload_is_conflict(self):
         variants = {
-            "customer": lambda payload: payload.update(
-                customer_id=self.other_customer.id
-            ),
-            "warehouse": lambda payload: payload.update(
-                warehouse_id=self.other_warehouse.id
-            ),
+            "customer": lambda payload: payload.update(customer_id=self.other_customer.id),
+            "warehouse": lambda payload: payload.update(warehouse_id=self.other_warehouse.id),
             "product": lambda payload: payload["items"][0].update(
                 product_id=self.other_product.id,
                 price="11.0000",
@@ -274,9 +271,7 @@ class StandardOrderIdempotencyConcurrencyTests(TransactionTestCase):
 
     def setUp(self):
         self.owner = Owner.objects.create(code="IDCONOWN", name="Concurrent Owner")
-        self.warehouse = Warehouse.objects.create(
-            code="IDCONWH", name="Concurrent WH"
-        )
+        self.warehouse = Warehouse.objects.create(code="IDCONWH", name="Concurrent WH")
         OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
         uom = ProductUom.objects.create(code="IDEM-CON-PC", name="件")
         self.product = Product.objects.create(
@@ -379,9 +374,7 @@ class StandardOrderIdempotencyConcurrencyTests(TransactionTestCase):
         self.assertEqual(OutboundOrder.objects.count(), 1)
         order = OutboundOrder.objects.get()
         self.assertEqual(order.lines.count(), 1)
-        self.assertEqual(
-            AuditEvent.objects.filter(action="outbound.order.create").count(), 1
-        )
+        self.assertEqual(AuditEvent.objects.filter(action="outbound.order.create").count(), 1)
 
     def test_concurrent_same_source_with_different_keys_creates_one_order(self):
         barrier = threading.Barrier(2)

@@ -330,7 +330,10 @@ def payload(user, order):
                         {
                             "id": p.pk,
                             "sealed": p.sealed,
-                            "url": f"/api/inbound/orders/{order.pk}/batches/{receipt.pk}/photos/{p.pk}/",
+                            "url": (
+                                f"/api/inbound/orders/{order.pk}"
+                                f"/batches/{receipt.pk}/photos/{p.pk}/"
+                            ),
                         }
                         for p in row.arrival_photos.all()
                     ],

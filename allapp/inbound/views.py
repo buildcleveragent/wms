@@ -395,9 +395,7 @@ def inbound_task_queryset(user, params, action="list"):
         raise PermissionDenied("没有查看收货或上架任务的权限。")
     queryset = scoped_receive_tasks(
         user,
-        WmsTask.objects.filter(
-            task_type__in=(WmsTask.TaskType.RECEIVE, WmsTask.TaskType.PUTAWAY)
-        )
+        WmsTask.objects.filter(task_type__in=(WmsTask.TaskType.RECEIVE, WmsTask.TaskType.PUTAWAY))
         .select_related("owner", "warehouse")
         .prefetch_related(
             "assignments",

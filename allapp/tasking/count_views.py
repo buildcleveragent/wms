@@ -30,9 +30,7 @@ class CountContextSerializer(serializers.Serializer):
 
 
 class CountTaskCreateSerializer(CountContextSerializer):
-    scope = serializers.ChoiceField(
-        choices=["ALL", "ZONE", "LOC", "SKU", "EXCEL"], default="ALL"
-    )
+    scope = serializers.ChoiceField(choices=["ALL", "ZONE", "LOC", "SKU", "EXCEL"], default="ALL")
     subwarehouse_id = serializers.IntegerField(required=False, allow_null=True)
     zone_type = serializers.ChoiceField(choices=ZoneType.choices, required=False, allow_null=True)
     location_id = serializers.IntegerField(required=False, allow_null=True)
@@ -42,9 +40,7 @@ class CountTaskCreateSerializer(CountContextSerializer):
     exclude_zero_onhand = serializers.BooleanField(default=False)
     max_lines = serializers.IntegerField(default=1000, min_value=1, max_value=10000)
     blind = serializers.BooleanField(default=True)
-    recount_threshold = serializers.DecimalField(
-        max_digits=14, decimal_places=4, default=0
-    )
+    recount_threshold = serializers.DecimalField(max_digits=14, decimal_places=4, default=0)
     preview_token = serializers.CharField(required=False, max_length=100000)
     confirm_skip = serializers.BooleanField(default=False)
     task_remark = serializers.CharField(required=False, allow_blank=True, max_length=200)
@@ -65,9 +61,7 @@ class CountDecisionSerializer(serializers.Serializer):
 class CountTaskSerializer(serializers.ModelSerializer):
     owner_name = serializers.CharField(source="owner.name", read_only=True)
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-    round_no = serializers.IntegerField(
-        source="counttaskextra.round_no", read_only=True
-    )
+    round_no = serializers.IntegerField(source="counttaskextra.round_no", read_only=True)
     blind = serializers.BooleanField(source="counttaskextra.blind", read_only=True)
     scope = serializers.SerializerMethodField()
     has_active_assignment = serializers.SerializerMethodField()
@@ -115,14 +109,14 @@ class CountTaskSerializer(serializers.ModelSerializer):
     def get_assigned_to_me(self, obj):
         request = self.context.get("request")
         return bool(
-            request
-            and self._active_assignments(obj).filter(assignee=request.user).exists()
+            request and self._active_assignments(obj).filter(assignee=request.user).exists()
         )
 
     def get_can_record(self, obj):
         request = self.context.get("request")
         if (
-            not request or not can_operate_count(request.user)
+            not request
+            or not can_operate_count(request.user)
             or obj.status not in {WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS}
         ):
             return False
@@ -133,7 +127,8 @@ class CountTaskSerializer(serializers.ModelSerializer):
     def get_can_claim(self, obj):
         request = self.context.get("request")
         return bool(
-            request and can_operate_count(request.user)
+            request
+            and can_operate_count(request.user)
             and obj.status == WmsTask.Status.RELEASED
             and not self._active_assignments(obj).exclude(assignee=request.user).exists()
         )
@@ -147,9 +142,7 @@ class CountLineSerializer(serializers.ModelSerializer):
     product_spec = serializers.CharField(source="product.spec", read_only=True)
     product_code = serializers.CharField(source="product.code", read_only=True)
     unit_barcode = serializers.CharField(source="product.unit_barcode", read_only=True)
-    carton_barcode = serializers.CharField(
-        source="product.carton_barcode", read_only=True
-    )
+    carton_barcode = serializers.CharField(source="product.carton_barcode", read_only=True)
     gtin = serializers.CharField(source="product.gtin", read_only=True)
     location_code = serializers.CharField(source="from_location.code", read_only=True)
     lot_no = serializers.CharField(source="countlineextra.lot_no", read_only=True)
@@ -179,12 +172,8 @@ class CountLineSerializer(serializers.ModelSerializer):
         decimal_places=4,
         read_only=True,
     )
-    count_status = serializers.CharField(
-        source="countlineextra.count_status", read_only=True
-    )
-    countorder = serializers.CharField(
-        source="countlineextra.countorder", read_only=True
-    )
+    count_status = serializers.CharField(source="countlineextra.count_status", read_only=True)
+    countorder = serializers.CharField(source="countlineextra.countorder", read_only=True)
 
     class Meta:
         model = WmsTaskLine
@@ -240,7 +229,8 @@ class CountTaskViewSet(viewsets.GenericViewSet):
                 "work": Q(status__in=COUNT_WORK_STATUSES),
                 "review": Q(status="COMPLETED", review_status="PENDING"),
                 "posting": Q(
-                    status="COMPLETED", review_status="APPROVED",
+                    status="COMPLETED",
+                    review_status="APPROVED",
                     posting_status__in=["PENDING", "FAILED"],
                 ),
             }
@@ -282,9 +272,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
             raise PermissionDenied(str(exc)) from exc
         except DjangoValidationError as exc:
             detail = (
-                getattr(exc, "message_dict", None)
-                or getattr(exc, "messages", None)
-                or str(exc)
+                getattr(exc, "message_dict", None) or getattr(exc, "messages", None) or str(exc)
             )
             raise serializers.ValidationError(detail) from exc
 
@@ -313,7 +301,9 @@ class CountTaskViewSet(viewsets.GenericViewSet):
             serializer = CountTaskCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
-        if not AccessScope.for_user(request.user).allows(values["owner_id"], values["warehouse_id"]):
+        if not AccessScope.for_user(request.user).allows(
+            values["owner_id"], values["warehouse_id"]
+        ):
             raise PermissionDenied("盘点范围超出当前用户的数据权限。")
         return values
 
@@ -356,9 +346,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
             )
             .order_by("id")
         )
-        return Response(
-            CountLineSerializer(qs, many=True, context={"request": request}).data
-        )
+        return Response(CountLineSerializer(qs, many=True, context={"request": request}).data)
 
     @action(methods=["post"], detail=True)
     def release(self, request, pk=None):
@@ -389,9 +377,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
     @action(methods=["post"], detail=True)
     def submit(self, request, pk=None):
         self._task(pk)
-        return Response(
-            self._run(counting.submit_count_task, int(pk), by_user=request.user)
-        )
+        return Response(self._run(counting.submit_count_task, int(pk), by_user=request.user))
 
     @action(methods=["post"], detail=True)
     def approve(self, request, pk=None):

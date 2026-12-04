@@ -122,8 +122,11 @@ class InventoryPostingFailClosedTests(TestCase):
             line.to_location = None
             line.save()
             CountLineExtra.objects.create(
-                line=line, lot_no=self.detail.batch_no, qty_book=self.detail.onhand_qty,
-                qty_counted=line.qty_done, count_status="COUNTED",
+                line=line,
+                lot_no=self.detail.batch_no,
+                qty_book=self.detail.onhand_qty,
+                qty_counted=line.qty_done,
+                count_status="COUNTED",
             )
         return TaskScanLog.objects.create(
             owner=self.owner,

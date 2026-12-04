@@ -17,12 +17,8 @@ class ReplenishmentPolicySerializer(serializers.ModelSerializer):
     brand_model = serializers.CharField(source="product.brand_model", read_only=True)
     product_display_name = serializers.CharField(source="product.display_name", read_only=True)
     product_code = serializers.CharField(source="product.code", read_only=True)
-    target_location_code = serializers.CharField(
-        source="target_location.code", read_only=True
-    )
-    replenish_uom_code = serializers.CharField(
-        source="replenish_uom.code", read_only=True
-    )
+    target_location_code = serializers.CharField(source="target_location.code", read_only=True)
+    replenish_uom_code = serializers.CharField(source="replenish_uom.code", read_only=True)
 
     class Meta:
         model = ReplenishmentPolicy
@@ -62,18 +58,10 @@ class ReplenishmentRequestSerializer(serializers.ModelSerializer):
     brand_model = serializers.CharField(source="product.brand_model", read_only=True)
     product_display_name = serializers.CharField(source="product.display_name", read_only=True)
     product_code = serializers.CharField(source="product.code", read_only=True)
-    target_location_code = serializers.CharField(
-        source="target_location.code", read_only=True
-    )
-    requested_by_name = serializers.CharField(
-        source="created_by.username", read_only=True
-    )
-    reviewed_by_name = serializers.CharField(
-        source="reviewed_by.username", read_only=True
-    )
-    generated_task_no = serializers.CharField(
-        source="generated_task.task_no", read_only=True
-    )
+    target_location_code = serializers.CharField(source="target_location.code", read_only=True)
+    requested_by_name = serializers.CharField(source="created_by.username", read_only=True)
+    reviewed_by_name = serializers.CharField(source="reviewed_by.username", read_only=True)
+    generated_task_no = serializers.CharField(source="generated_task.task_no", read_only=True)
 
     class Meta:
         model = ReplenishmentRequest
@@ -113,9 +101,7 @@ class ReplenishmentRequestCreateSerializer(serializers.Serializer):
 
 
 class ReplenishmentReviewSerializer(serializers.Serializer):
-    note = serializers.CharField(
-        max_length=200, required=False, allow_blank=True, default=""
-    )
+    note = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 
 class ReplenishmentEvaluateSerializer(serializers.Serializer):
@@ -131,12 +117,8 @@ class ReplenishmentRecordSerializer(serializers.Serializer):
     from_location_code = serializers.CharField(max_length=60)
     to_location_code = serializers.CharField(max_length=60)
     product_code = serializers.CharField(max_length=128)
-    qty = serializers.DecimalField(
-        max_digits=18, decimal_places=3, min_value=Decimal("0.001")
-    )
-    serial_no = serializers.CharField(
-        max_length=80, required=False, allow_blank=True, default=""
-    )
+    qty = serializers.DecimalField(max_digits=18, decimal_places=3, min_value=Decimal("0.001"))
+    serial_no = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
 
 
 class ReplenishmentTaskSerializer(serializers.ModelSerializer):
@@ -227,9 +209,7 @@ class ReplenishmentTaskSerializer(serializers.ModelSerializer):
                     "product_code": getattr(line.product, "code", ""),
                     "product_sku": getattr(line.product, "sku", ""),
                     "product_name": getattr(line.product, "name", ""),
-                    "serial_control": bool(
-                        getattr(line.product, "serial_control", False)
-                    ),
+                    "serial_control": bool(getattr(line.product, "serial_control", False)),
                     "from_location_id": line.from_location_id,
                     "from_location_code": getattr(line.from_location, "code", ""),
                     "to_location_id": line.to_location_id,

@@ -73,9 +73,7 @@ class Command(BaseCommand):
 
     def _audit_user(self, user):
         explicit_rows = list(
-            user.role_scopes.filter(is_active=True).values(
-                "role", "owner_id", "warehouse_id"
-            )
+            user.role_scopes.filter(is_active=True).values("role", "owner_id", "warehouse_id")
         )
         explicit_roles = frozenset(row["role"] for row in explicit_rows)
         group_roles = infer_user_group_roles(user)
@@ -130,12 +128,8 @@ class Command(BaseCommand):
             "explicit_roles": "|".join(sorted(explicit_roles)),
             "group_roles": "|".join(sorted(group_roles)),
             "legacy_inferred_roles": "|".join(sorted(legacy_inferred_roles)),
-            "scope_owner_ids": "|".join(
-                str(value) for value in sorted(scope.owner_ids)
-            ),
-            "scope_warehouse_ids": "|".join(
-                str(value) for value in sorted(scope.warehouse_ids)
-            ),
+            "scope_owner_ids": "|".join(str(value) for value in sorted(scope.owner_ids)),
+            "scope_warehouse_ids": "|".join(str(value) for value in sorted(scope.warehouse_ids)),
             "is_valid": scope.is_valid,
             "denial_reason": scope.denial_reason,
             "risk_codes": "|".join(risk_codes),

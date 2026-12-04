@@ -82,7 +82,12 @@ try {
       await page.keyboard.press('Home')
       for (let step = 0; step < index; step++) await page.keyboard.press('ArrowRight')
       await expect(target).toBeFocused()
-      await page.keyboard.press('Tab')
+      const links = nav.getByRole('tabpanel').getByRole('link')
+      for (let position = 0; position < await links.count(); position++) {
+        await page.keyboard.press('Tab')
+        await expect(links.nth(position)).toBeFocused()
+        if (await link.evaluate(el => el === document.activeElement)) break
+      }
       await expect(link).toBeFocused()
       await page.keyboard.press('Enter')
       await expect(page).toHaveURL(config.origin + row.target)

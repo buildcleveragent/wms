@@ -73,4 +73,7 @@ def check_attachment_root(configured, mount):
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     check_release_volumes()
-    print("Verified read/write access to staticfiles, media, private_arrivals, private_returns, private_close and private_exports.")
+    print(
+        "Verified read/write access to staticfiles, media, private_arrivals, "
+        "private_returns, private_close and private_exports."
+    )

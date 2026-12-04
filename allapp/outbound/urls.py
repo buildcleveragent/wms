@@ -5,6 +5,12 @@ from allapp.inbound.customer_return_api import ReturnEligibilityView
 
 from .export_print import pick_task_print
 from .order_history import OutboundHistoryViewSet
+from .reorder_api import (
+    CheckoutValidationView,
+    CustomerAddressesView,
+    CustomerAddressView,
+    FrequentProductsView,
+)
 from .views import (
     AssistedOutboundOrderViewSet,
     CustomerViewSet,
@@ -16,14 +22,8 @@ from .views import (
     SupplierViewSet,
     WarehouseViewSet,
 )
-from .workbench import OwnerWorkbenchItemsView, OwnerWorkbenchView
 from .warehouse_review_api import WarehouseReviewOptionsView, WarehouseReviewView
-from .reorder_api import (
-    CheckoutValidationView,
-    CustomerAddressView,
-    CustomerAddressesView,
-    FrequentProductsView,
-)
+from .workbench import OwnerWorkbenchItemsView, OwnerWorkbenchView
 
 router = DefaultRouter()
 router.register(r"outbound/order-history", OutboundHistoryViewSet, basename="outbound-history")
@@ -51,15 +51,18 @@ urlpatterns = [
     path("outbound/orders/validate/", CheckoutValidationView.as_view(), name="owner-checkout"),
     path(
         "outbound/customers/<int:customer_id>/frequent-products/",
-        FrequentProductsView.as_view(), name="owner-frequent-products",
+        FrequentProductsView.as_view(),
+        name="owner-frequent-products",
     ),
     path(
         "outbound/customers/<int:customer_id>/addresses/",
-        CustomerAddressesView.as_view(), name="owner-customer-addresses",
+        CustomerAddressesView.as_view(),
+        name="owner-customer-addresses",
     ),
     path(
         "outbound/customers/<int:customer_id>/addresses/<int:address_id>/",
-        CustomerAddressView.as_view(), name="owner-customer-address",
+        CustomerAddressView.as_view(),
+        name="owner-customer-address",
     ),
     path(
         "outbound/orders/<int:pk>/return-eligibility/",

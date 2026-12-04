@@ -44,11 +44,12 @@ def chart_payload(report):
     return payload
 
 
+# SQL dimensions and measures are selected locally. Filter values use bound parameters.
 def chart_dimensions(report, column, where, params):
     quantity = column == "base_unit"
     label = "MIN(base_unit_name)" if quantity else "currency"
     options = report.query(
-        f"SELECT {column} AS code, {label} AS label FROM statistics_facts "
+        f"SELECT {column} AS code, {label} AS label FROM statistics_facts "  # nosec B608
         f"WHERE {where} GROUP BY {column} ORDER BY COUNT(DISTINCT product_id) DESC, {column}",
         params,
     )
@@ -70,7 +71,7 @@ def rank_products(report, where, params, measures, direction):
         f", ranked AS (SELECT product_id, MIN(product_name) AS product_name, {measures} "
         f"FROM statistics_facts WHERE {where} GROUP BY product_id) "
         "SELECT ranked.*, SUM(value IS NULL) OVER () AS excluded_count FROM ranked "
-        "ORDER BY value DESC, product_id LIMIT 10",
+        "ORDER BY value DESC, product_id LIMIT 10",  # nosec B608
         params,
     )
     excluded = int(rows[0]["excluded_count"]) if rows else 0
@@ -88,7 +89,7 @@ def trend_periods(report, where, params, measures, page):
         f", series AS (SELECT {group} AS group_key, category, {measures} "
         f"FROM statistics_facts WHERE {where} AND posted_at IS NOT NULL "
         f"GROUP BY {group}, category), numbered AS (SELECT series.*, "
-        "DENSE_RANK() OVER (ORDER BY group_key DESC) AS pos FROM series) "
+        "DENSE_RANK() OVER (ORDER BY group_key DESC) AS pos FROM series) "  # nosec B608
         "SELECT * FROM numbered WHERE pos BETWEEN %s AND %s ORDER BY group_key, category",
         [*params, (page - 1) * 12 + 1, page * 12 + 1],
     )

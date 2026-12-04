@@ -36,7 +36,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--allow-area-fallback",
             action="store_true",
-            help="Use occupied location count as AREA_M2 fallback when no explicit area resolver exists.",
+            help=(
+                "Use occupied location count as AREA_M2 "
+                "fallback when no explicit area resolver exists."
+            ),
         )
         parser.add_argument(
             "--force",
@@ -75,8 +78,10 @@ class Command(BaseCommand):
         self.stdout.write(
             "Billing metric scheduler: "
             f"dates={dates}, scopes_total={summary['scopes_total']}, "
-            f"success={summary['success']}, warning={summary['warning']}, failed={summary['failed']}, "
-            f"skipped_success={summary['skipped_success']}, skipped_running={summary['skipped_running']}, "
+            f"success={summary['success']}, "
+            f"warning={summary['warning']}, failed={summary['failed']}, "
+            f"skipped_success={summary['skipped_success']}, "
+            f"skipped_running={summary['skipped_running']}, "
             f"skipped_closed_period={summary['skipped_closed_period']}, "
             f"created={summary['created']}, updated={summary['updated']}, "
             f"deleted_zero={summary['deleted_zero']}, skipped_zero={summary['skipped_zero']}, "
@@ -87,7 +92,8 @@ class Command(BaseCommand):
             if run["status"] == "failed":
                 self.stderr.write(
                     f"Billing metric scheduler failed for owner={run['owner_id']} "
-                    f"warehouse={run['warehouse_id']} service_date={run['service_date']}: {run['message']}"
+                    f"warehouse={run['warehouse_id']} "
+                    f"service_date={run['service_date']}: {run['message']}"
                 )
 
     def _run_once(self, opts, *, print_when_fully_skipped: bool):
@@ -134,7 +140,8 @@ class Command(BaseCommand):
         poll_seconds = max(5, int(settings.BILLING_METRIC_SCHEDULER_POLL_SECONDS))
         self.stdout.write(
             "Billing metric scheduler started: "
-            f"time={settings.BILLING_METRIC_SCHEDULER_HOUR:02d}:{settings.BILLING_METRIC_SCHEDULER_MINUTE:02d}, "
+            f"time={settings.BILLING_METRIC_SCHEDULER_HOUR:02d}"
+            f":{settings.BILLING_METRIC_SCHEDULER_MINUTE:02d}, "
             f"lookback_days={settings.BILLING_METRIC_SCHEDULER_LOOKBACK_DAYS}, "
             f"poll_seconds={poll_seconds}"
         )

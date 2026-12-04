@@ -48,8 +48,11 @@ def adjust_pick_line_qty(
 ) -> dict:
     """Append a signed pick adjustment with the allocated stock's real dimensions."""
     from decimal import InvalidOperation
+
     from django.core.exceptions import ValidationError as DjangoValidationError
+
     from allapp.outbound.services import validate_pick_task_sale_mini_payment
+
     from .pick_inventory import (
         manual_pick_sources,
         require_sellable_pick_source,
@@ -583,6 +586,7 @@ def scan_task(
 
     if selling_pick:
         from django.core.exceptions import ValidationError as DjangoValidationError
+
         from .pick_inventory import manual_pick_sources, require_sellable_pick_source
 
         try:
@@ -802,7 +806,9 @@ def claim_task(
             raise ValidationError("任务已被他人认领。")
 
         # Each claim is a new assignment; finished assignment history remains immutable.
-        ta = TaskAssignment.objects.create(task=locked, assignee=by_user, accepted_at=timezone.now())
+        ta = TaskAssignment.objects.create(
+            task=locked, assignee=by_user, accepted_at=timezone.now()
+        )
 
         # 认领后的目标状态：ASSIGNED（如无需变更，可置 None）
         if to_status:
@@ -883,8 +889,9 @@ def _request_actor(request):
 
 
 def _assignment_task(request, task):
-    from allapp.accounts.access import AccessScope
     from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+
+    from allapp.accounts.access import AccessScope
 
     actor = _request_actor(request)
     scope = AccessScope.for_user(actor)
@@ -928,9 +935,10 @@ def _assignment_task(request, task):
 @transaction.atomic
 def assign_task(*, request, task, assignee):
     """Assign a released task without changing its operational state or history."""
+    from rest_framework.exceptions import APIException
+
     from allapp.accounts.access import AccessScope
     from allapp.accounts.audit import record_audit_event
-    from rest_framework.exceptions import APIException
 
     locked = _assignment_task(request, task)
     scope = AccessScope.for_user(assignee)

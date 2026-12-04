@@ -231,7 +231,9 @@ class OwnerInventoryDetailTests(TestCase):
         foreign.user_permissions.add(Permission.objects.get(codename="access_owner_sales"))
         for user in (foreign, warehouse):
             for action in ("inventory_detail", "transactions"):
-                self.assertEqual(self.call(action, user=user).status_code, 404 if user == foreign else 403)
+                self.assertEqual(
+                    self.call(action, user=user).status_code, 404 if user == foreign else 403
+                )
 
     def test_order_links_are_strict_and_notes_do_not_leak(self):
         order = OutboundOrder.objects.create(

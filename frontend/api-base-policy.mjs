@@ -48,15 +48,43 @@ export function validateApiBase({ value, platform, mode, allowPrivate = false })
   return raw
 }
 
-export function validateWeixinManifest({ platform, root = process.cwd() }) {
+export function validateWeixinManifest({ platform, root = process.cwd(), appid }) {
   if (platform !== 'mp-weixin') return
   const manifestPath = path.join(root, 'manifest.json')
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
   const config = manifest['mp-weixin'] || {}
-  if (!/^wx[0-9a-f]{16}$/i.test(String(config.appid || '').trim())) {
+  const approved = String(appid ?? '').trim() || String(config.appid ?? '').trim()
+  if (!/^wx[0-9a-f]{16}$/i.test(approved)) {
     throw new Error('mp-weixin.appid must contain the approved production WeChat AppID.')
   }
   if (config.setting?.urlCheck !== true) {
     throw new Error('mp-weixin.setting.urlCheck must remain enabled for release builds.')
+  }
+  return approved
+}
+
+// uni-app emits the developer-tools project as a Rollup asset.
+export function weixinProjectConfig(options) {
+  const appid = validateWeixinManifest(options)
+  if (!appid) return null
+  return {
+    name: 'wms-weixin-project-config',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const asset = bundle['project.config.json']
+        if (asset?.type !== 'asset') throw new Error('Missing WeChat project.config.json.')
+        const project = JSON.parse(String(asset.source))
+        if (project.setting?.urlCheck !== true) throw new Error('WeChat URL validation must be enabled.')
+        project.appid = appid
+        asset.source = JSON.stringify(project, null, 2)
+      },
+    },
+    writeBundle(options) {
+      const project = JSON.parse(fs.readFileSync(path.join(options.dir, 'project.config.json'), 'utf8'))
+      if (project.appid !== appid || project.setting?.urlCheck !== true) {
+        throw new Error('Generated WeChat project does not match the approved build configuration.')
+      }
+    },
   }
 }

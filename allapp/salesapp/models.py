@@ -408,6 +408,7 @@ class SaleMiniOrderMapping(BaseModel):
     )
     submission = models.ForeignKey(
         SaleMiniCheckoutSubmission,
+        verbose_name="结账提交记录",
         null=True,
         blank=True,
         on_delete=models.PROTECT,

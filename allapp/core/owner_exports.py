@@ -32,7 +32,9 @@ def owner_scope(user):
         not scope.is_valid
         or scope.is_global
         or len(scope.owner_ids) != 1
-        or not set(scope.roles).intersection({"owner_manager", "owner_salesperson", "owner_finance"})
+        or not set(scope.roles).intersection(
+            {"owner_manager", "owner_salesperson", "owner_finance"}
+        )
         or scope.warehouse_ids
     ):
         raise PermissionDenied("需要有效的单一货主角色范围。")

@@ -1,4 +1,4 @@
-import { validateOwnerApiBase } from './api-base-policy.js'
+import { validateOwnerApiBase } from './api-base-policy.mjs'
 
 export const BASE_URL = validateOwnerApiBase({
   value: import.meta.env.VITE_API_BASE_URL,

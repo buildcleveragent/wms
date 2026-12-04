@@ -83,9 +83,7 @@ def sync_dimensions() -> dict[str, int]:
         )
         counts["warehouses"] += int(changed)
 
-    for product in (
-        Product.all_objects.select_related("base_uom").all().iterator(chunk_size=1000)
-    ):
+    for product in Product.all_objects.select_related("base_uom").all().iterator(chunk_size=1000):
         _, changed = upsert_scd2(
             ProductDim,
             {"product_id": product.pk},
@@ -167,9 +165,7 @@ def root_order_ids_for_tasks(task_ids, order_model) -> set[int]:
     valid_names = {order_model._meta.model_name.lower(), order_model.__name__.lower()}
     while pending:
         batch = list(
-            WmsTask.objects.filter(id__in=pending).values(
-                "id", "source_model", "source_pk"
-            )
+            WmsTask.objects.filter(id__in=pending).values("id", "source_model", "source_pk")
         )
         pending = set()
         for task in batch:
@@ -260,9 +256,7 @@ def _allocate_to_lines(lines, totals: dict[int, Decimal]) -> dict[int, Decimal]:
             if remaining <= 0:
                 break
             plan = Decimal(line.base_qty or 0)
-            value = (
-                remaining if index == len(product_lines) - 1 else min(plan, remaining)
-            )
+            value = remaining if index == len(product_lines) - 1 else min(plan, remaining)
             result[line.id] = value
             remaining -= value
     return result
@@ -296,9 +290,7 @@ def _task_line_totals_by_order_line(
     if completed_only:
         qs = qs.filter(task__status=WmsTask.Status.COMPLETED)
     names = _source_line_names(order_line_model)
-    for row in qs.values("src_id", "src_model", "product_id").annotate(
-        qty=Sum(quantity_field)
-    ):
+    for row in qs.values("src_id", "src_model", "product_id").annotate(qty=Sum(quantity_field)):
         qty = Decimal(row["qty"] or 0)
         if _is_direct_source_line(
             source_id=row["src_id"],
@@ -388,9 +380,7 @@ def _receive_exception_totals(tasks):
 def sync_inbound_facts(queryset=None) -> int:
     orders = InboundOrder.objects.all() if queryset is None else queryset
     count = 0
-    for order in orders.select_related("owner", "warehouse", "supplier").iterator(
-        chunk_size=200
-    ):
+    for order in orders.select_related("owner", "warehouse", "supplier").iterator(chunk_size=200):
         lines = list(order.lines.select_related("product").order_by("line_no", "id"))
         if not lines:
             continue
@@ -441,12 +431,8 @@ def sync_inbound_facts(queryset=None) -> int:
                     "supplier": supplier_dim,
                     "product": product_dim,
                     "order_date": ensure_datedim(order.biz_date),
-                    "receive_date": (
-                        ensure_datedim(receive_at.date()) if receive_at else None
-                    ),
-                    "putaway_date": (
-                        ensure_datedim(putaway_at.date()) if putaway_at else None
-                    ),
+                    "receive_date": (ensure_datedim(receive_at.date()) if receive_at else None),
+                    "putaway_date": (ensure_datedim(putaway_at.date()) if putaway_at else None),
                     "qty_plan": line.base_qty or ZERO,
                     "qty_received": received_by_line[line.id],
                     "qty_reject": reject_qty,
@@ -463,9 +449,7 @@ def sync_inbound_facts(queryset=None) -> int:
 def sync_outbound_facts(queryset=None) -> int:
     orders = OutboundOrder.objects.all() if queryset is None else queryset
     count = 0
-    for order in orders.select_related("owner", "warehouse", "customer").iterator(
-        chunk_size=200
-    ):
+    for order in orders.select_related("owner", "warehouse", "customer").iterator(chunk_size=200):
         lines = list(order.lines.select_related("product").order_by("line_no", "id"))
         if not lines:
             continue
@@ -523,9 +507,7 @@ def sync_outbound_facts(queryset=None) -> int:
             plan = Decimal(line.base_qty or 0)
             shipped = shipped_by_line[line.id]
             in_full = bool(plan > 0 and shipped >= plan)
-            on_time = bool(
-                ship_at and order.etd and _aware(ship_at) <= _aware(order.etd)
-            )
+            on_time = bool(ship_at and order.etd and _aware(ship_at) <= _aware(order.etd))
             FactOutboundLine.objects.update_or_create(
                 line_id=line.id,
                 defaults={
@@ -589,11 +571,7 @@ def sync_inventory_transactions(queryset=None) -> int:
             continue
         task = None
         if (tx.src_model or "").lower() == "wmstask":
-            task = (
-                WmsTask.objects.filter(pk=tx.src_id)
-                .only("task_type", "source_pk")
-                .first()
-            )
+            task = WmsTask.objects.filter(pk=tx.src_id).only("task_type", "source_pk").first()
         order_type = "OTHER"
         order_model = None
         if tx.tx_type in {InvTxType.OWNER_XFER_IN, InvTxType.OWNER_XFER_OUT}:
@@ -620,9 +598,7 @@ def sync_inventory_transactions(queryset=None) -> int:
         elif tx.tx_type in {InvTxType.ADJ_GAIN, InvTxType.ADJ_LOSS}:
             order_type = "ADJUST"
         root_ids = (
-            root_order_ids_for_tasks([task.id], order_model)
-            if order_model and task
-            else set()
+            root_order_ids_for_tasks([task.id], order_model) if order_model and task else set()
         )
         order_id = next(iter(root_ids)) if len(root_ids) == 1 else None
         FactInventoryTxn.objects.update_or_create(
@@ -707,9 +683,7 @@ def sync_billing_facts(queryset=None) -> int:
         # database constraint also includes SCD dimension ids.  If an owner or
         # warehouse dimension rolls to a new version, remove the old canonical
         # location first so one source entry cannot survive as two facts.
-        FactBilling.objects.filter(dedup_key=accrual.acc_fingerprint).exclude(
-            **lookup
-        ).delete()
+        FactBilling.objects.filter(dedup_key=accrual.acc_fingerprint).exclude(**lookup).delete()
         FactBilling.objects.update_or_create(
             **lookup,
             defaults={
@@ -726,28 +700,20 @@ def prune_stale_facts() -> dict[str, int]:
     live_inbound = InboundOrderLine.objects.filter(order__is_deleted=False).values_list(
         "id", flat=True
     )
-    live_outbound = OutboundOrderLine.objects.filter(
-        order__is_deleted=False
-    ).values_list("id", flat=True)
-    live_transactions = InventoryTransaction.objects.filter(
-        posted_at__isnull=False
-    ).values_list("id", flat=True)
-    live_accrual_keys = financial_ledger_accruals().values_list(
-        "acc_fingerprint", flat=True
+    live_outbound = OutboundOrderLine.objects.filter(order__is_deleted=False).values_list(
+        "id", flat=True
     )
+    live_transactions = InventoryTransaction.objects.filter(posted_at__isnull=False).values_list(
+        "id", flat=True
+    )
+    live_accrual_keys = financial_ledger_accruals().values_list("acc_fingerprint", flat=True)
     return {
-        "inbound": FactInboundLine.objects.exclude(line_id__in=live_inbound).delete()[
-            0
-        ],
-        "outbound": FactOutboundLine.objects.exclude(
-            line_id__in=live_outbound
-        ).delete()[0],
+        "inbound": FactInboundLine.objects.exclude(line_id__in=live_inbound).delete()[0],
+        "outbound": FactOutboundLine.objects.exclude(line_id__in=live_outbound).delete()[0],
         "inventory_transactions": FactInventoryTxn.objects.exclude(
             txn_id__in=live_transactions
         ).delete()[0],
-        "billing": FactBilling.objects.exclude(
-            dedup_key__in=live_accrual_keys
-        ).delete()[0],
+        "billing": FactBilling.objects.exclude(dedup_key__in=live_accrual_keys).delete()[0],
     }
 
 
@@ -803,9 +769,7 @@ def _actual_shipped_qty_for_orders(orders) -> Decimal:
     return _qty(total)
 
 
-def source_reconciliation(
-    *, dfrom: date | None = None, dto: date | None = None
-) -> dict:
+def source_reconciliation(*, dfrom: date | None = None, dto: date | None = None) -> dict:
     """Reconcile a complete mart or one explicit business-date window.
 
     A ranged full load is a supported recovery/backfill operation. Comparing
@@ -830,16 +794,10 @@ def source_reconciliation(
         accruals = accruals.filter(service_date__range=(dfrom, dto))
         inbound_facts = inbound_facts.filter(order_date__date__range=(dfrom, dto))
         outbound_facts = outbound_facts.filter(order_date__date__range=(dfrom, dto))
-        transaction_facts = transaction_facts.filter(
-            occurred_at__date__range=(dfrom, dto)
-        )
+        transaction_facts = transaction_facts.filter(occurred_at__date__range=(dfrom, dto))
         billing_facts = billing_facts.filter(date__date__range=(dfrom, dto))
-    inbound_orders = InboundOrder.objects.filter(
-        id__in=inbound_lines.values("order_id")
-    )
-    outbound_orders = OutboundOrder.objects.filter(
-        id__in=outbound_lines.values("order_id")
-    )
+    inbound_orders = InboundOrder.objects.filter(id__in=inbound_lines.values("order_id"))
+    outbound_orders = OutboundOrder.objects.filter(id__in=outbound_lines.values("order_id"))
     source = {
         "inbound_lines": inbound_lines.count(),
         "inbound_plan_qty": _qty(inbound_lines.aggregate(qty=Sum("base_qty"))["qty"]),
@@ -848,33 +806,21 @@ def source_reconciliation(
         "outbound_plan_qty": _qty(outbound_lines.aggregate(qty=Sum("base_qty"))["qty"]),
         "outbound_shipped_qty": _actual_shipped_qty_for_orders(outbound_orders),
         "inventory_transactions": transactions.count(),
-        "inventory_qty_delta": _qty(
-            transactions.aggregate(qty=Sum("qty_delta"))["qty"]
-        ),
+        "inventory_qty_delta": _qty(transactions.aggregate(qty=Sum("qty_delta"))["qty"]),
         "billing_rows": accruals.count(),
-        "billing_amount": Decimal(
-            accruals.aggregate(amount=Sum("amount"))["amount"] or 0
-        ),
+        "billing_amount": Decimal(accruals.aggregate(amount=Sum("amount"))["amount"] or 0),
     }
     facts = {
         "inbound_lines": inbound_facts.count(),
         "inbound_plan_qty": _qty(inbound_facts.aggregate(qty=Sum("qty_plan"))["qty"]),
-        "inbound_received_qty": _qty(
-            inbound_facts.aggregate(qty=Sum("qty_received"))["qty"]
-        ),
+        "inbound_received_qty": _qty(inbound_facts.aggregate(qty=Sum("qty_received"))["qty"]),
         "outbound_lines": outbound_facts.count(),
         "outbound_plan_qty": _qty(outbound_facts.aggregate(qty=Sum("qty_plan"))["qty"]),
         "inventory_transactions": transaction_facts.count(),
-        "inventory_qty_delta": _qty(
-            transaction_facts.aggregate(qty=Sum("qty_delta"))["qty"]
-        ),
+        "inventory_qty_delta": _qty(transaction_facts.aggregate(qty=Sum("qty_delta"))["qty"]),
         "billing_rows": billing_facts.count(),
-        "billing_amount": Decimal(
-            billing_facts.aggregate(amount=Sum("amount"))["amount"] or 0
-        ),
-        "outbound_shipped_qty": _qty(
-            outbound_facts.aggregate(qty=Sum("qty_shipped"))["qty"]
-        ),
+        "billing_amount": Decimal(billing_facts.aggregate(amount=Sum("amount"))["amount"] or 0),
+        "outbound_shipped_qty": _qty(outbound_facts.aggregate(qty=Sum("qty_shipped"))["qty"]),
     }
     differences = {
         key: {"source": str(source[key]), "fact": str(facts[key])}
