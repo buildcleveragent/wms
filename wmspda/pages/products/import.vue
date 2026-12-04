@@ -33,9 +33,25 @@
       <view class="card">
         <view class="card-title">3. 选择自动收货仓库（按需）</view>
         <template v-if="canReceive">
-          <picker :range="warehouseLabels" :value="warehouseIndex" @change="selectWarehouse">
+          <!-- #ifdef H5 -->
+          <button class="picker-box warehouse-trigger" :aria-expanded="warehouseListOpen"
+                  :aria-label="'选择自动收货仓库，当前为' + selectedWarehouseLabel"
+                  :disabled="busy" @click="warehouseListOpen = !warehouseListOpen">
+            {{ selectedWarehouseLabel }}
+          </button>
+          <view v-if="warehouseListOpen" class="warehouse-options" role="group" aria-label="可选自动收货仓库">
+            <button class="warehouse-option" :disabled="busy" :aria-pressed="selectedWarehouseId === null"
+                    @click="chooseWarehouse(null)">{{ warehouseLabels[0] }}</button>
+            <button v-for="(warehouse, index) in readyWarehouses" :key="warehouse.id"
+                    class="warehouse-option" :disabled="busy" :aria-pressed="selectedWarehouseId === warehouse.id"
+                    @click="chooseWarehouse(warehouse.id)">{{ warehouseLabels[index + 1] }}</button>
+          </view>
+          <!-- #endif -->
+          <!-- #ifndef H5 -->
+          <picker :range="warehouseLabels" :value="warehouseIndex" :disabled="busy" @change="selectWarehouse">
             <view class="picker-box">{{ selectedWarehouseLabel }}</view>
           </picker>
+          <!-- #endif -->
           <view class="muted warehouse-help">
             基本单位数量为空或 0 时可不选；填写正数时必须选择已配置默认收货库位的仓库。
           </view>
@@ -145,6 +161,7 @@ const result = ref(null)
 const selectedFile = reactive({ path: '', name: '', size: 0 })
 const warehouses = ref([])
 const selectedWarehouseId = ref(null)
+const warehouseListOpen = ref(false)
 let selectionAccount
 let optionsRequest = 0
 let hasSelectedWarehouse = false
@@ -178,6 +195,7 @@ async function loadWarehouseOptions() {
   if (selectionAccount !== account) {
     selectionAccount = account
     hasSelectedWarehouse = false
+    warehouseListOpen.value = false
     warehouses.value = []
     selectedWarehouseId.value = null
   }
@@ -194,10 +212,15 @@ async function loadWarehouseOptions() {
   }
 }
 
-function selectWarehouse(event) {
+function chooseWarehouse(id) {
   hasSelectedWarehouse = true
+  selectedWarehouseId.value = id
+  warehouseListOpen.value = false
+}
+
+function selectWarehouse(event) {
   const index = Number(event.detail.value)
-  selectedWarehouseId.value = readyWarehouses.value[index - 1]?.id ?? null
+  chooseWarehouse(readyWarehouses.value[index - 1]?.id ?? null)
 }
 
 function formatSize(size) {
@@ -394,6 +417,28 @@ async function submitImport() {
   font-size: 26rpx;
   line-height: 76rpx;
 }
+.warehouse-trigger, .warehouse-option {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.warehouse-trigger::after, .warehouse-option::after { border: 0; }
+.warehouse-options {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+.warehouse-option {
+  padding: 8px 12px;
+  background: #fff;
+  line-height: 1.4;
+  font-size: inherit;
+}
+.warehouse-option[aria-pressed="true"] { background: #eff6ff; }
 .warehouse-help { margin-top: 12rpx; }
 .denied-card { margin-top: 20rpx; border-color: #fecaca; background: #fef2f2; }
 .result-head { display: flex; align-items: center; justify-content: space-between; }

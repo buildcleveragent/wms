@@ -43,7 +43,7 @@ test('POS search results and cart show each non-empty product specification afte
   })
   page.on('pageerror', (error) => errors.push(error.message))
 
-  await page.route('http://192.168.1.6:8001/api/**', async (route) => {
+  await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/pos/products/') {
       const rows = url.searchParams.get('barcode') ? [] : productResults
@@ -105,7 +105,7 @@ test('same-name products remain distinguishable by brand model in search and car
     { ...productResults[0], name: '汽水', brand_model: '大窑·橙诺橙味', display_name: '汽水 · 大窑·橙诺橙味', spec: '480ml×12瓶' },
     { ...productResults[1], name: '汽水', brand_model: '大窑·嘉宾原味', display_name: '汽水 · 大窑·嘉宾原味', spec: '480ml×12瓶' },
   ]
-  await page.route('http://192.168.1.6:8001/api/**', async route => {
+  await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
     await route.fulfill({ json: url.pathname === '/api/pos/products/'
       ? { count: 2, next: null, previous: null, results: products } : {} })

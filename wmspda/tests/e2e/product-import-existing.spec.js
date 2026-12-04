@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test.use({ actionTimeout: 15_000 })
+test.use({ actionTimeout: 15_000, hasTouch: true })
 
 for (const width of [1280, 390]) {
   test(`archive then receive keeps original identifiers visible at ${width}px`, async ({ page }) => {
@@ -50,31 +50,14 @@ for (const width of [1280, 390]) {
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (attempt === 1) {
-        await page.locator('.picker-box').click()
+        const picker = page.locator('.warehouse-trigger')
+        const option = page.locator('.warehouse-option').filter({ hasText: '测试仓库' })
         if (width < 768) {
-          const items = page.locator('.uni-picker-content .uni-picker-item')
-          const current = await items.first().boundingBox()
-          const target = await items.filter({ hasText: '测试仓库' }).boundingBox()
-          const x = current.x + current.width / 2
-          const y = current.y + current.height / 2
-          const distance = target.y - current.y
-          const touch = await page.context().newCDPSession(page)
-          try {
-            await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-            // Drag slowly across one option, then release without triggering inertial scrolling.
-            for (let step = 1; step <= 10; step++) {
-              const point = { x, y: y - distance * step / 10 }
-              await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] })
-              await page.waitForTimeout(40)
-            }
-            await page.waitForTimeout(250)
-            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-          } finally {
-            await touch.detach()
-          }
-          await page.locator('.uni-picker-action-confirm').click()
+          await picker.tap()
+          await option.tap()
         } else {
-          await page.locator('.uni-picker-select .uni-picker-item').filter({ hasText: '测试仓库' }).click()
+          await picker.click()
+          await option.click()
         }
         await expect(page.locator('.picker-box')).toContainText('测试仓库')
       }
