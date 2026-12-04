@@ -5,6 +5,9 @@ const labels = {
   CANCELLED: '已取消',
 }
 export function orderStatus(order, field) {
+  if (field === 'approval_status' && order?.submit_status === 'DRAFT' && order.approval_status === 'OWNER_PENDING') {
+    return '尚未提交审核'
+  }
   const label = order?.[field + '_name']
   if (label && /[\u4e00-\u9fff]/.test(label)) return label
   return labels[order?.[field]] || '状态待核对'

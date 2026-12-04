@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
+from allapp.baseinfo.customer_access import customer_code
 from allapp.baseinfo.owner_warehouse_access import owner_can_use_warehouse
 from allapp.core.models import DocSequence
 from allapp.core.utils.log_context import build_log_payload
@@ -196,6 +197,20 @@ def reject_owner_order(order, *, by_user, reason):
     return locked
 
 
+def cash_recipient_errors(contact, phone, address):
+    """Return the receiver fields that must be completed before submitting a cash sale."""
+    if not (contact or "").strip():
+        return {"contact": "一件代发客户必须填写收件人。"}
+    phone = (phone or "").strip()
+    if not phone:
+        return {"contact_phone": "一件代发客户必须填写联系电话。"}
+    if not (address or "").strip():
+        return {"ship_to": "一件代发客户必须填写收货地址。"}
+    if len(phone) < 6 or not any(ch.isdigit() for ch in phone):
+        return {"contact_phone": "联系电话格式不正确。"}
+    return {}
+
+
 @transaction.atomic
 def submit_owner_draft(order, *, by_user, validation_items=None):
     """Submit an editable draft while preserving the latest reject reason."""
@@ -211,6 +226,10 @@ def submit_owner_draft(order, *, by_user, validation_items=None):
         from .reorder import validate_submission
         from .pricing import pricing_applies, saved_pricing_lines
 
+        if customer_code(locked.customer_id, locked.owner_id).strip().upper() == "CASH":
+            errors = cash_recipient_errors(locked.contact, locked.contact_phone, locked.ship_to)
+            if errors:
+                raise ValidationError(errors)
         lines = list(locked.lines.select_related("product").order_by("line_no", "pk"))
         items = [
             {

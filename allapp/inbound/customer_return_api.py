@@ -7,6 +7,7 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse
+from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers, viewsets
 from rest_framework.authentication import SessionAuthentication
@@ -292,7 +293,7 @@ class ReturnEligibilityView(APIView):
                 warehouse=order.warehouse.name,
                 customer=order.customer.name if order.customer else "",
                 lines=rows,
-                as_of=timestamp(service.timezone.now()),
+                as_of=timestamp(timezone.now()),
             )
         )
 

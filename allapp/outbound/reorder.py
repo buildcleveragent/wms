@@ -313,16 +313,22 @@ def check_items(owner_id, warehouse_id, items, *, request=None, lock=False, save
     }
 
 
-def validate_submission(
-    user, data, *, request=None, lock=False, raise_error=True, saved_lines=None
-):
-    """Shared final owner sales validation, also used by draft resubmission."""
+def validate_order_context(user, data, *, lock=False):
+    """Check the owner, customer, warehouse and optional source of an owner order."""
     scope = owner_scope(user, buyer=True)
     scoped_binding(user, data.get("customer_id"), buyer=True, lock=lock)
     if not owner_can_use_warehouse(scope.single_owner_id, data["warehouse_id"]):
         raise ValidationError({"warehouse_id": "仓库不可用或未关联当前货主。"})
     if data.get("reorder_source_id"):
         source_order(user, data["reorder_source_id"])
+    return scope
+
+
+def validate_submission(
+    user, data, *, request=None, lock=False, raise_error=True, saved_lines=None
+):
+    """Shared final owner sales validation, also used by draft resubmission."""
+    scope = validate_order_context(user, data, lock=lock)
     if data.get("editing_order_id"):
         order = source_order(user, data["editing_order_id"])
         if (

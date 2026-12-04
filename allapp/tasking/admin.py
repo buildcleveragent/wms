@@ -148,10 +148,12 @@ class CountWizardForm(forms.Form):
     )
 
     # —— 细化筛选（全可选，按需要组合）
-    zone_type = forms.ChoiceField(
+    zone_type = forms.TypedChoiceField(
         label="库区",
-        choices=ZoneType.choices,
-        required=False,  # 直接从 IntegerChoices 获取 choices
+        choices=[("", "全部库区"), *ZoneType.choices],
+        coerce=int,
+        empty_value=None,
+        required=False,
     )
     location = forms.ModelChoiceField(
         label="指定库位", queryset=Location.objects.all(), required=False
@@ -777,6 +779,7 @@ class RelocTaskExtraInline(_BaseHeadExtraInline):
 
 class CountTaskExtraInline(_BaseHeadExtraInline):
     model = CountTaskExtra
+    fk_name = "task"
     can_delete = False
     fields = (
         "scope",
@@ -1499,35 +1502,40 @@ class WmsTaskAdmin(admin.ModelAdmin):
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = extra_context or {}
-        extra_context["count_wizard_url"] = reverse("admin:tasking_wmstask_count_wizard")
+        if self.has_add_permission(request):
+            extra_context["count_wizard_url"] = reverse("admin:tasking_wmstask_count_wizard")
         return super().changeform_view(request, object_id, form_url, extra_context=extra_context)
 
     def count_wizard(self, request, *args, **kwargs):
+        if not self.has_add_permission(request):
+            raise PermissionDenied
         form = CountWizardForm(request.POST or None, user=request.user)
         if form.is_valid():
-            task, created, truncated = create_count_task(
-                created_by=request.user,
-                owner_id=form.cleaned_data["owner"].id,
-                warehouse_id=form.cleaned_data["warehouse"].id,
-                scope=form.cleaned_data["scope"],
-                subwarehouse_id=getattr(form.cleaned_data.get("subwarehouse"), "id", None),
-                zone_type=form.cleaned_data.get("zone_type"),
-                location_id=getattr(form.cleaned_data.get("location"), "id", None),
-                location_prefix=form.cleaned_data.get("location_prefix"),
-                product_id=getattr(form.cleaned_data.get("product"), "id", None),
-                batch_no=form.cleaned_data.get("batch_no"),
-                exclude_zero_onhand=form.cleaned_data["exclude_zero_onhand"],
-                max_lines=form.cleaned_data.get("max_lines") or 1000,
-                blind=form.cleaned_data.get("blind", True),
-                recount_threshold=form.cleaned_data.get("recount_threshold") or 0,
-                task_remark=form.cleaned_data.get("task_remark") or "",
-            )
+            try:
+                task, created, truncated = create_count_task(
+                    created_by=request.user,
+                    owner_id=form.cleaned_data["owner"].id,
+                    warehouse_id=form.cleaned_data["warehouse"].id,
+                    scope=form.cleaned_data["scope"],
+                    subwarehouse_id=getattr(form.cleaned_data.get("subwarehouse"), "id", None),
+                    zone_type=form.cleaned_data.get("zone_type"),
+                    location_id=getattr(form.cleaned_data.get("location"), "id", None),
+                    location_prefix=form.cleaned_data.get("location_prefix"),
+                    product_id=getattr(form.cleaned_data.get("product"), "id", None),
+                    batch_no=form.cleaned_data.get("batch_no"),
+                    exclude_zero_onhand=form.cleaned_data["exclude_zero_onhand"],
+                    max_lines=form.cleaned_data.get("max_lines") or 1000,
+                    blind=form.cleaned_data.get("blind", True),
+                    recount_threshold=form.cleaned_data.get("recount_threshold") or 0,
+                    task_remark=form.cleaned_data.get("task_remark") or "",
+                )
+            except ValidationError as exc:
+                form.add_error(None, ValidationError(exc.messages))
+            else:
+                suffix = "（已按最大行数截断）" if truncated else ""
+                messages.success(request, f"已创建盘点任务 {task.task_no}，生成行数：{created}{suffix}")
+                return redirect("admin:tasking_wmstask_change", object_id=task.pk)
 
-            suffix = "（已按最大行数截断）" if truncated else ""
-            messages.success(request, f"已创建盘点任务 {task.task_no}，生成行数：{created}{suffix}")
-            return redirect("admin:tasking_wmstask_change", object_id=task.pk)
-
-        # GET：展示表单
         return render(request, "admin/tasking/count_wizard.html", {"form": form})
 
     def _render_wizard(self, request, context):

@@ -51,6 +51,7 @@ export function buildOwnerMenu(context = {}) {
   }
   if (access.canViewOperations) {
     reports.splice(1, 0,
+      ...(access.salesperson ? [{ key: 'operations', text: '入出库履约', path: '/pages/reports/operations', emoji: '📊', color: 'green' }] : []),
       ...(access.canViewStockHistory ? [{ key: 'stock_history', text: '出入库记录', path: '/pages/reports/stock-history', emoji: '📈', color: 'green' }] : []),
     )
   }

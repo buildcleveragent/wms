@@ -97,6 +97,29 @@ def test_same_dimensions_in_two_containers_post_to_exact_source(case, settings, 
     assert tx.qty_delta == Decimal(quantity) - 5
 
 
+def test_count_line_identity_uses_snapshot_and_handles_legacy_rows(case):
+    task = release(case)
+    line = task.lines.get()
+    url = f"{BASE}{task.pk}/lines/"
+    snapshot = line.plan_meta[SNAPSHOT_KEY]
+    snapshot.update(production_date="2026-01-01", serial_no="COUNT-SERIAL")
+    line.save(update_fields=["plan_meta"])
+    line.countlineextra.lpn_no = "COUNT-CAGE"
+    line.countlineextra.save(update_fields=["lpn_no"])
+    api = client(case.manager)
+    row = api.get(url).data[0]
+    assert (row["container_no"], row["production_date"], row["serial_no"]) == (
+        "COUNT-CAGE",
+        "2026-01-01",
+        "COUNT-SERIAL",
+    )
+    line.plan_meta = {}
+    line.save(update_fields=["plan_meta"])
+    legacy = api.get(url).data[0]
+    assert legacy["production_date"] is None and legacy["serial_no"] is None
+    assert legacy["container_no"] == "COUNT-CAGE"
+
+
 def test_same_batch_and_expiry_with_two_production_dates_stay_separate(case, settings):
     case.detail.batch_no = "SAME"
     case.detail.production_date = date(2029, 1, 1)

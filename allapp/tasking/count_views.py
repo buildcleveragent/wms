@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from allapp.accounts.access import AccessScope
 from allapp.core.choices import ZoneType
 from allapp.tasking import count_excel, counting
+from allapp.tasking.count_inventory import SNAPSHOT_KEY
 from allapp.tasking.count_options import can_manage_count, count_options, count_scope_details
 from allapp.tasking.count_policy import (
     COUNT_WORK_STATUSES,
@@ -153,6 +154,13 @@ class CountLineSerializer(serializers.ModelSerializer):
     location_code = serializers.CharField(source="from_location.code", read_only=True)
     lot_no = serializers.CharField(source="countlineextra.lot_no", read_only=True)
     exp_date = serializers.DateField(source="countlineextra.exp_date", read_only=True)
+    container_no = serializers.CharField(source="countlineextra.lpn_no", read_only=True)
+    production_date = serializers.CharField(
+        source=f"plan_meta.{SNAPSHOT_KEY}.production_date", read_only=True, default=None
+    )
+    serial_no = serializers.CharField(
+        source=f"plan_meta.{SNAPSHOT_KEY}.serial_no", read_only=True, default=None
+    )
     qty_counted = serializers.DecimalField(
         source="countlineextra.qty_counted",
         max_digits=18,
@@ -197,6 +205,9 @@ class CountLineSerializer(serializers.ModelSerializer):
             "location_code",
             "lot_no",
             "exp_date",
+            "container_no",
+            "production_date",
+            "serial_no",
             "qty_counted",
             "qty_book",
             "qty_diff",

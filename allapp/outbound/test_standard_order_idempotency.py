@@ -329,18 +329,18 @@ class StandardOrderIdempotencyConcurrencyTests(TransactionTestCase):
             ],
         }
 
-    def concurrent_create(self, *, key, payload, barrier):
+    def concurrent_create(self, *, key, payload, barrier, action="create"):
         close_old_connections()
         try:
             request = APIRequestFactory().post(
-                "/api/outbound/orders/",
+                "/api/outbound/orders/drafts/" if action == "drafts" else "/api/outbound/orders/",
                 payload,
                 format="json",
                 HTTP_IDEMPOTENCY_KEY=key,
             )
             force_authenticate(request, user=self.user)
             barrier.wait(timeout=10)
-            response = OutboundOrderViewSet.as_view({"post": "create"})(request)
+            response = OutboundOrderViewSet.as_view({"post": action})(request)
             return response.status_code, dict(response.data)
         finally:
             close_old_connections()
@@ -355,7 +355,11 @@ class StandardOrderIdempotencyConcurrencyTests(TransactionTestCase):
         self.assertFalse(line.is_priced)
         self.assertEqual(line.base_price, Decimal("0"))
 
-    def _assert_concurrent_same_key_order(self):
+    def test_concurrent_same_key_saves_one_draft(self):
+        self._assert_concurrent_same_key_order(action="drafts")
+        self.assertEqual(OutboundOrder.objects.get().submit_status, "DRAFT")
+
+    def _assert_concurrent_same_key_order(self, action="create"):
         barrier = threading.Barrier(2)
         payload = self.payload()
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -363,6 +367,7 @@ class StandardOrderIdempotencyConcurrencyTests(TransactionTestCase):
                 pool.submit(
                     self.concurrent_create,
                     key="order-concurrent-idem-0001",
+                    action=action,
                     payload=payload,
                     barrier=barrier,
                 )

@@ -47,6 +47,12 @@ const baseCards = [
     requiresOperations: true,
   },
   {
+    title: '出入库记录',
+    path: '/pages/reports/stock-history',
+    icon: '📈',
+    requiresStockHistory: true,
+  },
+  {
     title: '实时库存',
     desc: '查看当前货主名下商品库存汇总',
     path: '/pages/inventory/index',
@@ -61,23 +67,19 @@ const baseCards = [
   },
 ]
 
-const cards = computed(() =>
-  baseCards.map((card) => {
-    const access = ownerAccess({ roles: auth.roles, capabilities: auth.capabilities })
-    return card.requiresOperations ? {...card,
-      title: '出入库记录', desc: `${access.salesperson ? '本人经手' : '本货主'}出入库数量与金额，支持日、周、月、年和自选日期`,
-      path: '/pages/reports/stock-history', requiresStockHistory: true,
-    } : card
-  }).filter((card) => {
-    const access = ownerAccess({ roles: auth.roles, capabilities: auth.capabilities })
-    if (!access.ownerRole) return false
+const cards = computed(() => {
+  const access = ownerAccess({ roles: auth.roles, capabilities: auth.capabilities })
+  if (!access.ownerRole) return []
+  return baseCards.filter(card => {
     if (card.archive) return (access.manager || access.finance) && auth.capabilities?.can_export_owner_archive === true
-    if (card.requiresOperations && !access.canViewOperations) return false
-    if (card.requiresStockHistory && !access.canViewStockHistory) return false
-    if (card.managerOnly && !access.manager) return false
+    if (card.requiresOperations) return access.salesperson && access.canViewOperations
+    if (card.requiresStockHistory) return access.canViewStockHistory
+    if (card.managerOnly) return access.manager
     return true
-  })
-)
+  }).map(card => card.requiresStockHistory ? {
+    ...card, desc: `${access.salesperson ? '本人经手' : '本货主'}出入库数量与金额，支持日、周、月、年和自选日期`,
+  } : card)
+})
 
 function go(path) {
   uni.navigateTo({ url: path })

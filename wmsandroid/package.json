@@ -5,13 +5,14 @@
   "scripts": {
     "dev:h5": "CI=1 UNI_INPUT_DIR=$PWD uni -p h5 --host 127.0.0.1 --port 5173",
     "build:h5": "CI=1 UNI_INPUT_DIR=$PWD uni build -p h5",
-    "build:app": "CI=1 UNI_INPUT_DIR=$PWD uni build -p app",
+    "build:app": "CI=1 UNI_INPUT_DIR=$PWD uni build -p app && test -s \"${UNI_OUTPUT_DIR:-dist/build/app}/app-service.js\"",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
     "test:quality": "npm run test:unit && npm run build:h5 && npm run test:e2e"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-alpha-1000920260909822",
+    "@dcloudio/uni-app-plus": "3.0.0-alpha-1000920260909822",
     "@dcloudio/uni-h5": "3.0.0-alpha-1000920260909822",
     "pinia": "2.3.1",
     "vue": "3.5.39"

@@ -109,6 +109,46 @@ describe('count acceptance boundaries and session recovery', () => {
     expect(s.busy.value).toBe(false)
     s.dispose()
   })
+  it('requires a confirmed save after a lost response even if the input returns to its old value', async () => {
+    const s = setup()
+    s.task.value = { id: 8, status: 'IN_PROGRESS', can_record: true }
+    s.lines.value = [{ id: 7, count_status: 'COUNTED', qty_counted: '5.0000', _qty: '4' }]
+    const line = s.lines.value[0]
+    s.api.recordCount.mockRejectedValueOnce({ message: '网络异常' })
+    await s.saveLine(line, '', () => 'four')
+    line._qty = '5'
+    expect(await s.submit()).toBeNull()
+    expect(s.api.submitCountTask).not.toHaveBeenCalled()
+    s.api.recordCount.mockResolvedValueOnce({ qty_counted: '5.0000' })
+    await s.saveLine(line, '', () => 'five')
+    expect(s.api.recordCount.mock.calls.map(([, payload]) => payload.client_seq)).toEqual(['four', 'five'])
+    expect(s.canSubmit.value).toBe(true)
+    s.dispose()
+  })
+  it('only submits after the latest quantity is saved and clears completed actions', async () => {
+    const s = setup()
+    s.task.value = { id: 8, status: 'IN_PROGRESS', can_record: true }
+    s.lines.value = [{ id: 7, count_status: 'COUNTED', qty_counted: '0.0000', _qty: '' }]
+    const line = s.lines.value[0]
+    expect(await s.submit()).toBeNull()
+    line._qty = '0'
+    expect(s.canSubmit.value).toBe(true)
+
+    line._qty = '4'
+    let finishSave
+    s.api.recordCount.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve }))
+    const saving = s.saveLine(line, '', () => 'save-four')
+    expect(await s.submit()).toBeNull()
+    expect(s.api.submitCountTask).not.toHaveBeenCalled()
+    finishSave({ qty_counted: '4.0000' })
+    await saving
+    expect(s.canSubmit.value).toBe(true)
+    await s.submit()
+    expect(s.api.submitCountTask).toHaveBeenCalledOnce()
+    expect(s.canRecord.value).toBe(false)
+    expect(s.canSubmit.value).toBe(false)
+    s.dispose()
+  })
   it.each([['0', '0.0000', false], ['0005.1200', '5.12', false], ['', '0', true], ['0.0001', '0', true]])(
     'detects unsaved input %s against %s', (value, saved, expected) => {
       expect(hasUnsavedCounts([{ count_status: 'COUNTED', _qty: value, qty_counted: saved }])).toBe(expected)

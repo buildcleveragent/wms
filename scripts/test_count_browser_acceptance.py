@@ -16,9 +16,12 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings as django_settings
+from django.urls import reverse
 
+from allapp.core.choices import ZoneType
 from allapp.inventory import services
 from allapp.inventory.models import InventoryDetail, InventorySummary, InventoryTransaction
+from allapp.locations.models import Container, Location
 from allapp.tasking.models import CountScopeLock, WmsTask, WmsTaskLine
 from allapp.tasking.test_count_acceptance import case as count_case_fixture
 from allapp.tasking.test_count_acceptance import detail, operator, release
@@ -40,6 +43,9 @@ case = count_case_fixture
         "excel",
         "expiry",
         "thousand",
+        "admin-wizard",
+        "pda-layers-390",
+        "android-layers-390",
     ],
 )
 def test_real_count_browser(case, live_server, settings, scenario):
@@ -62,6 +68,36 @@ def test_real_count_browser(case, live_server, settings, scenario):
         "warehouse": case.warehouse.name,
         "owner": case.owner.name,
     }
+    if scenario == "admin-wizard":
+        other_location = Location.objects.create(
+            warehouse=case.warehouse,
+            subwarehouse=case.subwarehouse,
+            zone_type=ZoneType.PICK,
+            code="COUNTSW-01-01-02",
+        )
+        detail(case, location=other_location, qty="6")
+        payload.update(
+            task_list=reverse("admin:tasking_wmstask_changelist"),
+            warehouse_id=case.warehouse.pk,
+            owner_id=case.owner.pk,
+        )
+    if scenario.endswith("layers-390"):
+        settings.COUNT_MAX_TIMES = 1
+        second = detail(case, batch="SAME", qty="9")
+        for number, layer in enumerate((case.detail, second), 1):
+            layer.batch_no = "SAME"
+            layer.production_date = date(2026, 1, 1)
+            year = 2031 if number == 2 and scenario == "android-layers-390" else 2030
+            layer.expiry_date = date(year, 1, 1)
+            layer.container = Container.objects.create(
+                owner=case.owner,
+                warehouse=case.warehouse,
+                location=case.location,
+                container_no=f"COUNT-CAGE-{number}",
+            )
+            layer.save()
+        task = release(case)
+        payload.update(task_no=task.task_no, code=case.product.code)
     if scenario == "excel":
         from openpyxl import Workbook
 
@@ -162,6 +198,25 @@ def test_real_count_browser(case, live_server, settings, scenario):
             assert InventoryTransaction.objects.get().qty_delta == -1
             assert WmsTask.objects.filter(posting_status="POSTED").count() == 1
             assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
+        elif scenario == "admin-wizard":
+            task = WmsTask.objects.get(task_type="COUNT")
+            assert task.status == "RELEASED"
+            assert task.counttaskextra.scope_payload["zone_type"] is None
+            locations = {case.location.pk, other_location.pk}
+            assert set(task.lines.values_list("from_location_id", flat=True)) == locations
+            locks = task.count_scope_locks.filter(released_at__isnull=True)
+            assert set(locks.values_list("location_id", flat=True)) == locations
+        elif scenario.endswith("layers-390"):
+            task.refresh_from_db()
+            assert task.status == "COMPLETED" and task.review_status == "PENDING"
+            counted = dict(task.lines.values_list("src_id", "countlineextra__qty_counted"))
+            assert counted == {case.detail.pk: Decimal("4"), second.pk: Decimal("9")}
+            assert case.detail.onhand_qty == 5
+            assert task.scan_logs.filter(status="OK").count() == 2
+            scanned = task.scan_logs.get(barcode=case.product.code)
+            source_id = second.pk if scenario == "android-layers-390" else case.detail.pk
+            assert scanned.task_line.src_id == source_id
+            assert not InventoryTransaction.objects.exists()
         elif scenario == "excel":
             task = WmsTask.objects.get(task_type="COUNT")
             assert task.assignments.get(finished_at__isnull=True).assignee == worker

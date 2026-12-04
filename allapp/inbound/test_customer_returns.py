@@ -16,7 +16,7 @@ from django.db import connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import resolve
 from PIL import Image
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import UserRoleScope
 from allapp.inventory import test_owner_detail as inventory_fixtures
@@ -183,6 +183,13 @@ class CustomerReturnTests(TestCase):
             resolve(f"/api/outbound/orders/{self.order.pk}/return-eligibility/").func.view_class,
             ReturnEligibilityView,
         )
+
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get(f"/api/outbound/orders/{self.order.pk}/return-eligibility/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["as_of"])
+        self.assertEqual(response.data["lines"][0]["available_qty"], "10.0000")
 
     def test_partial_complete_inventory_and_repeat_post(self):
         obj = self.ready()

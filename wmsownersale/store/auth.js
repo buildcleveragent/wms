@@ -1,3 +1,4 @@
+import { clearPendingOrders } from '@/utils/pendingOrders'
 import { defineStore } from 'pinia'
 import {
   api,
@@ -111,6 +112,7 @@ export const useAuth = defineStore('auth', {
         capabilities,
       }
       commitSession(access, refresh, user)
+      if (this.user && (this.user.id !== user.id || this.user.owner_id !== user.owner_id)) clearPendingOrders()
 
       this.access = access
       this.refresh = refresh

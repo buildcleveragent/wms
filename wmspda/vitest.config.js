@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [vue({ template: { compilerOptions: {
     isCustomElement: tag => ['view', 'text', 'scroll-view', 'picker'].includes(tag),
   } } })],
-  resolve: { alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } },
+  resolve: { dedupe: ['vue'], alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } },
   test: {
     environment: 'jsdom',
     include: ['tests/unit/**/*.test.js'],

@@ -14,7 +14,11 @@ from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
 from allapp.baseinfo.customer_access import customer_binding, customers_for_owner
 from allapp.outbound.enums import PricingStatus
-from allapp.outbound.services import can_edit_standard_draft, get_default_product_price
+from allapp.outbound.services import (
+    can_edit_standard_draft,
+    cash_recipient_errors,
+    get_default_product_price,
+)
 from allapp.outbound.warehouse_access import owner_can_use_warehouse
 from allapp.products.pricing import InvalidSalePriceRule
 
@@ -694,15 +698,10 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
         data["ship_to"]       = (data.get("ship_to") or "").strip()
 
         # 一件代发客户：收件信息必填
-        if self._is_cash_customer(customer):
-            if not data["contact"]:
-                raise serializers.ValidationError({"contact": "一件代发客户必须填写收件人。"})
-            if not data["contact_phone"]:
-                raise serializers.ValidationError({"contact_phone": "一件代发客户必须填写联系电话。"})
-            if not data["ship_to"]:
-                raise serializers.ValidationError({"ship_to": "一件代发客户必须填写收货地址。"})
-            if len(data["contact_phone"]) < 6 or not any(ch.isdigit() for ch in data["contact_phone"]):
-                raise serializers.ValidationError({"contact_phone": "联系电话格式不正确。"})
+        if self._is_cash_customer(customer) and not self.context.get("allow_problem_draft"):
+            errors = cash_recipient_errors(data["contact"], data["contact_phone"], data["ship_to"])
+            if errors:
+                raise serializers.ValidationError(errors)
 
         # 把后端推断出的 owner/warehouse 放入 validated_data，供 create 使用
         data["owner_id__from_user"] = owner_id
@@ -743,14 +742,17 @@ class OutboundOrderCreateSerializer(serializers.Serializer):
             ship_to         = validated.get("ship_to", ""),
             created_by      = user if (user and user.is_authenticated) else None,
             biz_date        = date.today(),
-            submit_status   = "SUBMITTED",
+            submit_status   = validated.get("submit_status", "SUBMITTED"),
         )
 
         items = validated["items"]
         for index, it in enumerate(items):
             try:
+                if it.get("unit_unverified"):
+                    raise DjangoValidationError({"base_uom": "请重新选品并确认基本单位。"})
                 OutboundOrderLine.objects.create(
                     order=order,
+                    base_uom_id=it.get("base_uom_id"),
                     product_id=it["product_id"],
                     base_qty=it["qty"],
                     base_price=it.get("price") or Decimal("0.0000"),

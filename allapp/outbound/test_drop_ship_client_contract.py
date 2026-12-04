@@ -44,4 +44,4 @@ class DropShipClientContractTests(SimpleTestCase):
         self.assertIn("warehouses.value.length === 1", page_source)
         self.assertIn("warehouses.length > 1", page_source)
         self.assertIn("当前货主未配置可用出库仓库，请联系管理员", page_source)
-        self.assertIn(':disabled="!filePath || !warehouseId || uploading"', page_source)
+        self.assertIn(':disabled="!filePath || !warehouseId || uploading || choosing"', page_source)

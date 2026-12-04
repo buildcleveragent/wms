@@ -38,6 +38,17 @@ describe('订单详情核单信息', () => {
     })
   })
 
+  it('新草稿显示尚未提交审核', async () => {
+    mocks.detail.mockResolvedValue({
+      id: 7, submit_status: 'DRAFT', approval_status: 'OWNER_PENDING', lines: [],
+    })
+    const wrapper = mount(OrderDetail)
+    mocks.onLoad({ id: '7' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('尚未提交审核')
+    expect(wrapper.text()).not.toContain('待货主审核')
+  })
+
   it('显示仓库退回原因，原业务员撤回后进入修改流程', async () => {
     mocks.detail.mockResolvedValue({
       id: 7, order_no: 'SO-7', approval_status: 'WHS_REJECTED',

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   auth: null,
   api: {
     reorderContext: vi.fn(), validateOrder: vi.fn(), createOutboundOrder: vi.fn(),
-    updateOutboundOrder: vi.fn(), submitOutboundOrder: vi.fn(),
+    createOutboundDraft: vi.fn(), updateOutboundOrder: vi.fn(), submitOutboundOrder: vi.fn(),
     customerAddresses: vi.fn(), saveCustomerAddress: vi.fn(), removeCustomerAddress: vi.fn(),
     warehouses: vi.fn(), customers: vi.fn(),
   },
@@ -73,7 +73,14 @@ beforeEach(()=>{
   mocks.api.validateOrder.mockImplementation(payload=>Promise.resolve(checked(payload)))
   mocks.api.warehouses.mockResolvedValue([{id:3,name:'仓库'}])
   mocks.api.customers.mockResolvedValue({results:[],next:null})
-  vi.stubGlobal('uni',{showToast:vi.fn(),showModal:vi.fn(),redirectTo:vi.fn(),navigateBack:vi.fn(),navigateTo:vi.fn()})
+  const storage = new Map()
+  vi.stubGlobal('uni', {
+    showToast: vi.fn(), showModal: vi.fn(), redirectTo: vi.fn(), navigateBack: vi.fn(), navigateTo: vi.fn(),
+    getStorageInfoSync: () => ({ keys: [...storage.keys()] }),
+    setStorageSync: (key, value) => storage.set(key, value),
+    getStorageSync: key => storage.get(key),
+    removeStorageSync: key => storage.delete(key),
+  })
 })
 afterEach(()=>{wrapper?.unmount();wrapper=null})
 
@@ -162,6 +169,36 @@ describe('购物车服务端复核',()=>{
     expect(wrapper.text()).toContain('合计需求超过库存')
     expect(wrapper.find('.primary-button').attributes('disabled')).toBeDefined()
     expect(mocks.api.createOutboundOrder).not.toHaveBeenCalled()
+  })
+  it('新散客草稿可暂缺收件信息，存储失败时禁止发单', async () => {
+    const cart = prepare()
+    cart.customer.code = 'CASH'
+    const createKey = cart.idempotency_key
+    mocks.api.createOutboundDraft.mockResolvedValue({ id: 72 })
+    render(Cart); mocks.load(); await flushPromises()
+    const save = uni.setStorageSync
+    uni.setStorageSync = () => { throw new Error('storage full') }
+    await button('保存草稿').trigger('click'); await flushPromises()
+    expect(mocks.api.createOutboundDraft).not.toHaveBeenCalled()
+    expect(uni.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('存储') }))
+    uni.setStorageSync = save
+    await button('保存草稿').trigger('click'); await flushPromises()
+    const [payload, key] = mocks.api.createOutboundDraft.mock.calls[0]
+    expect(payload.contact).toBe('')
+    expect(key).not.toBe(createKey)
+    expect(mocks.api.createOutboundOrder).not.toHaveBeenCalled()
+    expect(uni.redirectTo).toHaveBeenCalledWith({ url: '/pages/orders/detail?id=72' })
+  })
+  it('另一个标签页切换账号后拒绝重放待确认订单', async () => {
+    const cart = prepare()
+    mocks.api.createOutboundOrder.mockRejectedValueOnce(new Error('回执丢失'))
+    render(Cart); mocks.load(); await flushPromises()
+    await wrapper.find('.primary-button').trigger('click'); await flushPromises()
+    expect(cart.pending_submission).toBeTruthy()
+    mocks.auth.ensureAuth.mockImplementation(() => { mocks.auth.user = { id: 9, owner_id: 2 } })
+    await wrapper.find('.primary-button').trigger('click'); await flushPromises()
+    expect(mocks.api.createOutboundOrder).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('账号已切换')
   })
   it('提交失败保留表单，网络重试复用原请求与幂等键',async()=>{
     const cart=prepare()

@@ -1,5 +1,6 @@
 """Exercise actual stock-changing services while a count scope is frozen."""
 
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -22,6 +23,13 @@ from allapp.tasking.test_count_acceptance import detail, release
 
 pytestmark = pytest.mark.django_db
 case = count_case_fixture
+
+
+def set_sellable_dates(layer):
+    today = date.today()
+    layer.production_date = today - timedelta(days=1)
+    layer.expiry_date = today + timedelta(days=60)
+    layer.save(update_fields=["production_date", "expiry_date"])
 
 
 def stock_posting(case, kind, location=None):
@@ -93,6 +101,7 @@ def test_unfrozen_location_accepts_real_stock_writes(case, kind):
 
 
 def test_frozen_count_blocks_outbound_reservation_without_partial_allocation(case):
+    set_sellable_dates(case.detail)
     count = release(case)
     customer = Customer.objects.create(
         owner=case.owner, code="CNT-CUST", name="测试客户", salesperson=case.manager
@@ -113,6 +122,7 @@ def test_frozen_count_blocks_outbound_reservation_without_partial_allocation(cas
 
 
 def test_frozen_count_blocks_real_pos_sale_and_releases_after_cancel(case):
+    set_sellable_dates(case.detail)
     case.manager.warehouse = case.warehouse
     case.manager.save(update_fields=["warehouse"])
     PosShift.objects.create(
@@ -197,6 +207,7 @@ def test_other_product_can_sell_or_relocate_while_count_remains_frozen(case, ope
     outside = detail(case, product=product, qty="5", batch="")
     count = release(case, scope="SKU", product_id=case.product.pk)
     if operation == "sale":
+        set_sellable_dates(outside)
         case.manager.warehouse = case.warehouse
         case.manager.save(update_fields=["warehouse"])
         PosShift.objects.create(

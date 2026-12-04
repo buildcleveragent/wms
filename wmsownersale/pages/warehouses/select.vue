@@ -81,6 +81,10 @@ async function loadWarehouses() {
   }
 
   try {
+    if (cart.restorePending(auth.user?.id, auth.user?.owner_id)) {
+      uni.redirectTo({ url: '/pages/orders/cart' })
+      return
+    }
     const response = await api.warehouses()
     warehouses.value = Array.isArray(response) ? response : []
     if (warehouses.value.length === 1 && mode === 'create') choose(warehouses.value[0])

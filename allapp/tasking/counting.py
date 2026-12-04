@@ -285,7 +285,9 @@ def _bulk_count_lines(task, details, *, blind, status, order, previous=None):
     CountLineExtra.objects.bulk_create(extras, batch_size=500)
 
 
-def _rebuild_count_lines(task: WmsTask, params: CountScopeParams) -> tuple[int, bool]:
+def _rebuild_count_lines(
+    task: WmsTask, params: CountScopeParams, *, publishing: bool = False
+) -> tuple[int, bool]:
     if task.status not in {WmsTask.Status.DRAFT, WmsTask.Status.READY}:
         raise ValidationError("只有草稿或待发布盘点任务可以刷新范围。")
     details = list(_inventory_queryset(params).select_for_update()[: params.max_lines + 1])
@@ -297,6 +299,10 @@ def _rebuild_count_lines(task: WmsTask, params: CountScopeParams) -> tuple[int, 
         matched.update((row.product_id, None) for row in details)
         if any(item not in matched for item in params.excel_items):
             raise ValidationError("清单中已有条目失去可盘库存明细，请重新预览并核对清单。")
+    if publishing and truncated:
+        raise ValidationError(
+            "盘点范围超过最多生成行数，发布已拒绝。请取消草稿，缩小范围或提高行数上限后重建。"
+        )
     details = details[: params.max_lines]
     if not details:
         raise ValidationError("所选范围当前没有可盘库存明细。")
@@ -500,11 +506,7 @@ def release_count_task(task_id: int, *, by_user) -> WmsTask:
     extra = CountTaskExtra.objects.select_for_update().get(task=task)
     params = _params_from_extra(extra)
     _validate_params(params)
-    _, truncated = _rebuild_count_lines(task, params)
-    if truncated:
-        raise ValidationError(
-            "盘点范围超过最多生成行数，发布已拒绝。请取消草稿，缩小范围或提高行数上限后重建。"
-        )
+    _rebuild_count_lines(task, params, publishing=True)
     candidates = _candidate_locks(task, params)
     existing = list(
         CountScopeLock.objects.select_for_update().filter(

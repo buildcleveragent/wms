@@ -1946,14 +1946,33 @@ class OutboundOrderViewSet(
             .order_by("id")
             .first()
         )
-        if existing and existing.idempotency_fingerprint != fingerprint:
-            raise StandardOrderIdempotencyConflict()
+        if existing:
+            from allapp.accounts.models import AuditEvent
+
+            # Draft edits update the model fingerprint. Match retries to the original creation.
+            metadata = (
+                AuditEvent.objects.filter(
+                    action="outbound.order.create",
+                    object_type="outbound.outboundorder",
+                    object_id=str(existing.pk),
+                    actor_id=user_id,
+                    succeeded=True,
+                )
+                .values_list("metadata", flat=True)
+                .first()
+                or {}
+            )
+            if (
+                metadata.get("creation_fingerprint", existing.idempotency_fingerprint) != fingerprint
+                or metadata.get("created_as_draft", False) != (self.action == "drafts")
+            ):
+                raise StandardOrderIdempotencyConflict()
         return existing
 
     @transaction.atomic
     def _persist_standard_order(self, *, serializer, request, key, fingerprint):
         from allapp.inventory.locking import lock_warehouses_for_inventory_write
-        from .reorder import validate_submission
+        from .reorder import validate_order_context, validate_submission
 
         owner_id = serializer.validated_data["owner_id__from_user"]
         if not owner_can_use_warehouse(owner_id, serializer.validated_data["warehouse_id"]):
@@ -1967,11 +1986,14 @@ class OutboundOrderViewSet(
             return existing
         # The first pass only normalizes a replay's immutable business payload.
         # Fresh requests revalidate all mutable facts inside the write transaction.
+        draft = self.action == "drafts"
         serializer = OutboundOrderCreateSerializer(
-            data=request.data, context={"request": request}
+            data=request.data, context={"request": request, "allow_problem_draft": draft}
         )
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get("outbound_type", "SALES") == "SALES":
+        if draft:
+            validate_order_context(request.user, serializer.validated_data, lock=True)
+        elif serializer.validated_data.get("outbound_type", "SALES") == "SALES":
             report = validate_submission(
                 request.user, serializer.validated_data, request=request, lock=True
             )
@@ -1993,6 +2015,7 @@ class OutboundOrderViewSet(
                 raise self._duplicate_source_error(duplicate)
 
         order = serializer.save(
+            submit_status="DRAFT" if draft else "SUBMITTED",
             idempotency_key=key,
             idempotency_fingerprint=fingerprint,
         )
@@ -2001,6 +2024,7 @@ class OutboundOrderViewSet(
             module="outbound",
             request=request,
             obj=order,
+            metadata={"creation_fingerprint": fingerprint, "created_as_draft": draft},
             after={
                 "submit_status": order.submit_status,
                 "approval_status": order.approval_status,
@@ -2009,6 +2033,11 @@ class OutboundOrderViewSet(
         )
         return order
 
+    @action(detail=False, methods=["post"])
+    def drafts(self, request):
+        """Save an editable sales order without submitting it for approval."""
+        return self.create(request)
+
     def create(self, request, *args, **kwargs):
         self._require_owner_buyer("outbound.orders.create")
         key = self._standard_order_idempotency_key(request)
@@ -2016,6 +2045,8 @@ class OutboundOrderViewSet(
             data=request.data, context={"request": request, "structural_only": True}
         )
         ser.is_valid(raise_exception=True)
+        if self.action == "drafts" and ser.validated_data.get("outbound_type", "SALES") != "SALES":
+            raise ValidationError({"outbound_type": "货主草稿仅支持销售订单。"})
         fingerprint = self._standard_order_fingerprint(ser.validated_data)
         owner_id = ser.validated_data["owner_id__from_user"]
         user_id = request.user.id

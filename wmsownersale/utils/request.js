@@ -1,3 +1,4 @@
+import { clearPendingOrders } from './pendingOrders'
 import { useCart } from '@/store/cart'
 export { BASE_URL } from './api-base'
 import { BASE_URL } from './api-base'
@@ -44,6 +45,7 @@ export function clearSessionStorage() {
     uni.removeStorageSync('access')
     uni.removeStorageSync('refresh')
     uni.removeStorageSync('user')
+    clearPendingOrders()
   } catch (e) {}
 }
 
@@ -590,6 +592,11 @@ export const api = {
       header: { 'Idempotency-Key': key },
     })
   },
+
+  createOutboundDraft: (payload, key) => request({
+    url: '/api/outbound/orders/drafts/', method: 'POST', data: payload,
+    header: { 'Idempotency-Key': key },
+  }),
 
   // 兼容两种调用：
   // 1) api.orders('关键字')

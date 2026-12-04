@@ -25,14 +25,11 @@
         <view class="hint">发布时按最新库存重新生成明细，并冻结所选范围。当前草稿未冻结库存。</view>
         <view v-if="truncated || task.scope_truncated" class="error">生成明细已达到范围上限并发生截断。发布时将重新检查，超限将拒绝发布。请取消草稿，缩小范围或提高上限后重建。</view>
       </view>
-      <view v-if="isWorking" class="scan card">
-        <input v-model="scanCode" placeholder="扫描或输入商品条码" @confirm="locateBarcode()"/><button size="mini" @click="quickScan">扫码</button>
-      </view>
+      <BarcodeLookup v-if="isWorking" ref="lookup" :lines="lines" @scan="quickScan" />
       <view v-for="line in lines" :key="line.id" :class="['line', 'card', `count-line-${line.id}`]">
         <view class="line-title">{{ (line.product_display_name || line.product_name) || line.product_sku }}</view>
         <view class="meta">{{ line.product_code || line.product_sku }}<text v-if="line.product_spec"> · {{ line.product_spec }}</text></view>
-        <view class="meta">库位：{{ line.location_code }}　批次：{{ line.lot_no || '-' }}</view>
-        <view class="meta">有效期至：{{ line.exp_date || '未设置' }}</view>
+        <view class="meta layer">{{ countLayerLabel(line) }}</view>
         <view v-if="line.qty_book !== undefined" class="meta">账面：{{ line.qty_book }}　差异：{{ line.qty_diff }}</view>
         <view v-if="!isDraft" class="entry">
           <input type="digit" v-model="line._qty" placeholder="实盘数量（可为0）" :disabled="!canRecord || busy || loading"/>
@@ -47,7 +44,7 @@
         </template>
         <template v-else-if="isWorking">
           <button v-if="task.can_claim && !task.can_record" :disabled="busy || loading" @click="claim">认领任务</button>
-          <button type="primary" :disabled="!canRecord || !allCounted || busy || hasUnsaved" @click="submit">完成并提交</button>
+          <button type="primary" :disabled="!canSubmit" @click="submit">完成并提交</button>
           <view v-if="hasUnsaved" class="hint">请先保存修改后的实盘数量。</view>
         </template>
         <template v-else-if="task.review_status === 'PENDING' && manager">
@@ -69,42 +66,32 @@ import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { api, createIdempotencyUuid } from '@/utils/request'
 import { useAuth } from '@/store/auth'
 import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
-import { publishedCountByListPage, countScopes, countStatus, hasUnsavedCounts, validCountQuantity, useCountSession } from '@/utils/counting'
-const auth = useAuth(), taskId = ref(0), truncated = ref(false), localError = ref(''), scanCode = ref(''), note = ref('')
+import { publishedCountByListPage, countScopes, countStatus, useCountSession } from '@/utils/counting'
+import BarcodeLookup from '../../../../frontend/shared/counting/BarcodeLookup.vue'
+import { countLayerLabel } from '../../../../frontend/shared/counting/lines'
+
+const lookup = ref(null)
+const auth = useAuth(), taskId = ref(0), truncated = ref(false), localError = ref(''), note = ref('')
 const confirm = content => new Promise(resolve => uni.showModal({ title: '确认操作', content, success: result => resolve(result.confirm), fail: () => resolve(false) }))
 const session = useCountSession({ api, auth, confirm })
-const { task, lines, loading, busy, error, manager } = session
+const { task, lines, loading, busy, error, manager, canRecord, canSubmit, hasUnsaved } = session
 const isDraft = computed(() => ['DRAFT', 'READY'].includes(task.value?.status))
 const isWorking = computed(() => ['RELEASED', 'IN_PROGRESS'].includes(task.value?.status))
-const canRecord = computed(() => isWorking.value && Boolean(task.value?.can_record))
 const canPost = computed(() => task.value?.status === 'COMPLETED' && task.value?.review_status === 'APPROVED' && ['PENDING', 'FAILED'].includes(task.value?.posting_status))
-const allCounted = computed(() => lines.value.length > 0 && lines.value.every(line => line.count_status === 'COUNTED'))
-const hasUnsaved = computed(() => hasUnsavedCounts(lines.value))
 const scopeLabels = { subwarehouse_id: '子仓', location_id: '库位', product_id: '商品', zone_type: '库区' }
-const { quickScan } = useBarcodeScanner({ onScan: code => { scanCode.value = code; locateBarcode() } })
+const { quickScan } = useBarcodeScanner({ onScan: code => lookup.value?.locate(code) })
 async function reload() { if (taskId.value) await session.load({ id: taskId.value, refreshAuth: true }) }
-function locateBarcode() {
-  const code = String(scanCode.value || '').trim().toUpperCase()
-  if (!code) return
-  const matches = lines.value.filter(item => [item.product_sku, item.product_code, item.unit_barcode, item.carton_barcode, item.gtin].some(value => value && String(value).trim().toUpperCase() === code))
-  if (!matches.length) { uni.showToast({ title: '条码不属于当前盘点任务', icon: 'none' }); return }
-  uni.pageScrollTo({ selector: `.count-line-${matches[0].id}`, duration: 200 })
-  uni.showToast({ title: matches.length > 1 ? '存在多个库位或批次，请核对明细后录入' : `已定位 ${matches[0].product_display_name || matches[0].product_name}`, icon: 'none' })
-}
 async function claim() { if (await session.act('claim')) await reload() }
 async function saveLine(line) {
   localError.value = ''
-  if (!validCountQuantity(line._qty)) { localError.value = '实盘数量须在 0～99999999999999.9999 之间，最多四位小数'; return }
-  if (!line._clientSeq || line._clientQty !== line._qty) { line._clientSeq = createIdempotencyUuid(); line._clientQty = line._qty }
-  const result = await session.act('record', { line_id: line.id, qty_counted: line._qty, client_seq: line._clientSeq, barcode: scanCode.value })
-  if (!result) return
-  line.qty_counted = result.qty_counted; line._qty = result.qty_counted; line.count_status = 'COUNTED'
-  if (line.qty_diff !== undefined) line.qty_diff = result.qty_diff
-  line._clientSeq = ''; scanCode.value = ''; task.value.status = 'IN_PROGRESS'
+  const barcode = lookup.value?.barcodeFor(line) || ''
+  if (await session.saveLine(line, barcode, createIdempotencyUuid)
+    && barcode && lookup.value?.barcodeFor(line) === barcode) {
+    lookup.value?.reset()
+  }
 }
 async function submit() {
-  if (!canRecord.value || !allCounted.value || hasUnsaved.value) return
-  const result = await session.act('submit', {}, '确认所有明细已盘点并提交？')
+  const result = await session.submit('确认所有明细已盘点并提交？')
   if (!result) return
   if (result.outcome === 'RECOUNT_RELEASED' && result.next_task_id) { uni.redirectTo({ url: `/pages/inventory/stocktake/detail?task_id=${result.next_task_id}` }); return }
   if (!manager.value) {
@@ -161,6 +148,7 @@ onUnload(session.dispose)
   .line > *, .header > * { min-width: 0; max-width: 100%; }
   .line-title { flex: 1 1 140px; }
   .line .meta, .line .result, .line .entry, .header .meta, .header .status { margin-top: 0; }
+  .line .layer { flex: 2 1 320px; }
   .line .entry { flex: 0 1 190px; }
   .draft-actions button { width: auto; margin: 0; }
 }

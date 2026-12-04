@@ -81,6 +81,7 @@ import { formatQuantity } from '@/utils/quantity'
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
+import { ownerAccess } from '@/utils/ownerAccess'
 import { useAuth } from '@/store/auth'
 
 const auth = useAuth()
@@ -183,7 +184,8 @@ function dateText(value) {
 
 onLoad(async () => {
   await auth.bootstrap()
-  if (auth.roles.some(role => ['owner_manager', 'owner_salesperson', 'owner_finance'].includes(role))) {
+  const access = ownerAccess({ roles: auth.roles, capabilities: auth.capabilities })
+  if (access.ownerRole && !(access.salesperson && access.canViewOperations)) {
     uni.redirectTo({ url: '/pages/reports/stock-history' })
     return
   }

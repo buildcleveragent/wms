@@ -38,10 +38,10 @@
       </view>
 
       <view class="btn-row">
-        <button class="btn btn-outline" @click="chooseExcel" :disabled="uploading">
+        <button class="btn btn-outline" @click="chooseExcel" :disabled="uploading || choosing">
           选择 Excel
         </button>
-        <button class="btn" @click="uploadExcel" :disabled="!filePath || !warehouseId || uploading">
+        <button class="btn" @click="uploadExcel" :disabled="!filePath || !warehouseId || uploading || choosing">
           {{ uploading ? '上传中...' : '上传并导入' }}
         </button>
       </view>
@@ -95,12 +95,15 @@
 
 <script setup>
 import { ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { api } from '@/utils/request.js'
 import { chooseExcelFile } from '@/utils/filePicker.js'
 
 const filePath = ref('')
 const fileName = ref('')
+const choosing = ref(false)
+let disposed = false
+let cleanupFile
 const uploading = ref(false)
 const result = ref(null)
 const warehouses = ref([])
@@ -138,19 +141,26 @@ async function loadWarehouses() {
 }
 
 async function chooseExcel() {
+  if (choosing.value || uploading.value) return
+  choosing.value = true
   try {
     const selected = await chooseExcelFile()
     if (!selected) return
+    if (disposed) { selected.cleanup?.(); return }
+    cleanupFile?.()
+    cleanupFile = selected.cleanup
     filePath.value = selected.path
     fileName.value = selected.name
   } catch (error) {
-    filePath.value = ''
-    fileName.value = ''
+    if (disposed) return
     uni.showToast({ title: error?.message || '选择文件失败，请重试', icon: 'none' })
+  } finally {
+    choosing.value = false
   }
 }
 
 async function uploadExcel() {
+  if (uploading.value || choosing.value) return
   if (!warehouseId.value) {
     uni.showToast({ title: '请先选择出库仓库', icon: 'none' })
     return
@@ -166,6 +176,7 @@ async function uploadExcel() {
     result.value = null
 
     const res = await api.importDropShipExcel(filePath.value, warehouseId.value)
+    if (disposed) return
     result.value = res
 
     uni.showToast({
@@ -173,6 +184,7 @@ async function uploadExcel() {
       icon: 'none'
     })
   } catch (e) {
+    if (disposed) return
     const msg =
       e?.data?.detail ||
       e?.message ||
@@ -181,10 +193,15 @@ async function uploadExcel() {
     uni.showToast({ title: msg, icon: 'none' })
   } finally {
     uploading.value = false
+    if (disposed) cleanupFile?.()
   }
 }
 
 onLoad(loadWarehouses)
+onUnload(() => {
+  disposed = true
+  if (!uploading.value) cleanupFile?.()
+})
 </script>
 
 <style scoped>

@@ -1,3 +1,7 @@
+// #ifdef APP-PLUS
+import { chooseWithAndroidDocument } from '../../frontend/shared/androidExcelPicker'
+// #endif
+
 const MAX_EXCEL_SIZE = 5 * 1024 * 1024
 
 export class FilePickerError extends Error {
@@ -57,6 +61,21 @@ function pickerPromise(start) {
   })
 }
 
+// #ifdef APP-PLUS
+export async function chooseAndroidExcelFile() {
+  let file
+  try {
+    file = await chooseWithAndroidDocument('一件代发.xlsx', 'owner-drop-ship', MAX_EXCEL_SIZE)
+    const selected = normalizeExcelFileResponse({ tempFiles: [file] })
+    return { ...selected, cleanup: file.cleanup }
+  } catch (error) {
+    file?.cleanup()
+    if (isPickerCancellation(error)) return null
+    throw error
+  }
+}
+// #endif
+
 export function chooseExcelFile() {
   // #ifdef H5
   return pickerPromise((callbacks) => uni.chooseFile({
@@ -73,6 +92,10 @@ export function chooseExcelFile() {
     extension: ['xlsx'],
     ...callbacks,
   }))
+  // #endif
+
+  // #ifdef APP-PLUS
+  return chooseAndroidExcelFile()
   // #endif
 
   return Promise.reject(new FilePickerError('unsupported_platform', '当前平台不支持选择 Excel 文件'))

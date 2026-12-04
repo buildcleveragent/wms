@@ -38,6 +38,7 @@ describe('报表入口能力控制', () => {
     auth.roles = ['owner_salesperson']
     auth.capabilities = { can_view_owner_operations: true, can_view_owner_inventory: true }
     const wrapper = mount(Reports)
+    expect(wrapper.text()).toContain('入出库履约')
     expect(wrapper.text()).toContain('出入库记录')
     expect(wrapper.text()).toContain('实时库存')
     expect(wrapper.text()).not.toContain('计费总览')

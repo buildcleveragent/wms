@@ -4,8 +4,10 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from rest_framework.test import APIClient
 
 from allapp.accounts.models import UserRoleScope
@@ -15,7 +17,7 @@ from allapp.locations.models import Warehouse
 from allapp.products.models import Brand, Product
 from allapp.tasking import test_counting_closure as fixtures
 from allapp.tasking.counting import create_count_task, release_count_task
-from allapp.tasking.models import CountScopeLock, WmsTask
+from allapp.tasking.models import CountLineExtra, CountScopeLock, WmsTask, WmsTaskLine
 
 
 class CountManagementAPITests(TestCase):
@@ -51,6 +53,15 @@ class CountManagementAPITests(TestCase):
             CountScopeLock.objects.filter(active_task_id=task_id, released_at__isnull=True).exists()
         )
         self.assertEqual(self.api_client().get("/api/pda/count-tasks/?stage=draft").data, [])
+
+    def test_admin_wizard_requires_task_add_permission(self):
+        staff = get_user_model().objects.create_user(username="count-readonly", is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(codename="view_wmstask"))
+        self.client.force_login(staff)
+        url = reverse("admin:tasking_wmstask_count_wizard")
+        self.assertNotContains(self.client.get(reverse("admin:tasking_wmstask_changelist")), url)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, {}).status_code, 403)
 
     def test_posting_stage_includes_failures_but_not_posted_or_unapproved(self):
         ids = []
@@ -179,8 +190,17 @@ class CountManagementAPITests(TestCase):
         self.assertTrue(
             self.api_client().get(f"/api/pda/count-tasks/{task_id}/").data["scope_truncated"]
         )
-        response = self.api_client().post(f"/api/pda/count-tasks/{task_id}/release/")
+        with CaptureQueriesContext(connection) as queries:
+            response = self.api_client().post(f"/api/pda/count-tasks/{task_id}/release/")
         self.assertEqual(response.status_code, 400)
+        line_tables = (WmsTaskLine._meta.db_table, CountLineExtra._meta.db_table)
+        line_writes = [
+            query["sql"]
+            for query in queries
+            if query["sql"].startswith(("INSERT", "UPDATE", "DELETE"))
+            and any(table in query["sql"] for table in line_tables)
+        ]
+        self.assertEqual(line_writes, [])
         task.refresh_from_db()
         self.assertEqual(task.status, "DRAFT")
         self.assertEqual(list(task.lines.values_list("id", flat=True)), old_lines)

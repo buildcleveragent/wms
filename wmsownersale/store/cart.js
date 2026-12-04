@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { normalizeSelectedCustomer } from '@/utils/customer'
 import { createIdempotencyKey } from '@/utils/idempotency'
 import { validateCartQuantity } from '@/utils/quantity'
+import { readPendingOrder, removePendingOrder, savePendingOrder } from '@/utils/pendingOrders'
 import { orderAmount } from '@/utils/orderAmount'
 
 function defaultOrderHeader() {
@@ -58,6 +59,30 @@ export const useCart = defineStore('cart', {
   },
 
   actions: {
+    restorePending(user, owner) {
+      if (this.pending_submission && this.hasContextForUser(user, owner)) return true
+      const snapshot = readPendingOrder(user, owner)
+      if (!snapshot) return false
+      const { order_header, ...rest } = snapshot
+      Object.assign(this.order_header, order_header)
+      Object.assign(this, rest)
+      return true
+    },
+
+    rememberSubmission(pending) {
+      if (this.restorePending(this.user_id, this.owner_id)) {
+        throw new Error('另有提交结果待确认，请先核对原订单')
+      }
+      this.pending_submission = savePendingOrder(this.$state, pending)
+    },
+
+    finishSubmission() {
+      if (this.pending_submission) {
+        removePendingOrder(this.user_id, this.owner_id, this.pending_submission.key)
+        this.pending_submission = null
+      }
+    },
+
     beginOrder({ user_id, owner_id, warehouse }) {
       this.user_id = user_id || null
       this.owner_id = owner_id || null

@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import UserRoleScope
 from allapp.baseinfo.models import Customer, Owner, OwnerWarehouseBinding
@@ -60,7 +60,7 @@ class CashCustomerOrderFlowTests(TestCase):
             batch_control=False,
             expiry_control=False,
         )
-        stock_for_owner_order(self.product, self.warehouse)
+        self.stock = stock_for_owner_order(self.product, self.warehouse)
         self.factory = APIRequestFactory()
         self.order_view = OutboundOrderViewSet.as_view({"post": "create"})
         self.key_number = 0
@@ -145,3 +145,62 @@ class CashCustomerOrderFlowTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         order = OutboundOrder.objects.get(pk=response.data["id"])
         self.assertEqual(order.customer_id, self.named_drop_ship_customer.id)
+
+    def test_new_cash_draft_can_be_completed_and_replayed_without_reserving_stock(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        url = "/api/outbound/orders/"
+        headers = {"HTTP_IDEMPOTENCY_KEY": "cash-draft-0001"}
+        payload = self.order_payload(self.cash_customer, contact="", contact_phone="", ship_to="")
+        draft = client.post(url + "drafts/", payload, format="json", **headers)
+        self.assertEqual(draft.status_code, 201, draft.data)
+        detail = f"{url}{draft.data['id']}/"
+        self.assertEqual(draft.data["submit_status"], "DRAFT")
+        self.assertEqual(client.get(detail).status_code, 200)
+        pending = client.get(
+            url,
+            {"owner_portal": 1, "submit_status": "SUBMITTED", "approval_status": "OWNER_PENDING"},
+        )
+        self.assertEqual(pending.status_code, 200, pending.data)
+        self.assertEqual(pending.data["count"], 0)
+        self.assertEqual(client.post(detail + "submit/", {}, format="json").status_code, 400)
+        conflict = client.post(url, payload, format="json", **headers)
+        self.assertEqual(conflict.status_code, 409, conflict.data)
+        edit = self.order_payload(self.cash_customer, expected_updated_at=draft.data["updated_at"])
+        saved = client.put(detail, edit, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        submit = {"expected_updated_at": saved.data["updated_at"]}
+        for _ in range(2):
+            response = client.post(
+                detail + "submit/", submit, format="json", HTTP_IDEMPOTENCY_KEY="cash-submit-0001"
+            )
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["submit_status"], "SUBMITTED")
+        replay = client.post(url + "drafts/", payload, format="json", **headers)
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(replay.data["id"], draft.data["id"])
+        self.assertEqual(OutboundOrder.objects.count(), 1)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.allocated_qty, 0)
+
+    def test_problem_draft_checks_units_quantity_and_current_stock_before_submission(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        url = "/api/outbound/orders/drafts/"
+        headers = {"HTTP_IDEMPOTENCY_KEY": "problem-draft-0001"}
+        payload = self.order_payload(self.cash_customer)
+        item = payload["items"][0]
+        for invalid in ({"qty": "0"}, {"unit_unverified": True}, {"base_uom_id": 9999999}):
+            with self.subTest(invalid=invalid):
+                invalid_payload = {**payload, "items": [{**item, **invalid}]}
+                response = client.post(url, invalid_payload, format="json", **headers)
+                self.assertEqual(response.status_code, 400, response.data)
+        item.update(qty="1001", price="0.50")
+        response = client.post(url, payload, format="json", **headers)
+        self.assertEqual(response.status_code, 201, response.data)
+        detail = f"/api/outbound/orders/{response.data['id']}/"
+        response = client.post(detail + "submit/", {}, format="json")
+        self.assertIn(response.status_code, (400, 409), response.data)
+        self.assertEqual(OutboundOrder.objects.get().submit_status, "DRAFT")
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.allocated_qty, 0)

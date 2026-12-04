@@ -82,17 +82,16 @@
       <view class="button-row">
         <button class="secondary-button" :disabled="submitting || !!cart.pending_submission" @click="backToProducts">继续选品</button>
         <button
-          v-if="cart.editing_order_id"
           class="secondary-button"
           :disabled="submitting || !cart.items.length || !!cart.pending_submission"
           :loading="submitting"
-          @click="saveDraft(false)"
+          @click="cart.editing_order_id ? saveDraft(false) : submitOrder(true)"
         >保存草稿</button>
         <button
           class="primary-button"
           :disabled="!canSubmit"
           :loading="submitting"
-          @click="submitOrder"
+          @click="submitOrder()"
         >{{ submitting ? '提交中' : (cart.pending_submission ? '重试确认提交结果' : cart.editing_order_id ? '保存并重新提交' : '提交订单') }}</button>
       </view>
     </view>
@@ -110,6 +109,7 @@ import { isCashCustomer as isCashCustomerRecord } from '@/utils/customer'
 import { enforceMinimumPrice, initializePriceGuard, isPriceAllowed } from '@/utils/pricing'
 import { formatQuantity, validateCartQuantity } from '@/utils/quantity'
 import { amountSummaryLabel, lineAmount } from '@/utils/orderAmount'
+import { createIdempotencyKey } from '@/utils/idempotency'
 import { api } from '@/utils/request'
 
 const cart = useCart()
@@ -248,6 +248,15 @@ function buildPayload({ includeVersion = false } = {}) {
   return payload
 }
 
+function confirmCartSession() {
+  auth.ensureAuth()
+  if (cart.hasContextForUser(auth.user?.id, auth.user?.owner_id)) return true
+  cart.resetOrder()
+  denied.value = true
+  checkError.value = '账号已切换，请重新开单'
+  return false
+}
+
 function validateOrder({draft = false} = {}) {
   if (!cart.warehouse_id) {
     uni.showToast({ title: '请先选择出库仓库', icon: 'none' })
@@ -261,6 +270,10 @@ function validateOrder({draft = false} = {}) {
     uni.showToast({ title: '请先添加商品', icon: 'none' })
     return false
   }
+  if (draft && cart.items.some(item => !validateCartQuantity(quantityDraft(item)).valid)) {
+    uni.showToast({ title: '请填写有效的商品数量', icon: 'none' })
+    return false
+  }
   if (!draft && !validateAllQuantities()) {
     uni.showToast({ title: '存在数量不正确的商品，请修正后再提交', icon: 'none' })
     return false
@@ -269,6 +282,7 @@ function validateOrder({draft = false} = {}) {
     uni.showToast({ title: '存在价格低于系统最低价的商品，请修正后再提交', icon: 'none' })
     return false
   }
+  if (draft) return true
   if (isCashCustomer.value) {
     if (!String(form.contact || '').trim()) {
       uni.showToast({ title: '请填写收件人', icon: 'none' })
@@ -306,6 +320,7 @@ async function saveDraft(resubmit = false) {
   const actor = identity(), tag = generation
   try {
     if (resubmit && !await checkCurrent()) return false
+    if (!confirmCartSession()) return false
     const updated = await api.updateOutboundOrder(
       cart.editing_order_id,
       buildPayload({ includeVersion: true }),
@@ -331,15 +346,18 @@ async function saveDraft(resubmit = false) {
       return true
     }
 
-    cart.pending_submission = {
+    if (!confirmCartSession()) return false
+    cart.rememberSubmission({
       kind: 'resubmit', orderId: cart.editing_order_id,
-      payload: JSON.parse(JSON.stringify(buildPayload({includeVersion: true}))),
+      payload: buildPayload({includeVersion: true}),
       key: cart.ensureIdempotencyKey(),
-    }
+    })
     const pending = cart.pending_submission
     const result = await api.submitOutboundOrder(pending.orderId, pending.payload, pending.key)
     if (!alive || !active || actor !== identity() || tag !== generation) return false
+    if (String(result?.id) !== String(pending.orderId)) throw new Error('订单回执不完整，请重试确认')
     const orderId = cart.editing_order_id
+    cart.finishSubmission()
     cart.resetOrder()
     uni.showToast({ title: '已重新提交', icon: 'none' })
     setTimeout(() => {
@@ -350,7 +368,7 @@ async function saveDraft(resubmit = false) {
     if (!alive || !active || actor !== identity() || tag !== generation) return false
     const data = error?.data || {}
     const status = Number(error?.statusCode || error?.code)
-    if (status >= 400 && status < 500) cart.pending_submission = null
+    if ([400, 401, 403, 404, 409, 422].includes(status)) cart.finishSubmission()
     if ([401,403].includes(status)) { cart.resetOrder(); denied.value = true; checkError.value = '下单权限已失效'; return false }
     if (data.validation) { applyValidation(data.validation); checkError.value = data.detail; return false }
     if (
@@ -368,31 +386,45 @@ async function saveDraft(resubmit = false) {
   }
 }
 
-async function submitOrder() {
+async function submitOrder(draft = false) {
   if (submitting.value) return
   if (cart.editing_order_id && !cart.pending_submission) return saveDraft(true)
-  if (!cart.pending_submission && !validateOrder()) return
+  if (!cart.pending_submission && !validateOrder({draft})) return
 
   submitting.value = true
   const actor = identity(), tag = generation
   try {
+    if (!cart.pending_submission && !draft && !await checkCurrent()) return
+    if (!confirmCartSession()) return
     if (!cart.pending_submission) {
-      if (!await checkCurrent()) return
-      cart.pending_submission = { payload: JSON.parse(JSON.stringify(buildPayload())), key: cart.ensureIdempotencyKey() }
+      cart.rememberSubmission({
+        kind: draft ? 'draft' : 'create', payload: buildPayload(),
+        key: draft ? createIdempotencyKey() : cart.ensureIdempotencyKey(),
+      })
     }
     const pending = cart.pending_submission
-    const response = pending.kind === 'resubmit'
-      ? await api.submitOutboundOrder(pending.orderId, pending.payload, pending.key)
-      : await api.createOutboundOrder(pending.payload, pending.key)
+    let response
+    if (pending.kind === 'resubmit') {
+      response = await api.submitOutboundOrder(pending.orderId, pending.payload, pending.key)
+    } else if (pending.kind === 'draft') {
+      response = await api.createOutboundDraft(pending.payload, pending.key)
+    } else {
+      response = await api.createOutboundOrder(pending.payload, pending.key)
+    }
     if (!alive || !active || actor !== identity() || tag !== generation) return
-    uni.showToast({ title: `已创建：${response?.order_no || response?.id}`, icon: 'none' })
+    if (!response?.id || (pending.kind === 'resubmit' && String(response.id) !== String(pending.orderId))) {
+      throw new Error('订单回执不完整，请重试确认')
+    }
+    cart.finishSubmission()
+    const messages = { draft: '草稿已保存', resubmit: '已重新提交' }
+    uni.showToast({ title: messages[pending.kind] || `已创建：${response.order_no || response.id}`, icon: 'none' })
     cart.resetOrder()
     uni.redirectTo({ url: `/pages/orders/detail?id=${response.id}` })
   } catch (error) {
     if (!alive || !active || actor !== identity() || tag !== generation) return
     const data = error?.data || {}
     const status = Number(error?.statusCode || error?.code)
-    if (status >= 400 && status < 500) cart.pending_submission = null
+    if ([400, 401, 403, 404, 409, 422].includes(status)) cart.finishSubmission()
     if ([401,403].includes(status)) { cart.resetOrder(); denied.value = true; checkError.value = '下单权限已失效'; return }
     if (data.validation) { applyValidation(data.validation); checkError.value = data.detail; return }
     if (Number(error?.statusCode || error?.code) === 409) {
@@ -442,6 +474,14 @@ onMounted(() => {
 onLoad(() => {
   auth.ensureAuth()
   if (auth.isOwnerFinance) return
+  try {
+    cart.restorePending(auth.user?.id, auth.user?.owner_id)
+  } catch (error) {
+    denied.value = true
+    uni.showToast({ title: error.message, icon: 'none' })
+    uni.redirectTo({ url: '/pages/orders/index' })
+    return
+  }
   if (!cart.hasContextForUser(auth.user?.id, auth.user?.owner_id)) {
     cart.resetOrder()
     uni.redirectTo({ url: '/pages/warehouses/select' })

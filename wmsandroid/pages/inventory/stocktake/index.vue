@@ -1,5 +1,6 @@
 <template>
   <view class="page">
+    <view v-if="submissionResult" class="card submission-result">{{ submissionResult }}</view>
     <view class="tabs">
       <button :class="['tab', { active: mode === 'work' }]" @click="setMode('work')">盘点任务</button>
       <button :class="['tab', { active: mode === 'review' }]" @click="setMode('review')">待审核</button>
@@ -10,7 +11,7 @@
       <view v-for="task in rows" :key="task.id" class="card" @click="openTask(task)">
         <view class="title-row">
           <text class="task-no">{{ task.task_no }}</text>
-          <text class="status">{{ statusText(task) }}</text>
+          <text class="status">{{ countStatus(task) }}</text>
         </view>
         <view class="meta">{{ task.owner_name }} · {{ task.warehouse_name }}</view>
         <view class="meta">第 {{ task.round_no || 1 }} 轮 · {{ task.blind ? '盲盘' : '明盘' }}</view>
@@ -24,6 +25,9 @@ import { ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 
+import { countStatus, countSubmitMessages } from '../../../../frontend/shared/counting/lines'
+
+const submissionResult = ref('')
 const rows = ref<any[]>([])
 const loading = ref(false)
 const mode = ref<'work' | 'review'>('work')
@@ -38,6 +42,7 @@ async function load() {
       ? list.filter((item: any) => item.review_status === 'PENDING')
       : list.filter((item: any) => ['RELEASED', 'IN_PROGRESS'].includes(item.status))
   } catch (error) {
+    rows.value = []
     console.error(error)
     uni.showToast({ title: '加载盘点任务失败', icon: 'none' })
   } finally {
@@ -54,12 +59,8 @@ function openTask(task: any) {
   uni.navigateTo({ url: `/pages/inventory/stocktake/detail?task_id=${task.id}` })
 }
 
-function statusText(task: any) {
-  if (task.review_status === 'PENDING') return '待审核'
-  return task.status === 'IN_PROGRESS' ? '盘点中' : '待认领'
-}
-
 onLoad((query: any) => {
+  submissionResult.value = countSubmitMessages[query?.submitted] || ''
   if (query?.mode === 'review') mode.value = 'review'
 })
 onShow(load)

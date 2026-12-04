@@ -13,6 +13,7 @@
 <script setup>
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import { useCart } from '@/store/cart'
 import { useAuth } from '@/store/auth'
 
 const auth = useAuth()
@@ -25,6 +26,16 @@ async function start() {
   const result = await auth.bootstrap()
   checking.value = false
   if (result.status === 'authenticated') {
+    try {
+      if (useCart().restorePending(auth.user?.id, auth.user?.owner_id)) {
+        uni.redirectTo({ url: '/pages/orders/cart' })
+        return
+      }
+    } catch (error) {
+      uni.showToast({ title: error.message, icon: 'none' })
+      uni.redirectTo({ url: '/pages/orders/index' })
+      return
+    }
     uni.switchTab({ url: '/pages/home/index' })
   } else if (result.status === 'offline') {
     offline.value = true
