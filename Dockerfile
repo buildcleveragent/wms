@@ -19,7 +19,7 @@ FROM base AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/opt/venv/bin:$PATH"
 RUN apt-get install -y --no-install-recommends \
-    libmariadb3 libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b \
+    libmariadb3 libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libharfbuzz-subset0 \
     libjpeg62-turbo libopenjp2-7 libffi8 fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && python -m venv /opt/venv \
