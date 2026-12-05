@@ -142,6 +142,8 @@ describe('count acceptance boundaries and session recovery', () => {
     expect(s.api.submitCountTask).not.toHaveBeenCalled()
     finishSave({ qty_counted: '4.0000' })
     await saving
+    expect(line._qty).toBe('4')
+    expect(line.qty_counted).toBe('4.0000')
     expect(s.canSubmit.value).toBe(true)
     await s.submit()
     expect(s.api.submitCountTask).toHaveBeenCalledOnce()

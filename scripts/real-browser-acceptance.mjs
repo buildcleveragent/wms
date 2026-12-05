@@ -99,14 +99,20 @@ try {
   await page.locator('#id_password').fill('browser-test-password')
   await page.locator('input[type=submit]').click()
   await expect(page).toHaveURL(`${config.backend}/admin/tasking/wmstask/`)
-  await page.screenshot({ path: path.join(config.artifacts, 'admin.png'), fullPage: true })
+  await expect(page.locator('#changelist')).toBeVisible()
+  await page.screenshot({ path: path.join(config.artifacts, 'admin.png') })
   results.push({ app: 'admin', status: 'PASS', scope: 'real session login' })
 } catch (error) {
-  if (activePage && !activePage.isClosed()) {
-    await activePage.screenshot({ path: path.join(config.artifacts, 'failure.png'), fullPage: true })
-    await fs.writeFile(path.join(config.artifacts, 'failure.html'), await activePage.content())
+  diagnostics.push(String(error.message))
+  try {
+    await fs.writeFile(path.join(config.artifacts, 'diagnostics.json'), JSON.stringify(diagnostics))
+    if (activePage && !activePage.isClosed()) {
+      await fs.writeFile(path.join(config.artifacts, 'failure.html'), await activePage.content())
+      await activePage.screenshot({ path: path.join(config.artifacts, 'failure.png'), timeout: 5000 })
+    }
+  } catch (captureError) {
+    console.error('Could not capture failure diagnostics', captureError.message)
   }
-  await fs.writeFile(path.join(config.artifacts, 'diagnostics.json'), JSON.stringify(diagnostics))
   throw error
 } finally {
   await fs.writeFile(path.join(config.artifacts, 'results.json'), JSON.stringify(results, null, 2))

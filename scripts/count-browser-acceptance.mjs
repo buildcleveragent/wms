@@ -250,6 +250,8 @@ async function checkLayerRecording(page) {
     dropRecord = true
     await button(first, '保存').click()
     await expect(page.locator('.error')).toBeVisible()
+    expect(records.at(-1)).toMatchObject({ qty_counted: '4', status: 200 })
+    expect(dropRecord).toBe(false)
     await first.locator('input').fill('5')
     await expect(submitButton).toHaveAttribute('disabled')
     await button(first, '保存').click()

@@ -152,4 +152,5 @@ onUnload(session.dispose)
   .line .entry { flex: 0 1 190px; }
   .draft-actions button { width: auto; margin: 0; }
 }
+.entry input { min-height: 76rpx; box-sizing: border-box; }
 </style>

@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { countError, countStatus, hasUnsavedCounts, validCountQuantity } from './lines'
+import { countError, countStatus, hasUnsavedCounts, sameCountQuantity, validCountQuantity } from './lines'
 
 // Keep responses scoped to the current account and visible page, including writes.
 export function useCountSession({ api, auth, confirm = async () => true }) {
@@ -105,8 +105,10 @@ export function useCountSession({ api, auth, confirm = async () => true }) {
     }
     const result = await act('record', line._pendingRecord, null, saved => {
       line.qty_counted = saved.qty_counted
-      // A late acknowledgement cannot replace an edit made after this request.
-      if (String(line._qty) === quantity) line._qty = saved.qty_counted
+      // Keep an equivalent draft intact when the API adds decimal padding.
+      if (String(line._qty) === quantity && !sameCountQuantity(quantity, saved.qty_counted)) {
+        line._qty = saved.qty_counted
+      }
       line.count_status = 'COUNTED'
       if (line.qty_diff !== undefined) line.qty_diff = saved.qty_diff
       line._pendingRecord = null

@@ -102,6 +102,7 @@ onUnload(session.dispose)
 .meta { color: #64748b; font-size: 24rpx; margin-top: 8rpx; }
 .scan, .entry, .footer { display: flex; gap: 14rpx; align-items: center; }
 .scan input, .entry input, .footer input { flex: 1; border: 1rpx solid #cbd5e1; border-radius: 10rpx; padding: 16rpx; }
+.entry input { min-height: 76rpx; box-sizing: border-box; }
 .result { margin-top: 10rpx; color: #dc2626; }
 .result.done { color: #059669; }
 .footer { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; padding: 18rpx 24rpx; box-shadow: 0 -2rpx 12rpx rgba(15,23,42,.12); }
