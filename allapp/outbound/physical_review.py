@@ -10,6 +10,7 @@ from rest_framework.pagination import PageNumberPagination
 from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
 from allapp.tasking.models import TaskScanLog, WmsTask
+from allapp.tasking.pick_inventory import pick_quantity_text
 
 from .authz import can_self_review_assisted_task
 
@@ -315,7 +316,7 @@ def review_line_details(task, content):
             "order_line_id": origin.pk if origin else None,
             "order_line_no": origin.line_no if origin else None,
             "order_qty": str(origin.base_qty) if origin else None,
-            "qty_difference": format(line.qty_done - line.qty_plan, ".3f"),
+            "qty_difference": pick_quantity_text(line.qty_done - line.qty_plan),
             "finished_at": line.finished_at,
             "picking_details": details,
         }
@@ -348,7 +349,7 @@ def review_quantity_totals(content, details):
         {
             **group,
             "order_qty": str(group["order_qty"]),
-            **{key: format(group[key], ".3f") for key in ("qty_plan", "qty_done")},
+            **{key: pick_quantity_text(group[key]) for key in ("qty_plan", "qty_done")},
         }
         for group in totals.values()
     ]

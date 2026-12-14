@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from allapp.inventory.tracking_input import TRACKING_SETTINGS, ProductSwitch, TrackingInput
 from allapp.products.gs1 import (
     Gs1LookupError,
     get_or_fetch_lookup,
@@ -126,7 +127,8 @@ class LookupInputSerializer(serializers.Serializer):
     barcode = serializers.CharField(max_length=32, trim_whitespace=True)
 
 
-class QuickCreateInputSerializer(serializers.Serializer):
+class QuickCreateInputSerializer(TrackingInput):
+    tracking_fields = TrackingInput.tracking_fields + TRACKING_SETTINGS
     owner_id = serializers.IntegerField(min_value=1)
     lookup_id = serializers.UUIDField()
     category_id = serializers.IntegerField(min_value=1)
@@ -134,9 +136,9 @@ class QuickCreateInputSerializer(serializers.Serializer):
     quantity = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal("0.0001")
     )
-    batch_control = serializers.BooleanField(default=True)
+    batch_control = ProductSwitch(required=False)
     lot_no = serializers.CharField(max_length=50, allow_blank=True, required=False, default="")
-    expiry_control = serializers.BooleanField(default=True)
+    expiry_control = ProductSwitch(required=False)
     expiry_basis = serializers.ChoiceField(
         choices=("MFG", "INBOUND"), required=False, allow_null=True
     )
@@ -148,18 +150,27 @@ class QuickCreateInputSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         attrs["lot_no"] = (attrs.get("lot_no") or "").strip().upper()
-        if attrs["batch_control"] and not attrs["lot_no"]:
-            raise serializers.ValidationError({"lot_no": "启用批次管理时必须填写本次批号。"})
-        if not attrs["batch_control"]:
-            attrs["lot_no"] = ""
+        attrs.setdefault("batch_control", bool(attrs["lot_no"]))
+        attrs.setdefault(
+            "expiry_control",
+            bool(
+                attrs.get("shelf_life_days")
+                or attrs.get("inbound_valid_days")
+                or attrs.get("expiry_warning_days")
+            ),
+        )
+        if (
+            attrs.get("mfg_date")
+            and attrs.get("exp_date")
+            and attrs["exp_date"] < attrs["mfg_date"]
+        ):
+            raise serializers.ValidationError({"exp_date": "到期日期不得早于生产日期。"})
         if not attrs["expiry_control"]:
             for field in (
                 "expiry_basis",
                 "shelf_life_days",
                 "inbound_valid_days",
                 "expiry_warning_days",
-                "mfg_date",
-                "exp_date",
             ):
                 attrs[field] = None
             return attrs
@@ -181,12 +192,6 @@ class QuickCreateInputSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"inbound_valid_days": "请输入入库有效天数。"})
             attrs["shelf_life_days"] = None
             limit = attrs["inbound_valid_days"]
-        if (
-            attrs.get("mfg_date")
-            and attrs.get("exp_date")
-            and attrs["exp_date"] < attrs["mfg_date"]
-        ):
-            raise serializers.ValidationError({"exp_date": "到期日期不得早于生产日期。"})
         warning = attrs.get("expiry_warning_days")
         if warning is not None and warning >= limit:
             raise serializers.ValidationError(
@@ -321,7 +326,7 @@ class Gs1OptionsApi(APIView):
             owner_id = int(request.query_params.get("owner_id") or 0)
         except (TypeError, ValueError) as exc:
             raise ValidationError({"owner_id": "请输入有效货主。"}) from exc
-        require_quick_create_owner(request.user, owner_id)
+        owner = require_quick_create_owner(request.user, owner_id)
         search = (request.query_params.get("search") or "").strip()
         categories = ProductCategory.objects.filter(
             is_active=True, is_deleted=False
@@ -344,7 +349,13 @@ class Gs1OptionsApi(APIView):
             }
             for row in uoms.order_by("code")[:100]
         ]
-        return Response({"categories": category_data, "uoms": uom_data})
+        return Response(
+            {
+                "categories": category_data,
+                "uoms": uom_data,
+                "require_batch_traceability": owner.require_batch_traceability,
+            }
+        )
 
 
 class Gs1QuickCreateApi(APIView):

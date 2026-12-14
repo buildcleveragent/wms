@@ -142,6 +142,16 @@ def assurance_details(access, section, start, end, params):
                         "pricing_reason": "原因",
                         "amount": "金额",
                         "source_note": "来源说明",
+                        "owner_id": "货主编号",
+                        "warehouse_id": "仓库编号",
+                        "event_ids": "计费事件编号",
+                        "accrual_ids": "有效应计编号",
+                        "metric_ids": "日指标编号",
+                        "metric_values": "当前日指标值",
+                        "event_quantities": "事件数量",
+                        "accrual_quantities": "应计数量",
+                        "accrual_amounts": "应计金额",
+                        "problems": "差异代码",
                     }
                     results = [
                         {

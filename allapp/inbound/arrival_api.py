@@ -19,12 +19,14 @@ from rest_framework.response import Response
 
 from allapp.baseinfo.models import Supplier
 from allapp.baseinfo.owner_warehouse_access import owner_warehouse_queryset
+from allapp.inventory.models import PostingJournal
+from allapp.inventory.tracking_input import TrackingInput
 from allapp.locations.models import Location
 from allapp.products.models import Product
 
 from . import arrival_services as svc
 from .arrival_models import ArrivalPhoto
-from .arrival_posting import post_batch
+from .arrival_posting import COUNT_HOLD_MESSAGES, post_batch
 from .models import InboundOrder, InboundReceiptLine
 from .views import InboundOrderViewSet
 
@@ -77,7 +79,7 @@ class OrderInput(CommandInput):
         )
 
 
-class ReceiptLineInput(serializers.Serializer):
+class ReceiptLineInput(TrackingInput):
     id = serializers.IntegerField(min_value=1, required=False)
     order_line_id = serializers.IntegerField(min_value=1)
     location_id = serializers.IntegerField(min_value=1)
@@ -186,6 +188,7 @@ def brief(user, order, scope=None):
 
 def payload(user, order):
     result = brief(user, order)
+    result["require_batch_traceability"] = order.owner.require_batch_traceability
     result.update(
         {
             name: getattr(order, name) or ""
@@ -246,7 +249,7 @@ def payload(user, order):
                 "unit": row.product.base_uom.name,
                 "base_unit": row.base_uom,
                 "batch_control": row.product.batch_control,
-                "expiry_control": row.product.expiry_control,
+                "expiry_control": row.product.requires_expiry_dates,
                 "serial_control": row.product.serial_control,
                 "base_qty": str(row.base_qty),
                 "base_price": str(row.base_price),
@@ -268,6 +271,17 @@ def payload(user, order):
     manager = "warehouse_manager" in role and user.has_perm("inbound.manage_arrival")
     reviewer = manager and user.has_perm("tasking.taskconfirm_as_wh_manager")
     operator = "warehouse_operator" in role and user.has_perm("tasking.claim_task_as_wh_operator")
+    # Only expose the known count holds, never internal journal messages.
+    count_holds = {
+        task_id: message
+        for task_id, message in PostingJournal.objects.filter(
+            src_model="WmsTask",
+            src_id__in=[r.putaway_task_id or r.task_id for r in receipts if r.posting_error],
+            tx_type="POST",
+            status="FAILED",
+        ).values_list("src_id", "message")
+        if message in COUNT_HOLD_MESSAGES.values()
+    }
     result["batches"] = []
     for receipt in receipts:
         assigned = [a.assignee_id for a in receipt.task.assignments.all() if not a.finished_at]
@@ -349,6 +363,9 @@ def payload(user, order):
                 "task_id": receipt.task_id,
                 "putaway_task_id": receipt.putaway_task_id,
                 "posting_error": receipt.posting_error,
+                "posting_hold_reason": count_holds.get(
+                    receipt.putaway_task_id or receipt.task_id, ""
+                ),
                 "submitted_at": stamp(receipt.submitted_at),
                 "approved_at": stamp(receipt.approved_at),
                 "posted_at": stamp(receipt.posted_at),

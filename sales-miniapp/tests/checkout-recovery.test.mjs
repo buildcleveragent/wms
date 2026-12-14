@@ -22,6 +22,42 @@ function setup() {
 const prepare = async () => ({ lines: [{ product_id: 123, qty: '2' }], contact: 'synthetic' })
 const noCart = async () => { throw new Error('cart already empty') }
 
+test('result page can read only the matching single-order receipt after checkout cleanup', async () => {
+  const storage = setup()
+  const summary = { id: 77, order_no: 'SO-77', payable_amount: '9.50', delivery_method_name: '自提' }
+  globalThis.orders = {
+    create: async () => ({ ...summary, total_amount: '12.00', contact: 'synthetic', payment_status: 'UNPAID' }),
+  }
+  const client = await load()
+  const receipt = await client.submitCheckout(prepare)
+  client.finishCheckout(receipt)
+  assert.equal(client.pendingCheckout(), null)
+  assert.deepEqual(client.checkoutSummary('77'), summary)
+  assert.equal(client.checkoutSummary(78), null)
+  assert.deepEqual(Object.keys(storage).sort(), ['sales_user', 'token'])
+  storage.sales_user = { id: 2 }
+  assert.equal(client.checkoutSummary(77), null)
+  storage.sales_user = { id: 1 }
+  globalThis.base = 'https://other.example.test'
+  assert.equal(client.checkoutSummary(77), null)
+  globalThis.base = 'https://mall.example.test'
+  storage.token = ''
+  assert.equal(client.checkoutSummary(77), null)
+})
+
+test('result amounts preserve a genuine zero and leave an unknown amount unconfirmed', async () => {
+  setup()
+  globalThis.orders = { create: async () => ({ id: 78, payable_amount: 0, total_amount: '12.00' }) }
+  const client = await load()
+  await client.submitCheckout(prepare)
+  assert.equal(client.orderAmount(client.checkoutSummary('78')), 0)
+  assert.equal(client.orderAmount({ payable_amount: '0.00', total_amount: '12.00' }), '0.00')
+  assert.equal(client.orderAmount({ total_amount: '9.50' }), '9.50')
+  for (const value of [undefined, null, '', ' ', 'invalid', NaN, Infinity, false, -1]) {
+    assert.equal(client.orderAmount({ payable_amount: value }), null)
+  }
+})
+
 test('lost response and app restart use the original key and snapshot before cart validation', async () => {
   const storage = setup()
   const calls = []
@@ -45,6 +81,7 @@ test('lost response and app restart use the original key and snapshot before car
   const recovered = await client.submitCheckout(noCart)
   assert.deepEqual(calls[0], calls[1])
   assert.equal(recovered.order.orders.length, 2)
+  assert.equal(client.checkoutSummary(77), null)
   assert.equal(recovered.recovering, true)
   assert.equal(client.pendingCheckout().payload, undefined)
   assert.equal((await client.submitCheckout(noCart)).order.payment_status, 'PAID')

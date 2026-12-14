@@ -3,7 +3,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from allapp.core.data_accuracy import reconcile_data_accuracy
+from allapp.core.data_accuracy import ReconciliationScopeError, reconcile_data_accuracy
 
 
 def _render_section_lines(title, section):
@@ -23,6 +23,11 @@ def _render_section_lines(title, section):
         for sample in check["samples"]:
             detail = ", ".join(f"{key}={value}" for key, value in sample.items())
             lines.append(f"    - {detail}")
+    for warning in section.get("warnings", []):
+        lines.append(f"  [WARN] {warning['name']} count={warning['count']} (non-blocking)")
+        for sample in warning["samples"]:
+            detail = ", ".join(f"{key}={value}" for key, value in sample.items())
+            lines.append(f"    - {detail}")
     return lines
 
 
@@ -32,12 +37,24 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--owner", type=int, help="Optional owner_id scope.")
         parser.add_argument("--warehouse", type=int, help="Optional warehouse_id scope.")
-        parser.add_argument("--date", type=str, help="Optional service date (YYYY-MM-DD) for billing checks.")
-        parser.add_argument("--period", type=int, help="Optional BillingPeriod id for billing checks.")
-        parser.add_argument("--limit", type=int, default=20, help="Max sample rows per failed check.")
-        parser.add_argument("--inventory-only", action="store_true", help="Run inventory checks only.")
+        parser.add_argument(
+            "--date", type=str, help="Optional service date (YYYY-MM-DD) for billing checks."
+        )
+        parser.add_argument(
+            "--period",
+            type=int,
+            help="Use the billing period's owner and warehouse. Explicit scopes must agree.",
+        )
+        parser.add_argument(
+            "--limit", type=int, default=20, help="Max sample rows per failed check."
+        )
+        parser.add_argument(
+            "--inventory-only", action="store_true", help="Run inventory checks only."
+        )
         parser.add_argument("--billing-only", action="store_true", help="Run billing checks only.")
-        parser.add_argument("--json", action="store_true", dest="as_json", help="Render JSON output.")
+        parser.add_argument(
+            "--json", action="store_true", dest="as_json", help="Render JSON output."
+        )
         parser.add_argument(
             "--fail-on-issues",
             action="store_true",
@@ -57,15 +74,18 @@ class Command(BaseCommand):
 
         include_inventory = not options["billing_only"]
         include_billing = not options["inventory_only"]
-        summary = reconcile_data_accuracy(
-            owner_id=options.get("owner"),
-            warehouse_id=options.get("warehouse"),
-            service_date=service_date,
-            period_id=options.get("period"),
-            include_inventory=include_inventory,
-            include_billing=include_billing,
-            limit=options["limit"],
-        )
+        try:
+            summary = reconcile_data_accuracy(
+                owner_id=options.get("owner"),
+                warehouse_id=options.get("warehouse"),
+                service_date=service_date,
+                period_id=options.get("period"),
+                include_inventory=include_inventory,
+                include_billing=include_billing,
+                limit=options["limit"],
+            )
+        except ReconciliationScopeError as exc:
+            raise CommandError(str(exc)) from exc
 
         if options["as_json"]:
             self.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2))

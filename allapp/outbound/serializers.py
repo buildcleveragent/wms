@@ -812,6 +812,8 @@ class OutboundOrderLineReadSerializer(serializers.ModelSerializer):
     def get_amount(self, obj):
         if not obj.is_priced:
             return Decimal("0.00")
+        if obj.order.pricing_status == PricingStatus.CONFIRMED:
+            return obj.final_line_amount
         try:
             return line_amount(obj.base_qty, obj.base_price)
         except Exception:
@@ -1032,7 +1034,9 @@ class OutboundOrderReadSerializer(serializers.ModelSerializer):
         if cache is None:
             cache = self._pricing_summaries = {}
         if obj.pk not in cache:
-            cache[obj.pk] = pricing_summary(obj.lines.all())
+            cache[obj.pk] = pricing_summary(
+                obj.lines.all(), confirmed=obj.pricing_status == PricingStatus.CONFIRMED
+            )
         return cache[obj.pk]
 
     def get_amount_status(self, obj):

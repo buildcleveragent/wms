@@ -24,10 +24,7 @@ def _render_failed_check_line(title, section):
     failed = _failed_checks(section)
     if not failed:
         return f"{title}: PASS"
-    details = ", ".join(
-        f"{item['name']}({item['issue_count']})"
-        for item in failed
-    )
+    details = ", ".join(f"{item['name']}({item['issue_count']})" for item in failed)
     return f"{title}: {details}"
 
 
@@ -40,7 +37,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--owner", type=int, help="Optional owner_id scope.")
         parser.add_argument("--warehouse", type=int, help="Optional warehouse_id scope.")
-        parser.add_argument("--limit", type=int, default=20, help="Max sample rows per failed check.")
+        parser.add_argument(
+            "--limit", type=int, default=20, help="Max sample rows per failed check."
+        )
         parser.add_argument(
             "--apply-safe-fixes",
             action="store_true",
@@ -50,7 +49,9 @@ class Command(BaseCommand):
                 "(owner scope only), and recalculate Bill header totals from BillLine."
             ),
         )
-        parser.add_argument("--json", action="store_true", dest="as_json", help="Render JSON output.")
+        parser.add_argument(
+            "--json", action="store_true", dest="as_json", help="Render JSON output."
+        )
         parser.add_argument(
             "--output",
             type=str,
@@ -120,7 +121,8 @@ class Command(BaseCommand):
                         (
                             "  InventoryDetail.available_qty "
                             f"processed={fixes['inventory_details']['processed']} "
-                            f"updated={fixes['inventory_details']['updated']}"
+                            f"updated={fixes['inventory_details']['updated']} "
+                            f"frozen={fixes['inventory_details']['frozen']}"
                         ),
                         (
                             "  InventorySummary "

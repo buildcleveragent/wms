@@ -30,6 +30,11 @@ from allapp.inventory.models import (
 from allapp.inventory.operation_time import inventory_now, inventory_operation
 from allapp.inventory.services import _refresh_summaries
 from allapp.locations.models import Warehouse
+from allapp.tasking.counting import (
+    CountScopeFrozen,
+    CountStockKey,
+    assert_inventory_scopes_not_count_locked,
+)
 
 from .return_models import ReturnEvent, ReturnLine, ReturnOrder
 
@@ -204,6 +209,12 @@ def _line_values(detail, item):
     }
 
 
+def _validate_serial_return(detail, available, damaged, new_damage):
+    if detail.product_serial_control or detail.product.serial_control:
+        if sorted((available, damaged, new_damage)) != [0, 0, 1]:
+            raise ValidationError("单个序列号只能按一种库存状态整件退货。")
+
+
 def validate_lines(user, data):
     ids = [row["inventory_id"] for row in data["lines"]]
     if len(set(ids)) != len(ids):
@@ -219,8 +230,7 @@ def validate_lines(user, data):
         a, d, n = (item[key] for key in ("available_qty", "damaged_qty", "new_damage_qty"))
         if a + d + n <= 0:
             raise ValidationError("每行退货数量必须大于零。")
-        if detail.product_serial_control and a + d + n != 1:
-            raise ValidationError("序列号商品每行只能退一件。")
+        _validate_serial_return(detail, a, d, n)
         if a + n > detail.available_qty or d > detail.damaged_qty:
             raise ValidationError("可退库存不足：正常及现场破损合计不能超过可用库存。")
         row = _line_values(detail, item)
@@ -387,7 +397,6 @@ def post_return(user, order_id, data, *, reverse=False):
                 .filter(pk__in=[line.inventory_id for line in lines])
                 .order_by("id")
             }
-            now = inventory_now()
             for line in lines:
                 detail = details.get(line.inventory_id)
                 if (
@@ -397,7 +406,14 @@ def post_return(user, order_id, data, *, reverse=False):
                     or detail.product.base_uom.code != line.base_unit
                 ):
                     raise ReturnConflict("原库存维度已失效或变化，请核对后重试。")
+            assert_inventory_scopes_not_count_locked(
+                CountStockKey.from_detail(detail) for detail in details.values()
+            )
+            now = inventory_now()
+            for line in lines:
+                detail = details[line.inventory_id]
                 a, d, n = line.available_qty, line.damaged_qty, line.new_damage_qty
+                _validate_serial_return(detail, a, d, n)
                 total = a + d + n
                 if not reverse:
                     supplier = source_supplier(detail)
@@ -430,14 +446,13 @@ def post_return(user, order_id, data, *, reverse=False):
                 if reverse and line.fifo_used:
                     _restore_fifo(line, detail, tx, user, now)
                 elif not reverse and settings.INVENTORY_FIFO_ENABLED:
-                    # Restrict FIFO to this inventory's exact lot/expiry/container dimensions.
+                    # Keep the lot and container scope. The FIFO matcher checks the expiry.
                     positions = InventoryLayerPosition.objects.filter(
                         layer__owner_id=detail.owner_id,
                         layer__warehouse_id=detail.warehouse_id,
                         layer__product_id=detail.product_id,
                         layer__batch_no=detail.batch_no,
                         layer__serial_no=detail.serial_no,
-                        layer__expiry_date=detail.expiry_date,
                         location_id=detail.location_id,
                         container_id=detail.container_id,
                     )
@@ -452,6 +467,7 @@ def post_return(user, order_id, data, *, reverse=False):
                         quantity=total,
                         batch_no=detail.batch_no,
                         serial_no=detail.serial_no,
+                        expiry_date=detail.expiry_date,
                         container_id=detail.container_id,
                         exact_container=True,
                         layer_ids=list(position_map),
@@ -494,5 +510,7 @@ def post_return(user, order_id, data, *, reverse=False):
         return run_inventory_write_with_retry(
             operation, operation_name="pda_return.reverse" if reverse else "pda_return.confirm"
         )
+    except CountScopeFrozen as exc:
+        raise ReturnConflict(exc.messages[0]) from exc
     except (DjangoValidationError, ValueError) as exc:
         raise ValidationError(getattr(exc, "messages", None) or str(exc)) from exc

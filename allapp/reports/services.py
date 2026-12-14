@@ -11,6 +11,8 @@ from django.template.loader import render_to_string
 from .dispatch_note_builder import build_dispatch_note
 from .models import ReportSnapshot
 
+DISPATCH_TEMPLATE_VERSION = "v3"
+
 
 def _dispatch_payload(note):
     """Return a stable, JSON-native v2 payload."""
@@ -37,7 +39,7 @@ def _dispatch_payload(note):
 
 
 def snapshot_dispatch_note(task, by_user, save_html=True, finalize=False):
-    """Create a v2 snapshot without mutating historical v1 documents."""
+    """Version printed layouts independently of the frozen v2 data format."""
 
     note = build_dispatch_note(task.id)
     if finalize and note.is_preview:
@@ -51,7 +53,9 @@ def snapshot_dispatch_note(task, by_user, save_html=True, finalize=False):
         sort_keys=True,
         separators=(",", ":"),
     )
-    fingerprint = hashlib.sha256(f"{fingerprint_source}|dispatch_note|v2".encode()).hexdigest()
+    fingerprint = hashlib.sha256(
+        f"{fingerprint_source}|dispatch_note|{DISPATCH_TEMPLATE_VERSION}".encode()
+    ).hexdigest()
 
     snapshot, created = ReportSnapshot.objects.get_or_create(
         fp=fingerprint,
@@ -63,7 +67,7 @@ def snapshot_dispatch_note(task, by_user, save_html=True, finalize=False):
             "doc_type": "DISPATCH_NOTE",
             "doc_no": note.header.note_no,
             "template": "dispatch_note",
-            "tpl_ver": "v2",
+            "tpl_ver": DISPATCH_TEMPLATE_VERSION,
             "payload": payload,
             "html": html,
             "amount_total": note.total_amount,

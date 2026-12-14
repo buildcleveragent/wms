@@ -21,7 +21,7 @@ from allapp.outbound.services import (
     get_review_task_for_pick,
 )
 from allapp.outbound.transfer_models import AssistedTransferReservation
-from allapp.tasking.counting import assert_inventory_not_count_locked
+from allapp.tasking.counting import assert_inventory_not_count_locked, inventory_count_frozen
 from allapp.tasking.models import TaskScanLog, TaskStatusLog, WmsTask, WmsTaskLine
 
 
@@ -58,9 +58,12 @@ def mark_reallocatable_lines(actor, task, lines):
     source_owner = transfer.source_owner_id if transfer else task.owner_id
     ids = {line.pk: _source_id(line) for line in lines if line.status != "CANCELLED"}
     eligible = set(
-        sale_layers().filter(pk__in=[i for i in ids.values() if i]).values_list("pk", flat=True)
+        sale_layers(target_owner_id=task.owner_id if transfer else None)
+        .filter(pk__in=[i for i in ids.values() if i])
+        .values_list("pk", flat=True)
     )
     invalid_sources = InventoryDetail.all_objects.filter(
+        ~inventory_count_frozen(),
         pk__in=set(ids.values()) - eligible - {None},
         owner_id=source_owner,
         warehouse_id=task.warehouse_id,
@@ -97,8 +100,19 @@ def _count_guard(detail, task):
 def _reserve_replacements(task, line, source_owner, source_product, reservation, actor):
     remaining = line.qty_plan
     replacements = []
-    for detail in _fefo_details_qs(source_owner, task.warehouse_id, source_product).defer(None):
-        qty = min(remaining, detail.available_qty.quantize(Decimal("0.001"), rounding=ROUND_DOWN))
+    candidates = _fefo_details_qs(
+        source_owner,
+        task.warehouse_id,
+        source_product,
+        target_owner_id=task.owner_id if reservation else None,
+        target_product_id=line.product_id if reservation else None,
+    )
+    for detail in candidates.defer(None):
+        available = detail.available_qty
+        if reservation:
+            # Cross-owner transfer reservations still store three decimal places.
+            available = available.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
+        qty = min(remaining, available)
         if qty <= 0:
             continue
         _count_guard(detail, task)
@@ -294,7 +308,11 @@ def reallocate_sale_line(
     )
     if not old or old.allocated_qty < line.qty_plan or not line.qty_plan:
         raise ValidationError("原库存或预留数量待核对。")
-    if old.pk in locked_sale_layer_ids([old]):
+    if old.pk in locked_sale_layer_ids(
+        [old],
+        target_owner_id=task.owner_id if transfer else None,
+        target_product_id=line.product_id if transfer else None,
+    ):
         raise ValidationError("原预留仍可销售，无需重配。")
     _count_guard(old, task)
     replacements = _reserve_replacements(

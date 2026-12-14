@@ -19,7 +19,13 @@ from allapp.outbound.physical_review import pending_reviews, review_pick_queryse
 from allapp.outbound.views import filter_pick_queue
 from allapp.outbound.warehouse_review import scoped_review_orders
 from allapp.outbound.warehouse_review_api import review_stage_orders
-from allapp.tasking.count_policy import COUNT_WORK_STATUSES, can_operate_count, visible_count_tasks
+from allapp.tasking.count_options import can_manage_count
+from allapp.tasking.count_policy import (
+    COUNT_PENDING_REVIEW,
+    COUNT_WORK_STATUSES,
+    can_operate_count,
+    visible_count_tasks,
+)
 from allapp.tasking.models import WmsTask
 from allapp.tasking.views_replenishment import (
     _is_manager,
@@ -81,7 +87,11 @@ class HomeTodosView(APIView):
             lambda: pending_reviews(review_pick_queryset(WmsTask.objects.all(), user), user),
         )
         if can_operate_count(user):
-            add("count", lambda: visible_count_tasks(user).filter(status__in=COUNT_WORK_STATUSES))
+            count_tasks = visible_count_tasks(user)
+            add("count", lambda: count_tasks.filter(status__in=COUNT_WORK_STATUSES))
+            # Older PDA clients reject the entire response if it contains an unknown key.
+            if request.query_params.get("include_count_review") == "1" and can_manage_count(user):
+                add("count_review", lambda: count_tasks.filter(COUNT_PENDING_REVIEW))
         if getattr(settings, "REPLENISHMENT_PDA_ENABLED", False) and (
             _is_manager(user, scope) or _is_operator(user, scope)
         ):

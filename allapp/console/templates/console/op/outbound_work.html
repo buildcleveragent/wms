@@ -1,0 +1,120 @@
+{% extends "console/base.html" %}
+{% block title %}{{ object.get_task_type_display }} · {{ object.task_no }}{% endblock %}
+{% block content_title %}{% endblock %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .work {max-width:1160px; margin:auto; overflow-wrap:anywhere}
+  .work header,.work .actions,.work form,.work .fields {display:flex; align-items:center; flex-wrap:wrap; gap:12px}
+  .work header {justify-content:space-between; margin:12px 0}
+  .work h1 {margin:0; font-size:22px; color:var(--body-fg); font-weight:500}
+  .work h2 {font-size:16px; margin:0 0 12px; color:var(--body-fg)}
+  .work .section {padding:18px 0; border-top:1px solid var(--hairline-color)}
+  .work table {width:100%; margin-bottom:12px}
+  .work th,.work td {text-align:left; vertical-align:middle; white-space:normal}
+  .work .num {font-variant-numeric:tabular-nums; text-align:right}
+  .work .meta {color:var(--body-quiet-color); margin-bottom:18px}
+  .work .inputs {display:grid; grid-template-columns:1.3fr 1fr; gap:24px}
+  .work form {margin:0; align-items:flex-end}
+  .work label {display:grid; gap:6px; min-width:0}
+  .work .grow {flex:1 1 160px}
+  .work :is(input:not([type=checkbox]),select,.button) {height:38px; box-sizing:border-box; max-width:100%; min-width:0; font-size:14px; padding:7px 12px}
+  .work select,.work input[type=text] {width:100%}
+  .work input[type=number] {width:110px}
+  .work details {width:100%}
+  .work summary {cursor:pointer; color:var(--link-fg)}
+  .work .fields {margin-top:12px}
+  .work .fields label {max-width:145px}
+  .work .actions {justify-content:space-between}
+  .work .actions form,.work .actions label {display:flex; align-items:center}
+  .work .button {display:inline-flex; align-items:center; line-height:1.3; cursor:pointer}
+  .work .clear {border:0; background:none; color:var(--error-fg); cursor:pointer}
+  .work .note {font-size:13px; margin:10px 0 0; color:var(--body-quiet-color)}
+  @media (max-width:800px) {
+    .work .inputs {grid-template-columns:minmax(0,1fr); gap:0}
+    .work table,.work tbody {display:block}
+    .work thead {display:none}
+    .work tr {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:6px 0; border-bottom:1px solid var(--hairline-color)}
+    .work td,.work td.num {display:block; text-align:left; padding:4px 0; border:0}
+    .work td::before {content:attr(data-label); color:var(--body-quiet-color); margin-right:6px; font-size:12px}
+  }
+</style>
+{% endblock %}
+{% block console_content %}
+{% with label=object.get_task_type_display %}
+<main class="work">
+  <a href="{% url 'op:task_list' %}?type={{ object.task_type }}">‹ {{ label }}任务列表</a>
+  <header>
+    <h1>{{ label }}任务&nbsp; {{ object.task_no }}</h1>
+    <strong>{{ object.get_status_display }}</strong>
+  </header>
+  <p class="meta">出库单 {{ object.ref_no|default:"—" }}　·　{{ object.owner.name }}　·　{{ object.warehouse.name }}</p>
+  <section class="section">
+    <h2>任务明细</h2>
+    <table>
+      <thead>
+        <tr><th>行号</th><th>商品编码</th><th>商品名称</th><th>来源库位</th><th>单位</th><th class="num">计划</th><th class="num">已{{ label }}</th></tr>
+      </thead>
+      <tbody>
+        {% for line in lines %}
+          <tr>
+            <td data-label="行号">{{ line.pk }}</td><td data-label="编码">{{ line.product.code }}</td>
+            <td data-label="名称">{{ line.product.name }}</td><td data-label="来源">{{ line.from_location.code|default:"—" }}</td>
+            <td data-label="单位">{{ line.product.base_uom.name|default:line.product.base_uom.code }}</td>
+            <td data-label="计划" class="num">{{ line.qty_plan|floatformat:"-4u" }}</td>
+            <td data-label="已{{ label }}" class="num">{{ line.qty_done|floatformat:"-4u" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7">暂无有效商品行</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% include handler.panel_tpl %}
+  </section>
+  {% if active %}
+    {% if not can_finish %}
+      <div class="inputs">
+        <section class="section">
+          <h2>手工录入</h2>
+          <form method="post" action="{% url 'op:manual' object.pk %}">
+            {% csrf_token %}
+            <label class="grow">商品行
+              <select required name="line_id">
+                {% for line in lines %}
+                  {% if line.qty_done < line.qty_plan %}
+                    <option value="{{ line.pk }}" {% if focus_line_id == line.pk|stringformat:"s" %}selected{% endif %}>{{ line.pk }} · {{ line.product.code }} {{ line.product.name }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </label>
+            <label>本次数量<input name="qty" type="number" min="0.0001" step="0.0001" required></label>
+            <button class="button" type="submit">加入暂存</button>
+            <details>
+              <summary>批次、效期和序列号（选填）</summary>
+              <div class="fields">
+                <label>批次<input name="lot_no" type="text" maxlength="40"></label>
+                <label>效期<input name="expiry_date" type="text" placeholder="YYYY-MM-DD"></label>
+                <label>序列号<input name="serial_no" type="text" maxlength="60"></label>
+              </div>
+            </details>
+          </form>
+        </section>
+        <section class="section">
+          <h2>扫码录入</h2>
+          <form method="post" action="{% url 'op:scan' object.pk %}">
+            {% csrf_token %}
+            <label class="grow">行号和数量
+              <input type="text" name="payload" required maxlength="200" autocomplete="off" placeholder="L{{ lines.0.pk|default:'1' }};Q1">
+            </label>
+            <button type="submit" class="button">扫码暂存</button>
+          </form>
+          <p class="note">扫入 L 行号和 Q 数量，用分号分隔。省略数量时记 1。</p>
+        </section>
+      </div>
+    {% endif %}
+    {% include "console/op/_session_items.html" with task=object %}
+  {% elif dispatch %}
+    <a class="button" href="{% url 'op:task_detail' dispatch.pk %}">前往发运</a>
+  {% endif %}
+</main>
+{% endwith %}
+{% endblock %}

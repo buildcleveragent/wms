@@ -1,0 +1,12 @@
+{
+  "direction": "confirm",
+  "count_book": "20.0000",
+  "guard_refused_same_layer": true,
+  "before": "20.0000",
+  "after": "14.0000",
+  "http": 200,
+  "still_locked": true,
+  "transactions": [
+    "-6.0000"
+  ]
+}

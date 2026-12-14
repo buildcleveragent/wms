@@ -1,0 +1,62 @@
+{
+  "synthetic_inventory_rows": 1000,
+  "samples": [
+    {
+      "endpoint": "inventory/details",
+      "page_size": 20,
+      "queries": 15,
+      "seconds": 0.43736176200036425
+    },
+    {
+      "endpoint": "inventory/details",
+      "page_size": 100,
+      "queries": 13,
+      "seconds": 0.08645979299990358
+    },
+    {
+      "endpoint": "today",
+      "seconds": [
+        0.1894120639999528,
+        0.20391691600025297,
+        0.296093232000203
+      ],
+      "queries": [
+        20,
+        20,
+        20
+      ],
+      "median_seconds": 0.20391691600025297,
+      "max_seconds": 0.296093232000203
+    },
+    {
+      "endpoint": "periods/summary",
+      "seconds": [
+        0.5702048399998603,
+        0.42074277500023527,
+        0.38618895900026473
+      ],
+      "queries": [
+        65,
+        65,
+        65
+      ],
+      "median_seconds": 0.42074277500023527,
+      "max_seconds": 0.5702048399998603
+    },
+    {
+      "endpoint": "operations",
+      "seconds": [
+        0.2785116969998853,
+        0.2540000050003073,
+        0.2511654660002023
+      ],
+      "queries": [
+        56,
+        56,
+        56
+      ],
+      "median_seconds": 0.2540000050003073,
+      "max_seconds": 0.2785116969998853
+    }
+  ]
+}

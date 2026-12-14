@@ -37,13 +37,14 @@
                 <view v-if="item.quote_message" class="warn">{{ item.quote_message }}</view>
                 <view class="row">
                   <view>
-                    <view class="price">¥{{ money(item.unit_price) }} / {{ item.order_uom_name }}</view>
+                    <view class="price">¥{{ price(item.unit_price) }} / {{ item.order_uom_name }}</view>
                     <view class="base">{{ item.qty }} {{ item.order_uom_name }}</view>
                   </view>
                   <QuantityStepper
                     :model-value="item.qty"
                     :min="quantityMin(item)"
                     :step="quantityStep(item)"
+                    :rules="item.rules"
                     @change="changeQty(item, $event)"
                   />
                 </view>
@@ -92,7 +93,7 @@ import { pendingCheckout } from '../../services/checkout'
 import EmptyState from '../../components/EmptyState.vue'
 import QuantityStepper from '../../components/QuantityStepper.vue'
 import { useCartStore } from '../../stores/cart'
-import { money } from '../../utils/money'
+import { itemsTotal, money, price } from '../../utils/money'
 
 const cart = useCartStore()
 const loading = ref(false)
@@ -160,10 +161,7 @@ function groupSelectedCount(group) {
 }
 
 function groupSelectedAmount(group) {
-  return groupSelectedItems(group).reduce(
-    (sum, item) => sum + Number(item.line_amount || Number(item.qty) * Number(item.unit_price) || 0),
-    0,
-  )
+  return itemsTotal(groupSelectedItems(group))
 }
 
 function toggleAll() {

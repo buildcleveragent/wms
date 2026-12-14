@@ -121,7 +121,8 @@ def client_for(scope, role="owner"):
         (dt.date(2026, 2, 28), "11.07"),
         (dt.date(2024, 2, 29), "10.69"),
         (dt.date(2026, 4, 30), "10.33"),
-        (dt.date(2026, 7, 31), "10.00"),
+        # July is already invoiced by the receipt fixture. Price another 31-day month.
+        (dt.date(2026, 8, 31), "10.00"),
     ],
 )
 @pytest.mark.parametrize("limited", [False, True])

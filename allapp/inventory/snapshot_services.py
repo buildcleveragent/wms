@@ -417,6 +417,15 @@ def _load_previous_snapshot_payloads(prev_date, *, owner_id=None, warehouse_id=N
     return payloads, scope_has_rows
 
 
+def trusted_opening_rows(day, *, owner_id, warehouse_id):
+    """Return the verified closing stock used to open the following business day."""
+    scope = {"owner_id": owner_id, "warehouse_id": warehouse_id}
+    if not trusted_inventory_baseline(day, **scope):
+        return None
+    rows, scopes = _load_previous_snapshot_payloads(day, **scope)
+    return rows.values() if (owner_id, warehouse_id) in scopes else None
+
+
 def _load_tx_aggregates(service_date, *, owner_id=None, warehouse_id=None):
     tx_queryset = _snapshot_scope_filters(
         InventoryTransaction.objects.filter(posted_at__date=service_date),

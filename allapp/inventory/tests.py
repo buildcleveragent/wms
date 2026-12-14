@@ -12,7 +12,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import close_old_connections
-from django.test import TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from allapp.baseinfo.models import Owner
 from allapp.core.choices import InvTxType
@@ -31,6 +31,66 @@ from allapp.inventory.snapshot_services import generate_inventory_snapshot_for_d
 from allapp.locations.models import Location, Subwarehouse, Warehouse
 from allapp.products.models import Product, ProductUom
 from allapp.tasking.models import TaskScanLog, WmsTask, WmsTaskLine
+
+
+class TrackingReplyTests(SimpleTestCase):
+    def test_only_identical_tracking_facts_share_a_business_confirmation(self):
+        from allapp.inventory.tracking_cleanup import (
+            build_inventory_tracking_business_reply_rows,
+            export_inventory_tracking_gap_rows,
+            merge_inventory_tracking_business_reply_into_template,
+        )
+
+        base = dict(
+            owner_code="O",
+            product_code="P",
+            warehouse_code="W",
+            location_code="L",
+            problems="optional_batch_no_missing",
+            current_expiry_date="2027-05-01",
+            current_production_date="2026-05-01",
+            source="detail",
+        )
+        rows = [
+            dict(base, id=1),
+            dict(base, id=2, source="transaction"),
+            dict(base, id=3, current_expiry_date="2027-05-02"),
+            dict(base, id=4, current_production_date="2026-05-02"),
+            dict(base, id=5, current_serial_no="S5"),
+            dict(base, id=6, current_batch_no="FACT", problems="missing_serial_no"),
+        ]
+        replies = build_inventory_tracking_business_reply_rows(rows)
+        self.assertEqual(len(replies), 5)
+        self.assertEqual(replies[0]["inventory_detail_ids"], "1")
+        self.assertEqual(replies[0]["inventory_transaction_ids"], "2")
+        self.assertEqual(replies[1]["current_expiry_date"], "2027-05-02")
+        replies[0]["business_confirmed_batch_no"] = "0001"
+        replies[1]["business_confirmed_batch_no"] = "0002"
+        with tempfile.TemporaryDirectory() as path:
+            template = f"{path}/template.csv"
+            reply = f"{path}/reply.csv"
+            output = f"{path}/merged.csv"
+            export_inventory_tracking_gap_rows(rows, template)
+
+            def merge(confirmations):
+                with open(reply, "w", encoding="utf-8", newline="") as file:
+                    writer = csv.DictWriter(file, fieldnames=confirmations[0].keys())
+                    writer.writeheader()
+                    writer.writerows(confirmations)
+                return merge_inventory_tracking_business_reply_into_template(
+                    template, reply, output
+                )
+
+            self.assertEqual(merge(replies[::-1])["updated_rows"], 3)
+            with open(output, encoding="utf-8-sig", newline="") as file:
+                lots = [row["new_batch_no"] for row in csv.DictReader(file)]
+            self.assertEqual(lots, ["0001", "0001", "0002", "", "", ""])
+            with self.assertRaises(ValidationError):
+                merge([dict(replies[0], current_expiry_date="2027-05-02")])
+            legacy = {k: v for k, v in replies[0].items() if not k.startswith("current_")}
+            self.assertEqual(merge([legacy])["updated_rows"], 2)
+            with self.assertRaises(ValidationError):
+                merge([dict(legacy, inventory_detail_ids="1,3,4,5,6")])
 
 
 class InventoryWarehouseScopeTests(TestCase):
@@ -431,7 +491,105 @@ class InventoryWarehouseScopeTests(TestCase):
         self.assertEqual(tx.production_date.isoformat(), "2026-04-01")
         self.assertEqual(tx.expiry_date.isoformat(), "2026-05-01")
 
+    def test_tracking_repair_keeps_open_fifo_layer_attached_to_verified_stock(self):
+        from allapp.inventory.fifo import consume_fifo, create_receipt_layer
+        from allapp.inventory.tracking_cleanup import (
+            collect_inventory_tracking_gap_rows,
+            export_inventory_tracking_gap_rows,
+        )
+
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        detail = InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            production_date=datetime.date(2031, 3, 6),
+            expiry_date=datetime.date(2031, 4, 5),
+            onhand_qty=2,
+        )
+        dims = dict(
+            owner_id=self.owner.pk,
+            warehouse_id=self.warehouse.pk,
+            product_id=self.product.pk,
+            location_id=self.location.pk,
+        )
+        layer, _ = create_receipt_layer(
+            **dims,
+            quantity=2,
+            source_type="LEGACY_OPENING",
+            source_id=detail.pk,
+            expiry_date=detail.expiry_date,
+            unit_cost=7,
+            cost_currency="CNY",
+        )
+        rows = collect_inventory_tracking_gap_rows(owner_id=self.owner.pk)
+        rows[0]["new_batch_no"] = "  0008a "
+        with tempfile.NamedTemporaryFile(suffix=".csv") as template:
+            export_inventory_tracking_gap_rows(rows, template.name)
+            call_command("apply_inventory_tracking_repairs", template.name, stdout=StringIO())
+        detail.refresh_from_db()
+        layer.refresh_from_db()
+        self.assertEqual((detail.batch_no, layer.batch_no), ("0008A", "0008A"))
+        self.assertEqual((layer.unit_cost, layer.original_qty), (7, 2))
+        used = consume_fifo(**dims, quantity=2, batch_no="0008A", expiry_date=detail.expiry_date)
+        self.assertEqual(used, [{"layer_id": layer.pk, "quantity": 2}])
+
+    def test_fifo_repair_requires_consistent_evidence_for_all_open_locations(self):
+        from allapp.inventory.fifo import create_receipt_layer, move_layer_quantity
+        from allapp.inventory.tracking_cleanup import (
+            collect_inventory_tracking_gap_rows,
+            export_inventory_tracking_gap_rows,
+        )
+
+        self.product.expiry_control = False
+        self.product.save()
+        target = Location.objects.create(warehouse=self.warehouse, code="SWINV1-01-01-02")
+        scope = dict(
+            owner_id=self.owner.pk, warehouse_id=self.warehouse.pk, product_id=self.product.pk
+        )
+        for loc in (self.location, target):
+            InventoryDetail.objects.create(**scope, location=loc, onhand_qty=1)
+        layer, _ = create_receipt_layer(
+            **scope,
+            location_id=self.location.pk,
+            quantity=2,
+            source_type="TEST",
+            source_id=1,
+        )
+        move_layer_quantity(
+            layer_id=layer.pk,
+            from_location_id=self.location.pk,
+            to_location_id=target.pk,
+            quantity=1,
+        )
+        rows = collect_inventory_tracking_gap_rows(
+            owner_id=self.owner.pk, preview_batch_requirement=True
+        )
+        self.assertEqual(len(rows), 2)
+        rows[0]["new_batch_no"] = "LOT-1"
+        with tempfile.NamedTemporaryFile(suffix=".csv") as template:
+            for second, error in (("", "其他库位"), ("LOT-2", "追溯信息冲突")):
+                rows[1]["new_batch_no"] = second
+                export_inventory_tracking_gap_rows(rows, template.name)
+                with self.assertRaisesMessage(CommandError, error):
+                    call_command(
+                        "apply_inventory_tracking_repairs", template.name, stdout=StringIO()
+                    )
+                self.assertEqual(InventoryDetail.objects.filter(**scope, batch_no="").count(), 2)
+                layer.refresh_from_db()
+                self.assertEqual(layer.batch_no, "")
+            rows[1]["new_batch_no"] = "LOT-1"
+            export_inventory_tracking_gap_rows(rows, template.name)
+            call_command("apply_inventory_tracking_repairs", template.name, stdout=StringIO())
+        layer.refresh_from_db()
+        self.assertEqual(layer.batch_no, "LOT-1")
+        self.assertEqual(InventoryDetail.objects.filter(**scope, batch_no="LOT-1").count(), 2)
+
     def test_tracking_repair_command_rejects_stale_template(self):
+        self.owner.require_batch_traceability = True
+        self.owner.save()
         tracked_product = Product.objects.create(
             owner=self.owner,
             code="SKU-TRACK-STALE",
@@ -505,6 +663,62 @@ class InventoryWarehouseScopeTests(TestCase):
         tx.refresh_from_db()
         self.assertEqual(detail.batch_no, "MANUAL-FIXED")
         self.assertEqual(tx.batch_no, "")
+
+    def test_tracking_repairs_fix_reversed_dates_without_inventing_optional_lots(self):
+        from allapp.inventory.tracking_cleanup import (
+            build_inventory_tracking_business_reply_rows,
+            collect_inventory_tracking_gap_rows,
+            export_inventory_tracking_gap_rows,
+        )
+
+        self.product.expiry_control = False
+        self.product.batch_control = True
+        self.product.save()
+        dimensions = dict(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+        )
+        detail = InventoryDetail.objects.create(**dimensions, onhand_qty=1)
+        tx = InventoryTransaction.objects.create(
+            **dimensions,
+            tx_type=InvTxType.RECEIVE,
+            qty_delta=1,
+            src_model="test.tracking",
+            src_id=9,
+            src_line_id=9,
+            posted_at=datetime.datetime(2026, 12, 13, 10, 0),
+        )
+        self.assertEqual(collect_inventory_tracking_gap_rows(owner_id=self.owner.pk), [])
+        for obj in (detail, tx):
+            type(obj).objects.filter(pk=obj.pk).update(
+                production_date=datetime.date(2026, 12, 5), expiry_date=datetime.date(2026, 12, 4)
+            )
+        rows = collect_inventory_tracking_gap_rows(owner_id=self.owner.pk)
+        self.assertEqual([row["source"] for row in rows], ["detail", "transaction"])
+        self.assertEqual({row["problems"] for row in rows}, {"expiry_before_production_date"})
+        reply = build_inventory_tracking_business_reply_rows(rows)[0]
+        self.assertEqual(reply["need_batch_no"], "N")
+        self.assertEqual((reply["need_production_date"], reply["need_expiry_date"]), ("Y", "Y"))
+        with tempfile.NamedTemporaryFile(suffix=".csv") as template:
+            rows[0]["new_expiry_date"] = "2026-12-31"
+            rows[1]["new_expiry_date"] = "2026-12-01"
+            export_inventory_tracking_gap_rows(rows, template.name)
+            with self.assertRaisesMessage(CommandError, "有效期不得早于生产日期"):
+                call_command("apply_inventory_tracking_repairs", template.name)
+            detail.refresh_from_db()
+            self.assertEqual(detail.expiry_date, datetime.date(2026, 12, 4))
+            rows[1]["new_expiry_date"] = "2026-12-31"
+            export_inventory_tracking_gap_rows(rows, template.name)
+            call_command("apply_inventory_tracking_repairs", template.name)
+        self.assertEqual(collect_inventory_tracking_gap_rows(owner_id=self.owner.pk), [])
+        self.product.batch_control = False
+        self.product.save()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        gaps = collect_inventory_tracking_gap_rows(owner_id=self.owner.pk)
+        self.assertEqual([row["problems"] for row in gaps], ["missing_batch_no"] * 2)
 
     def test_business_reply_sheet_can_merge_back_into_repair_template(self):
         tracked_product = Product.objects.create(

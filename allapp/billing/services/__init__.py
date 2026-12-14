@@ -28,11 +28,22 @@ from allapp.billing.services._common import BillingAccuracyGateError  # noqa: F4
 
 # 费用应计生成 — 从作业过账、仓储在库、日指标、订单处理四个维度产生 accrual
 from allapp.billing.services.accrual import (  # noqa: F401
+    accrue_daily_storage,
     accrue_for_posting,
     accrue_metrics_for_date,
     accrue_order_processing_for_task,
     accrue_order_processing_from_posted,
     accrue_storage_for_date,
+)
+from allapp.billing.services.integrity import (  # noqa: F401
+    BillingCloseBlocked,
+    build_close_readiness,
+    reprice_unpriced_events,
+)
+
+# 开票 — 从已关账的 period 生成 Bill + BillLine
+from allapp.billing.services.invoice import (  # noqa: F401
+    generate_invoice_for_period,
 )
 
 # 指标生成与调度 — 每日自动计算 PALLET/CBM/AREA/ORDER_AMT 四类指标
@@ -50,19 +61,10 @@ from allapp.billing.services.period import (  # noqa: F401
     unlock_period,
 )
 
-# 开票 — 从已关账的 period 生成 Bill + BillLine
-from allapp.billing.services.invoice import (  # noqa: F401
-    generate_invoice_for_period,
-)
-from allapp.billing.services.integrity import (  # noqa: F401
-    BillingCloseBlocked,
-    build_close_readiness,
-    reprice_unpriced_events,
-)
-
 __all__ = [
     "BillingAccuracyGateError",
     "BillingCloseBlocked",
+    "accrue_daily_storage",
     "accrue_for_posting",
     "accrue_metrics_for_date",
     "accrue_order_processing_for_task",

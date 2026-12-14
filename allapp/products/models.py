@@ -820,8 +820,8 @@ class Product(BaseModel):
 
     # 批次 / 序列号 / 效期
     serial_control = models.BooleanField("序列号管理", default=False)
-    batch_control = models.BooleanField("批次管理", default=True)
-    expiry_control = models.BooleanField("保质期管理", default=True)
+    batch_control = models.BooleanField("批次管理", default=False)
+    expiry_control = models.BooleanField("保质期管理", default=False)
 
     product_image = models.ImageField(
         "商品图片",
@@ -853,6 +853,29 @@ class Product(BaseModel):
     class ExpiryBasis(models.TextChoices):
         MFG = "MFG", "生产日期"
         INBOUND = "INBOUND", "入库日期"
+
+    # The old model and API could set expiry_control=True on a new product
+    # without anyone supplying a shelf life. Keep the stored flag for audit.
+    LEGACY_EMPTY_EXPIRY = {
+        "expiry_basis": ExpiryBasis.MFG,
+        "shelf_life_days": None,
+        "inbound_valid_days": None,
+        "expiry_warning_days": None,
+    }
+
+    @property
+    def requires_expiry_dates(self):
+        """Is there a configured expiry policy, beyond the legacy empty defaults?"""
+        return self.expiry_control and not all(
+            getattr(self, field) == value for field, value in self.LEGACY_EMPTY_EXPIRY.items()
+        )
+
+    @classmethod
+    def optional_expiry_dates(cls, prefix=""):
+        """Query equivalent of the optional case for stock allocation."""
+        return Q(**{prefix + "expiry_control": False}) | Q(
+            **{prefix + key: value for key, value in cls.LEGACY_EMPTY_EXPIRY.items()}
+        )
 
     expiry_basis = models.CharField(
         "效期基准",
@@ -1296,7 +1319,15 @@ class Product(BaseModel):
         #     errors["base_uom"] = f"基本单位类型必须为计数/重量/体积，当前类型：{self.base_uom.get_kind_display()}"
 
         # 效期 & FEFO
-        if self.expiry_control:
+        if self.expiry_control and (
+            self.requires_expiry_dates
+            or self._state.adding
+            or not type(self)
+            .all_objects.filter(pk=self.pk, expiry_control=True, **self.LEGACY_EMPTY_EXPIRY)
+            .exists()
+        ):
+            # Editing unrelated fields on an old default product must still work.
+            # New opt-ins and removal of a configured duration require a valid policy.
             if not self.expiry_basis:
                 errors["expiry_basis"] = "启用保质期管理时必须选择效期基准。"
             if self.expiry_basis == "MFG":
@@ -1304,7 +1335,8 @@ class Product(BaseModel):
                     errors["shelf_life_days"] = "按生产日期管理时，保质期天数必须 > 0。"
                 if self.expiry_warning_days is not None:
                     if (
-                        self.expiry_warning_days <= 0
+                        not self.shelf_life_days
+                        or self.expiry_warning_days <= 0
                         or self.expiry_warning_days >= self.shelf_life_days
                     ):
                         errors["expiry_warning_days"] = "预警天数必须在 1 ~ 保质期天数-1 之间。"
@@ -1313,7 +1345,8 @@ class Product(BaseModel):
                     errors["inbound_valid_days"] = "按入库日期管理时，入库有效天数必须 > 0。"
                 if self.expiry_warning_days is not None:
                     if (
-                        self.expiry_warning_days <= 0
+                        not self.inbound_valid_days
+                        or self.expiry_warning_days <= 0
                         or self.expiry_warning_days >= self.inbound_valid_days
                     ):
                         errors["expiry_warning_days"] = "预警天数必须在 1 ~ 入库有效天数-1 之间。"

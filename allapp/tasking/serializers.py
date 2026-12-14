@@ -42,6 +42,7 @@ from .models import (  # 基类; Extra - 头; Extra - 行
     WmsTask,
     WmsTaskLine,
 )
+from .pick_inventory import pick_quantity_text
 
 # --------- Helpers ---------
 
@@ -93,6 +94,16 @@ class ChoiceDisplayMixin:
 # --------- Atomic/primitive serializers ---------
 
 
+class PickQuantityField(serializers.DecimalField):
+    """Represent four-place inventory without changing existing three-place values."""
+
+    def __init__(self, **kwargs):
+        super().__init__(max_digits=19, decimal_places=4, **kwargs)
+
+    def to_representation(self, value):
+        return pick_quantity_text(value)
+
+
 class PickReallocationInput(serializers.Serializer):
     line_id = serializers.IntegerField(min_value=1)
     reason = serializers.CharField(max_length=250)
@@ -132,6 +143,8 @@ class TaskStatusLogSerializer(serializers.ModelSerializer):
 
 
 class TaskScanLogSerializer(serializers.ModelSerializer):
+    qty_aux = PickQuantityField(required=False, allow_null=True)
+
     def to_representation(self, instance):
         from allapp.tasking.count_policy import hide_count_book
 
@@ -304,7 +317,18 @@ class CountTaskExtraSerializer(serializers.ModelSerializer):
 # --------- Extra (Line) ---------
 
 
+class _OptionalReceivingDate(serializers.DateField):
+    def to_internal_value(self, value):
+        # On an edit, a cleared date removes the old value. Omitting it preserves it.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return super().to_internal_value(value)
+
+
 class ReceiveLineExtraSerializer(serializers.ModelSerializer):
+    mfg_date = _OptionalReceivingDate(required=False, allow_null=True)
+    exp_date = _OptionalReceivingDate(required=False, allow_null=True)
+
     class Meta:
         model = ReceiveLineExtra
         fields = [
@@ -339,6 +363,9 @@ class PutawayLineExtraSerializer(serializers.ModelSerializer):
 
 
 class PickLineExtraSerializer(serializers.ModelSerializer):
+    qty_picked = PickQuantityField(required=False)
+    qty_short = PickQuantityField(required=False)
+
     class Meta:
         model = PickLineExtra
         fields = [
@@ -500,7 +527,7 @@ class WmsTaskLineSerializer(serializers.ModelSerializer):
     读取时：在 extra 字段中返回匹配类型的 Extra；其余类型不返回。
     """
 
-    # Keep the established non-count API's integer capacity and three-place contract.
+    # Generic writes retain their three-place contract. Pick progress uses the dedicated API.
     qty_plan = serializers.DecimalField(max_digits=18, decimal_places=3, required=False)
     qty_done = serializers.DecimalField(max_digits=18, decimal_places=3, required=False)
 
@@ -512,6 +539,14 @@ class WmsTaskLineSerializer(serializers.ModelSerializer):
         if instance.task.task_type == WmsTask.TaskType.COUNT:
             data["qty_plan"] = format(instance.qty_plan, ".4f")
             data["qty_done"] = format(instance.qty_done, ".4f")
+        elif instance.task.task_type in (
+            WmsTask.TaskType.PICK,
+            WmsTask.TaskType.REVIEW,
+            WmsTask.TaskType.PACK,
+            WmsTask.TaskType.DISPATCH,
+        ):
+            data["qty_plan"] = pick_quantity_text(instance.qty_plan)
+            data["qty_done"] = pick_quantity_text(instance.qty_done)
         if hide_count_book(instance.task, request.user if request else None, context=self.context):
             data.pop("qty_plan", None)
             # Legacy metadata is not a public blind-count response contract.
@@ -594,9 +629,9 @@ class WmsTaskLineSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"extra_payload": f"不支持的行扩展类型: {ttype}"})
 
         # OneToOne 存在则更新，不存在则创建
-        rel_name = model_cls.__name__
+        rel_name = model_cls._meta.get_field("line").remote_field.get_accessor_name()
         existing = getattr(line, rel_name, None)
-        data = {"line": line.pk, **payload}
+        data = {**payload, "line": line.pk}
         if existing:
             ser = ser_cls(existing, data=data, partial=True, context=self.context)
         else:

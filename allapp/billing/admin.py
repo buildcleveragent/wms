@@ -1,7 +1,7 @@
 import datetime
 
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import HttpResponseNotAllowed
 from django.shortcuts import redirect
@@ -13,6 +13,7 @@ from allapp.accounts.audit import object_snapshot, record_audit_event
 from allapp.baseinfo.models import Owner
 from allapp.locations.models import Warehouse
 
+from .daily_storage import StorageCorrectionBlocked
 from .enums import MetricType, SourceQuality
 from .models import (
     Bill,
@@ -285,6 +286,22 @@ class BillAdmin(ScopedBillingAdminMixin, admin.ModelAdmin):
 
 @admin.register(BillingMetricDaily)
 class BillingMetricDailyAdmin(ScopedBillingAdminMixin, admin.ModelAdmin):
+    def has_delete_permission(self, request, obj=None):
+        if not super().has_delete_permission(request, obj):
+            return False
+        if obj is None:
+            return True
+        return not obj.billing_events.filter(charge_type="STORAGE").exists() and not (
+            BillingPeriod.objects.filter(
+                owner_id=obj.owner_id,
+                warehouse_id=obj.warehouse_id,
+                start_date__lte=obj.service_date,
+                end_date__gte=obj.service_date,
+            )
+            .exclude(status="OPEN")
+            .exists()
+        )
+
     list_display = (
         "owner",
         "warehouse",
@@ -513,15 +530,23 @@ class BillingPeriodAdmin(ScopedBillingAdminMixin, admin.ModelAdmin):
         )
 
     def accrue_storage_view(self, request, pk: int):
+        try:
+            return self._accrue_storage(request, pk)
+        except StorageCorrectionBlocked as exc:
+            self.message_user(request, str(exc), level=messages.ERROR)
+            return redirect(f"../../{pk}/change/")
+
+    @transaction.atomic
+    def _accrue_storage(self, request, pk):
         period, error = self._period_for_mutation(request, pk)
         if error:
             return error
+        period = BillingPeriod.objects.select_for_update().get(pk=period.pk)
         if not self._guard_status(request, period, ["OPEN"], "仓储计提"):
             return redirect(f"../../{pk}/change/")
         before = object_snapshot(period)
         from allapp.billing.services import (
-            accrue_metrics_for_date,
-            accrue_storage_for_date,
+            accrue_daily_storage,
             generate_metrics_for_date,
         )
 
@@ -532,14 +557,11 @@ class BillingPeriodAdmin(ScopedBillingAdminMixin, admin.ModelAdmin):
             metric_summary = generate_metrics_for_date(period.owner_id, period.warehouse_id, d)
             total_metrics_created += metric_summary["created"]
             total_metrics_updated += metric_summary["updated"]
-            ev1, acc1 = accrue_storage_for_date(
+            events, accruals = accrue_daily_storage(
                 period.owner_id, period.warehouse_id, d, by_user=request.user
             )
-            ev2, acc2 = accrue_metrics_for_date(
-                period.owner_id, period.warehouse_id, d, by_user=request.user
-            )
-            total_ev += ev1 + ev2
-            total_acc += acc1 + acc2
+            total_ev += events
+            total_acc += accruals
             d += datetime.timedelta(days=1)
         self.message_user(
             request,
@@ -606,7 +628,7 @@ class BillingPeriodAdmin(ScopedBillingAdminMixin, admin.ModelAdmin):
                 period.end_date,
                 by_user=request.user,
             )
-        except ValueError as e:
+        except (ValueError, ValidationError) as e:
             self.message_user(request, f"关账失败：{e}", level=messages.ERROR)
             return redirect(f"../../{pk}/change/")
         self.message_user(

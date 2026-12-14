@@ -93,8 +93,9 @@
             <button class="quantity-button" :disabled="cartLocked" @click="decrease(index)">−</button>
             <input class="quantity-input" type="digit" :disabled="cartLocked"
               :value="quantityDrafts[item.cart_id] ?? item.qty"
-              @input="quantityDrafts[item.cart_id] = $event.detail.value"
-              @blur="commitQuantity(index)" />
+              @focus="editingQuantityId = item.cart_id"
+              @input="updateQuantityDraft(item, $event.detail.value)"
+              @blur="finishQuantity(index, $event.detail.value)" />
             <button class="quantity-button add" :disabled="cartLocked" @click="increase(index)">＋</button>
             <picker class="unit-picker" mode="selector" :disabled="cartLocked" :range="item.unit_options.map((unit) => unitLabel(unit, item))" :value="item.unit_index" @change="changeUnit(index, $event)">
               <view class="unit-value">{{ unitLabel(selectedUnit(item), item) }} <text>⌄</text></view>
@@ -105,7 +106,8 @@
             <strong v-if="item.is_gift" class="fixed-price">赠品 ¥0.00</strong>
             <input v-else-if="!hasCatalogPrice(item.list_price)" class="manual-price" type="digit"
               placeholder="输入正单价" :disabled="cartLocked" :value="item.price"
-              @input="setOnsitePrice(item, $event.detail.value)" />
+              @input="setOnsitePrice(item, $event.detail.value)"
+              @blur="setOnsitePrice(item, $event.detail.value)" />
             <strong v-else class="fixed-price">{{ money(item.price) }}</strong>
             <button v-if="hasCatalogPrice(item.list_price)" class="gift-button" :disabled="cartLocked"
               @click="item.is_gift = !item.is_gift">{{ item.is_gift ? '取消赠送' : '本行赠送' }}</button>
@@ -238,6 +240,8 @@ const restored = ref(false)
 const draftStockUnverified = ref(false)
 const scanQueryLoading = ref(false)
 const quantityDrafts = ref({})
+const editingQuantityId = ref(null)
+let quantityFeedback = ''
 const cartLocked = computed(() => submitting.value || !!pendingCheckout.value || !restored.value || draftStockUnverified.value)
 let restoredScope = ''
 let scanSequence = 0
@@ -352,6 +356,17 @@ async function allProducts(query, stillCurrent) {
   return []
 }
 
+function updateQuantityDraft(item, value) {
+  if (editingQuantityId.value === item.cart_id) quantityDrafts.value[item.cart_id] = value
+}
+function finishQuantity(index, value) {
+  const item = cartItems.value[index]
+  if (!item || cartLocked.value) return
+  // uni-app can emit a throttled input after blur. Commit the field's final value now.
+  editingQuantityId.value = null
+  if (value != null) quantityDrafts.value[item.cart_id] = value
+  commitQuantity(index)
+}
 function commitQuantity(index, value) {
   const item = cartItems.value[index]
   if (!item || cartLocked.value) return false
@@ -363,9 +378,12 @@ function commitQuantity(index, value) {
   if (error) {
     item.qty = previous
     uni.showToast({ title: error, icon: 'none' })
+    quantityFeedback = error
     setFeedback(error, 'error')
     return false
   }
+  if (quantityFeedback && scanFeedback.value === quantityFeedback) setFeedback('')
+  quantityFeedback = ''
   delete quantityDrafts.value[item.cart_id]
   return true
 }

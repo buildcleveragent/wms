@@ -18,6 +18,7 @@ def test_count_capacity_upgrade_preserves_legacy_values_and_constraints(case):
     before = [("tasking", "0009_taskscanlog_barcode_resolution_snapshot")]
     after = [("tasking", "0010_count_quantity_capacity")]
     executor = MigrationExecutor(connection)
+    heads = executor.loader.graph.leaf_nodes()
     try:
         executor.migrate(before)
         apps = executor.loader.project_state(before).apps
@@ -87,4 +88,7 @@ def test_count_capacity_upgrade_preserves_legacy_values_and_constraints(case):
             assert constraints["ck_cnt_diff_eq_c_minus_b"]["check"]
             assert constraints["ck_cnt_qc_ge0"]["check"]
     finally:
-        MigrationExecutor(connection).migrate(after)
+        # The scenario ends at 0010, but the shared test database must also
+        # retain later migrations such as the count posting-time backfill.
+        MigrationExecutor(connection).migrate(heads)
+    assert not MigrationExecutor(connection).migration_plan(heads)

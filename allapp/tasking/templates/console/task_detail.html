@@ -17,8 +17,14 @@
   </div>
 
   <div class="action-bar">
+    {% if outbound_work %}
+      {% if can_work %}
+        <a class="btn" href="{% url 'op:task_detail' task.id %}">进入{{ task_type_label }}作业</a>
+      {% endif %}
+    {% else %}
     <button class="btn" onclick="doPost('{% url 'tasking_console:task_claim' task.id %}')">领取</button>
     <button class="btn" onclick="doPost('{% url 'tasking_console:task_post' task.id %}')">过账</button>
+    {% endif %}
   </div>
 
   <h2 style="margin-top:24px;">明细行</h2>

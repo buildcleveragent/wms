@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import date
+from decimal import Decimal
 from typing import Any, Callable, Dict, List, Tuple
+from uuid import uuid4
 
 from django import forms
 from django.apps import apps
@@ -20,7 +21,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views import View
 from django.views.generic import DetailView, ListView, TemplateView
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 
 from allapp.accounts.access import AccessScope
 from allapp.locations.models import Warehouse
@@ -33,13 +34,14 @@ from allapp.outbound.authz import (
     require_legacy_action,
     strict_pick_queryset,
 )
+from allapp.tasking import outbound_work
 from allapp.tasking import services as tasking_services
 from allapp.tasking.models import TaskAssignment, WmsTask, WmsTaskLine
+from allapp.tasking.pick_inventory import pick_quantity_text
 
 logger = logging.getLogger(__name__)
 
 # ---- 常量 / 配置 ----
-Q_DEC_PLACES = 3
 # Sessions map task IDs to line IDs and their staged scan fields.
 SESSION_KEY = "operator_sessions"
 PARSE_HINT = (
@@ -59,9 +61,9 @@ class ScanForm(forms.Form):
 
 
 class ManualForm(forms.Form):
-    line_id = forms.IntegerField(label="行ID")
+    line_id = forms.IntegerField(label="行ID", min_value=1, max_value=2**63 - 1)
     qty = forms.DecimalField(
-        label="数量", max_digits=18, decimal_places=Q_DEC_PLACES, min_value=Decimal("0.001")
+        label="数量", max_digits=18, decimal_places=3, min_value=Decimal("0.001")
     )
     lot_no = forms.CharField(label="批次", max_length=40, required=False)
     expiry_date = forms.DateField(
@@ -73,7 +75,13 @@ class ManualForm(forms.Form):
 
     def clean_qty(self):
         q = self.cleaned_data["qty"]
-        return q.quantize(Decimal("1." + "0" * Q_DEC_PLACES), rounding=ROUND_HALF_UP)
+        return q.quantize(Decimal(1).scaleb(-self.fields["qty"].decimal_places))
+
+
+class OutboundWorkForm(ManualForm):
+    qty = forms.DecimalField(
+        label="数量", max_digits=19, decimal_places=4, min_value=Decimal("0.0001")
+    )
 
 
 class ConfirmForm(forms.Form):
@@ -158,23 +166,17 @@ def parse_payload(raw: str) -> Dict[str, Any]:
     if not raw:
         return {}
     parts = [p.strip() for p in raw.replace(" ", ";").split(";") if p.strip()]
-    data: Dict[str, Any] = {"qty": Decimal("1")}
+    data: Dict[str, Any] = {"qty": "1"}
     for p in parts:
         up = p.upper()
         if up.startswith("L") and up[1:].isdigit():
             data["line_id"] = int(up[1:])
         elif up.startswith("Q"):
-            try:
-                data["qty"] = Decimal(p[1:])
-            except Exception:
-                pass
+            data["qty"] = p[1:]
         elif up.startswith("LOT:"):
             data["lot_no"] = p[4:]
         elif up.startswith("EXP:"):
-            try:
-                data["expiry_date"] = datetime.strptime(p[4:], "%Y%m%d").date()
-            except Exception:
-                pass
+            data["expiry_date"] = p[4:]
         elif up.startswith("SER:"):
             data["serial_no"] = p[4:]
         elif up.startswith("LOC:") and p[4:].isdigit():
@@ -216,19 +218,35 @@ def _get_line_or_404(request: HttpRequest, line_id: int, *, endpoint: str) -> Wm
 def _add_to_bucket(
     task: WmsTask, bucket: Dict[str, Any], payload: Dict[str, Any]
 ) -> Tuple[bool, str]:
-    line_id = payload.get("line_id")
-    qty = payload.get("qty") or Decimal("1")
-    if not line_id:
-        return False, "缺少 L<行ID>"
-    try:
-        WmsTaskLine.objects.only("id", "task_id").get(pk=line_id, task_id=task.id)
-    except WmsTaskLine.DoesNotExist:
-        return False, f"行{line_id}不属于任务{task.id}"
-    e = bucket.setdefault(str(line_id), {})
-    e["qty"] = Decimal(e.get("qty") or 0) + Decimal(qty)
-    for k in ("lot_no", "expiry_date", "serial_no", "location_id", "to_location_id"):
-        if k in payload:
-            e[k] = payload[k]
+    work = task.task_type in outbound_work.TYPES
+    form = OutboundWorkForm(payload) if work else ManualForm(payload)
+    if not form.is_valid():
+        places = "四" if work else "三"
+        return False, f"请检查行号、数量和可选字段，数量须为正数且最多{places}位小数。"
+    data = form.cleaned_data
+    line_id = data.pop("line_id")
+    qty = data.pop("qty")
+    lines = task.lines.filter(pk=line_id)
+    if work:
+        if task.status not in outbound_work.ACTIVE:
+            return False, "该任务已结束，无法继续录入。"
+        lines = lines.exclude(status__in=["CANCELLED", "COMPLETED"])
+    if not lines.exists():
+        return False, f"任务中没有可录入的行 {line_id}。"
+
+    # Django's JSON session serializer cannot store Decimal or date instances.
+    if data["expiry_date"]:
+        data["expiry_date"] = data["expiry_date"].isoformat()
+    fields = {k: v for k, v in data.items() if v not in (None, "")}
+    entry = bucket.get(str(line_id), {})
+    if work:
+        if entry and fields != {k: v for k, v in entry.items() if k in data}:
+            return False, "同一行的批次、效期、序列或库位不同，请先保存或清空暂存。"
+        # Replays of a saved draft must keep its identifier, even after a lost reply.
+        fields["client_seq"] = uuid4().hex
+    total = Decimal(entry.get("qty", "0")) + qty
+    amount = pick_quantity_text(total) if work else format(total, "f")
+    bucket[str(line_id)] = {**entry, **fields, "qty": amount}
     return True, f"L{line_id} +{qty} 已暂存"
 
 
@@ -236,7 +254,7 @@ def _add_to_bucket(
 SaveResult = Tuple[int, List[str]]  # (成功行数, 消息)
 
 
-def _save_receive(task: WmsTask, bucket: Dict[str, Any], user) -> SaveResult:
+def _save_receive(task: WmsTask, bucket: Dict[str, Any], request: HttpRequest) -> SaveResult:
     """收货：调用 save_receiving_snapshot（幂等覆盖“未过账快照”）。"""
     ok, msgs = 0, []
     for line_id_str, e in bucket.items():
@@ -250,17 +268,19 @@ def _save_receive(task: WmsTask, bucket: Dict[str, Any], user) -> SaveResult:
             "product": getattr(line, "product", None),  # 服务层可用 line 识别 product
             "location": None,  # 如需，可由 e['location_id'] 查询后传入
             "lot_no": e.get("lot_no"),
-            "expiry_date": e.get("expiry_date"),
+            "expiry_date": date.fromisoformat(e["expiry_date"]) if e.get("expiry_date") else None,
             "serial": e.get("serial_no"),
             "qty": Decimal(e.get("qty") or 0),
         }
-        tasking_services.save_receiving_snapshot(line_id, [item], operator=user, source="WEB")
+        tasking_services.save_receiving_snapshot(
+            line_id, [item], operator=request.user, source="WEB"
+        )
         ok += 1
     return ok, msgs
 
 
-def _save_via_scan_task(task: WmsTask, bucket: Dict[str, Any], user) -> SaveResult:
-    """上架/拣货/复核/打包/发运：统一走 scan_task；from/to/lot/serial/expiry 由服务层解释。"""
+def _save_via_scan_task(task: WmsTask, bucket: Dict[str, Any], request: HttpRequest) -> SaveResult:
+    """上架/拣货/复核：统一走 scan_task；from/to/lot/serial/expiry 由服务层解释。"""
     ok, msgs = 0, []
     for line_id_str, e in bucket.items():
         line_id = int(line_id_str)
@@ -272,14 +292,27 @@ def _save_via_scan_task(task: WmsTask, bucket: Dict[str, Any], user) -> SaveResu
         item = {
             "qty": Decimal(e.get("qty") or 0),
             "lot_no": e.get("lot_no"),
-            "expiry_date": e.get("expiry_date"),
+            "expiry_date": date.fromisoformat(e["expiry_date"]) if e.get("expiry_date") else None,
             "serial": e.get("serial_no"),
             "location_id": e.get("location_id"),  # 来源库位（如拣货/复核）
             "to_location_id": e.get("to_location_id"),  # 目标库位（如上架/移库）
         }
-        tasking_services.scan_task(task_line_id=line_id, items=[item], operator=user, source="WEB")
+        tasking_services.scan_task(
+            task_line_id=line_id, items=[item], operator=request.user, source="WEB"
+        )
         ok += 1
     return ok, msgs
+
+
+@transaction.atomic
+def _save_outbound(task: WmsTask, bucket: Dict[str, Any], request: HttpRequest) -> SaveResult:
+    """Claim and record the entire draft or roll back every line and the claim."""
+    if not bucket:
+        return 0, []
+    task = outbound_work.begin(request, task)
+    for line_id, fields in bucket.items():
+        outbound_work.record(request.user, task, {**fields, "line_id": int(line_id)}, source="WEB")
+    return len(bucket), []
 
 
 # ---- 任务类型 -> 面板与保存函数 映射 ----
@@ -287,7 +320,7 @@ def _save_via_scan_task(task: WmsTask, bucket: Dict[str, Any], user) -> SaveResu
 class OpHandler:
     slug: str
     panel_tpl: str
-    save_snapshot: Callable[[WmsTask, Dict[str, Any], Any], SaveResult]
+    save_snapshot: Callable[[WmsTask, Dict[str, Any], HttpRequest], SaveResult]
     parse_hint: str = PARSE_HINT
 
 
@@ -300,9 +333,9 @@ HANDLERS: Dict[str, OpHandler] = {
     WmsTask.TaskType.REVIEW: OpHandler(
         "review", "console/op/panels/review.html", _save_via_scan_task
     ),
-    WmsTask.TaskType.PACK: OpHandler("pack", "console/op/panels/pack.html", _save_via_scan_task),
+    WmsTask.TaskType.PACK: OpHandler("pack", "console/op/panels/pack.html", _save_outbound),
     WmsTask.TaskType.DISPATCH: OpHandler(
-        "dispatch", "console/op/panels/dispatch.html", _save_via_scan_task
+        "dispatch", "console/op/panels/dispatch.html", _save_outbound
     ),
 }
 
@@ -312,20 +345,24 @@ class OpTaskListView(LoginRequiredMixin, ListView):
     model = WmsTask
     template_name = "console/op/task_list.html"
     paginate_by = 30
+    extra_context = {"task_types": [(kind, kind.label) for kind in HANDLERS]}
 
     def get_queryset(self):
-        qs = WmsTask.objects.filter(
-            task_type__in=HANDLERS.keys(), status__in=ALLOWED_STATUSES
-        ).order_by("-id")
+        qs = (
+            WmsTask.objects.select_related("warehouse", "owner")
+            .filter(task_type__in=HANDLERS.keys(), status__in=ALLOWED_STATUSES)
+            .order_by("-id")
+        )
         t = self.request.GET.get("type")
         w = self.request.GET.get("warehouse")
         o = self.request.GET.get("owner")
         if t:
             qs = qs.filter(task_type=t)
-        if w:
-            qs = qs.filter(warehouse_id=w)
-        if o:
-            qs = qs.filter(owner_id=o)
+        for field, value in (("warehouse_id", w), ("owner_id", o)):
+            if value:
+                if not value.isdecimal() or len(value) > 19:
+                    return qs.none()
+                qs = qs.filter(**{field: value})
         return _scope_task_queryset(
             qs,
             self.request.user,
@@ -337,6 +374,11 @@ class OpTaskListView(LoginRequiredMixin, ListView):
 class OpTaskDetailView(LoginRequiredMixin, DetailView):
     model = WmsTask
     template_name = "console/op/task_detail.html"
+
+    def get_template_names(self):
+        if self.object.task_type in outbound_work.TYPES:
+            return ["console/op/outbound_work.html"]
+        return super().get_template_names()
 
     def get_object(self, queryset=None):
         return _get_task_or_404(self.request, self.kwargs["pk"])
@@ -351,7 +393,9 @@ class OpTaskDetailView(LoginRequiredMixin, DetailView):
                 "handler": handler,
                 "session_items": bucket,
                 "scan_form": ScanForm(),
-                "manual_form": ManualForm(),
+                "manual_form": (
+                    OutboundWorkForm() if task.task_type in outbound_work.TYPES else ManualForm()
+                ),
                 "confirm_form": ConfirmForm(),
                 "parse_hint": handler.parse_hint if handler else PARSE_HINT,
                 "lines": WmsTaskLine.objects.only("id").filter(task_id=task.id).order_by("id"),
@@ -359,7 +403,63 @@ class OpTaskDetailView(LoginRequiredMixin, DetailView):
                 "focus_line_id": self.request.GET.get("line") or "",
             }
         )
+        if task.task_type in outbound_work.TYPES:
+            lines = (
+                task.lines.exclude(status="CANCELLED")
+                .select_related("product__base_uom", "from_location")
+                .order_by("id")
+            )
+            ctx["lines"] = lines
+            ctx["active"] = task.status in outbound_work.ACTIVE
+            ctx["can_finish"] = (
+                bool(lines)
+                and not bucket
+                and all(line.qty_plan == line.qty_done > 0 for line in lines)
+            )
+            if task.task_type == "PACK" and task.status == "COMPLETED":
+                ctx["dispatch"] = _scope_task_queryset(
+                    WmsTask.objects.filter(
+                        task_type="DISPATCH",
+                        source_pk=task.source_pk,
+                        task_group_no=task.task_no,
+                        owner_id=task.owner_id,
+                        warehouse_id=task.warehouse_id,
+                        status__in=outbound_work.ACTIVE,
+                    ),
+                    self.request.user,
+                    endpoint="console.op.task_detail",
+                ).first()
         return ctx
+
+
+def _session_response(request, task, message, ok=False):
+    if task.task_type in outbound_work.TYPES and not request.headers.get("HX-Request"):
+        (messages.success if ok else messages.error)(request, message)
+        return redirect("op:task_detail", pk=task.pk)
+    return render(
+        request,
+        "console/op/_session_items.html",
+        {
+            "task": task,
+            "session_items": _session_bucket(request, task.pk),
+            "message": message,
+            "ok": ok,
+        },
+    )
+
+
+def _stage(request, task, payload):
+    ok, msg = _add_to_bucket(task, _session_bucket(request, task.pk), payload)
+    if ok:
+        request.session.modified = True
+    return _session_response(request, task, msg, ok)
+
+
+def _work_error(exc):
+    detail = exc.detail
+    if isinstance(detail, dict):
+        detail = next(iter(detail.values()))
+    return str(detail[0] if isinstance(detail, list) else detail)
 
 
 # ---- 交互端点（HTMX）----
@@ -368,22 +468,10 @@ class OpScanView(LoginRequiredMixin, View):
         task = _get_task_or_404(request, pk, endpoint="console.op.scan")
         if not _task_action_allowed(request.user, task, endpoint="console.op.scan"):
             return HttpResponseForbidden("需要仓库操作权限")
-        f = ScanForm(request.POST)
-        bucket = _session_bucket(request, task.id)
-        if f.is_valid():
-            payload = parse_payload(f.cleaned_data["payload"])
-            ok, msg = _add_to_bucket(task, bucket, payload)
-            request.session.modified = True
-            return render(
-                request,
-                "console/op/_session_items.html",
-                {"task": task, "session_items": bucket, "message": msg, "ok": ok},
-            )
-        return render(
-            request,
-            "console/op/_session_items.html",
-            {"task": task, "session_items": bucket, "message": "无效输入", "ok": False},
-        )
+        form = ScanForm(request.POST)
+        if not form.is_valid():
+            return _session_response(request, task, "请扫描或输入行号和数量。")
+        return _stage(request, task, parse_payload(form.cleaned_data["payload"]))
 
 
 class OpManualView(LoginRequiredMixin, View):
@@ -391,34 +479,7 @@ class OpManualView(LoginRequiredMixin, View):
         task = _get_task_or_404(request, pk, endpoint="console.op.manual")
         if not _task_action_allowed(request.user, task, endpoint="console.op.manual"):
             return HttpResponseForbidden("需要仓库操作权限")
-        f = ManualForm(request.POST)
-        bucket = _session_bucket(request, task.id)
-        if f.is_valid():
-            payload = {
-                k: f.cleaned_data.get(k)
-                for k in (
-                    "line_id",
-                    "qty",
-                    "lot_no",
-                    "expiry_date",
-                    "serial_no",
-                    "location_id",
-                    "to_location_id",
-                )
-                if f.cleaned_data.get(k) not in (None, "")
-            }
-            ok, msg = _add_to_bucket(task, bucket, payload)
-            request.session.modified = True
-            return render(
-                request,
-                "console/op/_session_items.html",
-                {"task": task, "session_items": bucket, "message": msg, "ok": ok},
-            )
-        return render(
-            request,
-            "console/op/_session_items.html",
-            {"task": task, "session_items": bucket, "message": "手工录入校验失败", "ok": False},
-        )
+        return _stage(request, task, request.POST)
 
 
 class OpSaveSnapshotView(LoginRequiredMixin, View):
@@ -431,37 +492,23 @@ class OpSaveSnapshotView(LoginRequiredMixin, View):
         ):
             return HttpResponseForbidden("需要仓库操作权限")
         if not ConfirmForm(request.POST).is_valid():
-            bucket = _session_bucket(request, task.id)
-            return render(
-                request,
-                "console/op/_session_items.html",
-                {"task": task, "session_items": bucket, "message": "请勾选确认保存", "ok": False},
-            )
+            return _session_response(request, task, "请勾选确认保存")
         handler = HANDLERS.get(task.task_type)
         if not handler:
-            bucket = _session_bucket(request, task.id)
-            return render(
-                request,
-                "console/op/_session_items.html",
-                {
-                    "task": task,
-                    "session_items": bucket,
-                    "message": f"未注册的任务类型：{task.task_type}",
-                    "ok": False,
-                },
-            )
+            return _session_response(request, task, f"未注册的任务类型：{task.task_type}")
         bucket = _session_bucket(request, task.id)
-        ok_count, msgs = handler.save_snapshot(task, bucket, request.user)
-        return render(
-            request,
-            "console/op/_session_items.html",
-            {
-                "task": task,
-                "session_items": bucket,
-                "message": f"已保存 {ok_count} 行快照" + (("; " + "; ".join(msgs)) if msgs else ""),
-                "ok": True,
-            },
-        )
+        try:
+            ok_count, msgs = handler.save_snapshot(task, bucket, request)
+        except APIException as exc:
+            return _session_response(request, task, _work_error(exc))
+        if task.task_type in outbound_work.TYPES:
+            if not ok_count:
+                return _session_response(request, task, "没有待保存的数量。")
+            bucket.clear()
+            request.session.modified = True
+            return _session_response(request, task, f"已保存 {ok_count} 行，已更新完成数量。", True)
+        msg = f"已保存 {ok_count} 行快照" + (("；" + "；".join(msgs)) if msgs else "")
+        return _session_response(request, task, msg, True)
 
 
 class OpPostView(LoginRequiredMixin, View):
@@ -474,24 +521,23 @@ class OpPostView(LoginRequiredMixin, View):
             manager_allowed=True,
         ):
             return HttpResponseForbidden("需要仓库操作权限")
+        work = task.task_type in outbound_work.TYPES
         if not ConfirmForm(request.POST).is_valid():
-            bucket = _session_bucket(request, task.id)
-            return render(
-                request,
-                "console/op/_session_items.html",
-                {"task": task, "session_items": bucket, "message": "请勾选确认过账", "ok": False},
-            )
+            return _session_response(request, task, "请勾选确认完工" if work else "请勾选确认过账")
+        if work:
+            if _session_bucket(request, task.pk):
+                return _session_response(request, task, "请先保存或清空暂存明细。")
+            try:
+                task = outbound_work.finish(request, task)
+            except APIException as exc:
+                return _session_response(request, task, _work_error(exc))
+            return _session_response(request, task, f"{task.get_task_type_display()}已完成。", True)
         try:
             tasking_services._run_posting_handler(task.id, by_user=request.user, note="操作台过账")
             msg, ok = "过账成功", True
         except Exception as e:
             msg, ok = f"过账失败：{e}", False
-        bucket = _session_bucket(request, task.id)
-        return render(
-            request,
-            "console/op/_session_items.html",
-            {"task": task, "session_items": bucket, "message": msg, "ok": ok},
-        )
+        return _session_response(request, task, msg, ok)
 
 
 class OpClearView(LoginRequiredMixin, View):
@@ -503,11 +549,7 @@ class OpClearView(LoginRequiredMixin, View):
         if str(pk) in store:
             store[str(pk)] = {}
             request.session.modified = True
-        return render(
-            request,
-            "console/op/_session_items.html",
-            {"task": task, "session_items": {}, "message": "已清空暂存", "ok": True},
-        )
+        return _session_response(request, task, "已清空暂存", True)
 
 
 def _allowed_wh_ids_for(user) -> set[int]:
@@ -783,6 +825,9 @@ class OpLineEditView(LoginRequiredMixin, View):
         if not self._check_wh(request.user, line):
             return HttpResponseForbidden("无权限")
 
+        if line.task.task_type in outbound_work.TYPES:
+            return redirect(f"{reverse('op:task_detail', args=[line.task_id])}?line={line.id}")
+
         # —— 行表单（白名单）——
         lf = _line_form_fields(line.task.task_type)
         LineForm = (
@@ -836,6 +881,9 @@ class OpLineEditView(LoginRequiredMixin, View):
             manager_allowed=True,
         ):
             return HttpResponseForbidden("需要仓库操作权限")
+
+        if line.task.task_type in outbound_work.TYPES:
+            return HttpResponseForbidden("请从任务页按行录入打包或发运数量。")
 
         # 构建两个表单（同一个 <form> 提交，前缀区分）
         lf = _line_form_fields(line.task.task_type)

@@ -15,6 +15,7 @@ test('operator receives each serial in the original task and replays a lost resp
   ]
   const task = {
     id: 5, task_no: 'RCV-5', status: 'IN_PROGRESS', is_assigned_to_me: true, can_record: true, lines,
+    require_batch_traceability: true,
   }
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const url = new URL(route.request().url())
@@ -74,7 +75,10 @@ test('operator receives each serial in the original task and replays a lost resp
   expect(receipts).toHaveLength(0)
   const serial = serialLine.locator('.field-group').filter({ hasText: '本件序列号' }).locator('input')
   const lot = serialLine.locator('.field-group').filter({ hasText: '批次号' }).locator('input')
+  const warning = serialLine.getByText('该货主要求批次追溯，未填批次号的库存不可销售。')
+  await expect(warning).toBeVisible()
   await lot.fill('LOT-A')
+  await expect(warning).toHaveCount(0)
   await serial.fill('SN-001')
   await serial.press('Enter')
   await expect.poll(() => receipts.length).toBe(1)

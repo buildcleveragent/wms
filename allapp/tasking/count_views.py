@@ -12,10 +12,12 @@ from rest_framework.response import Response
 
 from allapp.accounts.access import AccessScope
 from allapp.core.choices import ZoneType
-from allapp.tasking import count_excel, counting
+from allapp.tasking import count_excel, count_results_excel, counting
+from allapp.tasking.count_history import PostedCounts
 from allapp.tasking.count_inventory import SNAPSHOT_KEY
 from allapp.tasking.count_options import can_manage_count, count_options, count_scope_details
 from allapp.tasking.count_policy import (
+    COUNT_PENDING_REVIEW,
     COUNT_WORK_STATUSES,
     can_operate_count,
     hide_count_book,
@@ -36,7 +38,7 @@ class CountTaskCreateSerializer(CountContextSerializer):
     location_id = serializers.IntegerField(required=False, allow_null=True)
     location_prefix = serializers.CharField(required=False, allow_blank=True)
     product_id = serializers.IntegerField(required=False, allow_null=True)
-    batch_no = serializers.CharField(required=False, allow_blank=True)
+    batch_no = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     exclude_zero_onhand = serializers.BooleanField(default=False)
     max_lines = serializers.IntegerField(default=1000, min_value=1, max_value=10000)
     blind = serializers.BooleanField(default=True)
@@ -154,6 +156,9 @@ class CountLineSerializer(serializers.ModelSerializer):
     serial_no = serializers.CharField(
         source=f"plan_meta.{SNAPSHOT_KEY}.serial_no", read_only=True, default=None
     )
+    carried_from_round = serializers.IntegerField(
+        source="plan_meta.count_carried_from.round", read_only=True, default=None
+    )
     qty_counted = serializers.DecimalField(
         source="countlineextra.qty_counted",
         max_digits=18,
@@ -202,6 +207,7 @@ class CountLineSerializer(serializers.ModelSerializer):
             "qty_diff",
             "count_status",
             "countorder",
+            "carried_from_round",
             "status",
         ]
 
@@ -211,6 +217,7 @@ class CountLineSerializer(serializers.ModelSerializer):
         if hide_count_book(instance.task, request.user if request else None, context=self.context):
             data.pop("qty_book", None)
             data.pop("qty_diff", None)
+            data.pop("carried_from_round", None)
         return data
 
 
@@ -227,7 +234,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
             stages = {
                 "draft": Q(status__in=["DRAFT", "READY"]),
                 "work": Q(status__in=COUNT_WORK_STATUSES),
-                "review": Q(status="COMPLETED", review_status="PENDING"),
+                "review": COUNT_PENDING_REVIEW,
                 "posting": Q(
                     status="COMPLETED",
                     review_status="APPROVED",
@@ -245,13 +252,7 @@ class CountTaskViewSet(viewsets.GenericViewSet):
         if requested:
             qs = qs.filter(status__in=requested)
         elif self.action == "list" and not stage:
-            qs = qs.filter(
-                Q(status__in=COUNT_WORK_STATUSES)
-                | Q(
-                    status=WmsTask.Status.COMPLETED,
-                    review_status=WmsTask.ReviewStatus.PENDING,
-                )
-            )
+            qs = qs.filter(Q(status__in=COUNT_WORK_STATUSES) | COUNT_PENDING_REVIEW)
         return qs.order_by("-id")
 
     def _task(self, pk, *, for_update=False):
@@ -275,6 +276,18 @@ class CountTaskViewSet(viewsets.GenericViewSet):
                 getattr(exc, "message_dict", None) or getattr(exc, "messages", None) or str(exc)
             )
             raise serializers.ValidationError(detail) from exc
+
+    @action(methods=["get"], detail=False, url_path="posted-history")
+    def posted_history(self, request):
+        return Response(PostedCounts(request.user, request.query_params).report())
+
+    @action(methods=["get"], detail=False, url_path="posted-history/options")
+    def posted_options(self, request):
+        return Response(PostedCounts(request.user, {}).options())
+
+    @action(methods=["get"], detail=False, url_path=r"posted-history/(?P<task_id>[0-9]+)")
+    def posted_detail(self, request, task_id):
+        return Response(PostedCounts(request.user, request.query_params).detail(task_id))
 
     def list(self, request):
         data = CountTaskSerializer(
@@ -359,6 +372,29 @@ class CountTaskViewSet(viewsets.GenericViewSet):
         self._task(pk)
         assignment = self._run(counting.claim_count_task, int(pk), by_user=request.user)
         return Response({"detail": "claimed", "assignment_id": assignment.id})
+
+    @action(methods=["get"], detail=True, url_path="result-template")
+    def result_template(self, request, pk=None):
+        return self._run(count_results_excel.template, self._task(pk), request.user)
+
+    @action(methods=["post"], detail=True, url_path="result-preview")
+    def result_preview(self, request, pk=None):
+        return Response(
+            self._run(
+                count_results_excel.preview, self._task(pk), request.user, request.FILES.get("file")
+            )
+        )
+
+    @action(methods=["post"], detail=True, url_path="result-confirm")
+    def result_confirm(self, request, pk=None):
+        result = self._run(
+            count_results_excel.confirm,
+            self._task(pk),
+            request.user,
+            request.FILES.get("file"),
+            request.data.get("preview_token"),
+        )
+        return Response(result, status=409 if result["errors"] else 200)
 
     @action(methods=["post"], detail=True)
     def record(self, request, pk=None):

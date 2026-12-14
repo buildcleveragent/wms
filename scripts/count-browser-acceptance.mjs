@@ -213,6 +213,10 @@ async function checkLayerRecording(page) {
   await scan.press('Enter')
   const choices = page.locator('.count-candidate')
   await expect(choices).toHaveCount(2)
+  if (config.scenario === 'unbatched-layers-390') {
+    await expect(choices.filter({ hasText: '批次：未记录' })).toHaveCount(2)
+    await expect(choices.filter({ hasText: '2031-01-01' })).toContainText('COUNT-CAGE-2')
+  }
   await choices.filter({ hasText: 'COUNT-CAGE-1' }).click()
   if (android) {
     await page.evaluate(code => {

@@ -32,3 +32,36 @@
 .change-list #changelist {
   overflow-x: auto !important;
 }
+
+/* 任务行的长单号和商品名可以换行，窄屏只在表格内横向滚动。 */
+.change-list.model-wmstaskline #content-start {
+  min-width: 0;
+}
+
+.change-list.model-wmstaskline #result_list {
+  width: 100% !important;
+}
+
+.change-list.model-wmstaskline #result_list tbody td:is(
+  .field-task, .field-product, .field-from_location, .field-to_location
+) {
+  min-width: 6em;
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+.change-list.model-wmstaskline #result_list tbody th {
+  vertical-align: middle;
+}
+
+@media (max-width: 1024px) {
+  .change-list.model-wmstaskline #toolbar {
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+
+  .change-list.model-wmstaskline #changelist-search > div {
+    flex: 1;
+  }
+}

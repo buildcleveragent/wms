@@ -451,10 +451,11 @@ class Command(BaseCommand):
                             existing.base_uom = base_uom
                             existing.category = category
                             existing.extra = extra_val
-                            existing.expiry_control = expiry_control_val
-                            existing.expiry_basis = expiry_basis_val
-                            existing.shelf_life_days = shelf_life_days_val
-                            existing.fefo_required = fefo_required_val
+                            if expiry_control_in is not None or expiry_control_val:
+                                existing.expiry_control = expiry_control_val
+                                existing.expiry_basis = expiry_basis_val
+                                existing.shelf_life_days = shelf_life_days_val
+                                existing.fefo_required = fefo_required_val
 
                             existing.full_clean()
                             existing.save()

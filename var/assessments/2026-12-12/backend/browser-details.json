@@ -1,0 +1,279 @@
+{
+  "source": "scripts/test_*browser_acceptance.py, real Django test LiveServer + Chromium, synthetic records",
+  "boss": [
+    {
+      "width": 390,
+      "status": "PASS",
+      "requests": 38,
+      "responses": {
+        "200": 34,
+        "401": 1,
+        "403": 1,
+        "204": 1,
+        "404": 1
+      }
+    },
+    {
+      "width": 1440,
+      "status": "PASS",
+      "requests": 38,
+      "responses": {
+        "200": 34,
+        "401": 1,
+        "403": 1,
+        "204": 1,
+        "404": 1
+      }
+    }
+  ],
+  "counts": [
+    {
+      "scenario": "android-layers-390",
+      "browser": "Chromium",
+      "flow_complete": true,
+      "checks": [
+        "login and homepage count entry: count-browser-worker",
+        "page content, no error overlay, no runtime exceptions, no horizontal overflow"
+      ],
+      "findings": [],
+      "console": [
+        "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector",
+        "Failed to load resource: net::ERR_FAILED",
+        "Failed to load resource: net::ERR_FAILED"
+      ],
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "status": "PASS",
+      "database_assertions": "PASS"
+    },
+    {
+      "scenario": "closure-1280",
+      "browser": "Chromium",
+      "flow_complete": true,
+      "checks": [
+        "login and homepage count entry: count-manager",
+        "login and homepage count entry: count-browser-worker",
+        "response lost after real DB commit: retry used the same key and was idempotent",
+        "operator final submission returns to the work list with an explicit pending-review result and no stale actions or 404",
+        "real automatic recount, manager approval, transactional posting failure and successful retry",
+        "page content, no error overlay, no runtime exceptions, no horizontal overflow"
+      ],
+      "findings": [],
+      "console": [
+        "Failed to load resource: net::ERR_FAILED",
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "status": "PASS",
+      "database_assertions": "PASS"
+    },
+    {
+      "scenario": "closure-390",
+      "browser": "Chromium",
+      "flow_complete": true,
+      "checks": [
+        "login and homepage count entry: count-manager",
+        "login and homepage count entry: count-browser-worker",
+        "response lost after real DB commit: retry used the same key and was idempotent",
+        "operator final submission returns to the work list with an explicit pending-review result and no stale actions or 404",
+        "real automatic recount, manager approval, transactional posting failure and successful retry",
+        "page content, no error overlay, no runtime exceptions, no horizontal overflow"
+      ],
+      "findings": [],
+      "console": [
+        "Failed to load resource: net::ERR_FAILED",
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+      ],
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "status": "PASS",
+      "database_assertions": "PASS"
+    }
+  ],
+  "movement": [
+    {
+      "app": "wmspda",
+      "kind": "move",
+      "status": "PASS",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "scope": "real API login/claim/start/4+4+2, lost response, edited retry blocked, same-payload replay, final posting",
+      "consoleMessages": [
+        "Failed to load resource: net::ERR_CONTENT_LENGTH_MISMATCH"
+      ]
+    },
+    {
+      "app": "wmsandroid",
+      "kind": "move",
+      "status": "PASS",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scope": "real API login/claim/start/4+4+2, lost response, edited retry blocked, same-payload replay, final posting",
+      "consoleMessages": [
+        "Failed to load resource: net::ERR_CONTENT_LENGTH_MISMATCH"
+      ]
+    },
+    {
+      "app": "wmspda",
+      "kind": "replenish",
+      "status": "PASS",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "scope": "real API login/claim/start/4+4+2, lost response, edited retry blocked, same-payload replay, final posting",
+      "consoleMessages": [
+        "Failed to load resource: net::ERR_CONTENT_LENGTH_MISMATCH"
+      ]
+    },
+    {
+      "app": "wmsandroid",
+      "kind": "replenish",
+      "status": "PASS",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scope": "real API login/claim/start/4+4+2, lost response, edited retry blocked, same-payload replay, final posting",
+      "consoleMessages": [
+        "Failed to load resource: net::ERR_CONTENT_LENGTH_MISMATCH"
+      ]
+    }
+  ],
+  "boss_console": {
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)": 2,
+    "Failed to load resource: the server responded with a status of 403 (Forbidden)": 2,
+    "Failed to load resource: the server responded with a status of 404 (Not Found)": 2
+  },
+  "artifacts": [
+    {
+      "path": "admin.png",
+      "sha256": "77bbd0be076bb52a69a1a8dd1e9277fb78cc435563cce8d245254df826acd10c"
+    },
+    {
+      "path": "android-layers-390/unsaved-count.png",
+      "sha256": "217c78d8ae27ff0a14f6b43096761e8a583194dcb9a589c81e35b7c319f91a2d"
+    },
+    {
+      "path": "bill-1440.png",
+      "sha256": "cba4f88c061c8d91500adffe52609bfae9dbf6e3c69d8d3c867c2d33680a3164"
+    },
+    {
+      "path": "bill-390.png",
+      "sha256": "c182a5306b8e7c9ac9eb30d2a7937648199556d6aa8f04ad0feabcfe83d68387"
+    },
+    {
+      "path": "closure-1280/draft.png",
+      "sha256": "88f564fc28ead294c2d674225a488c7b2ddb27f9a6eeb1fc92acd5e3f61b1281"
+    },
+    {
+      "path": "closure-1280/operator-submitted.png",
+      "sha256": "441f09347074086c2df3e1c320aae49319284f06ce39919e20a7e43f32da14c3"
+    },
+    {
+      "path": "closure-1280/posted.png",
+      "sha256": "2829bc02f4c468d815cfc3291050469129bc119b763450b5b0b85c739e6ee983"
+    },
+    {
+      "path": "closure-1280/posting-failed.png",
+      "sha256": "e9cb08038350d92922e4108711d77e55cf77771b619775b1d014cb7d595ab1c5"
+    },
+    {
+      "path": "closure-1280/recount.png",
+      "sha256": "5b29f916bd7d288ce62674c362354d90dc46b82d0fd95a704b5b183458e92d9d"
+    },
+    {
+      "path": "closure-390/draft.png",
+      "sha256": "a147151d74cdf75be4aa562d9f63bec0da3f52fded7ba8f5a7af8c87aca8115d"
+    },
+    {
+      "path": "closure-390/operator-submitted.png",
+      "sha256": "588c0b3802737eebc322502fe9fc5de09a536ed1e78f5f736c8b404d0d2e7956"
+    },
+    {
+      "path": "closure-390/posted.png",
+      "sha256": "6d433fc60408cb4d5c9f08890150d1639377bf2de109a4c5ab064302ae7c8c95"
+    },
+    {
+      "path": "closure-390/posting-failed.png",
+      "sha256": "6414918dcf0b44dca6896496870168a5d1dd58639e4acc742bb61f2a6518389e"
+    },
+    {
+      "path": "closure-390/recount.png",
+      "sha256": "bccca50643526ce1f78b9d9f8b2439fae20ee2f9ade6c4b2d3954b725be588c5"
+    },
+    {
+      "path": "home-1440.png",
+      "sha256": "441e801cbaed64942a718b9b5b8b17c5f0b6fad033527eb105f0d8b0bb533c2d"
+    },
+    {
+      "path": "home-390.png",
+      "sha256": "3a68f69f0c6712fa2ef0a7a00e536f46d966e43c488636f0d7bb8ba63814a39b"
+    },
+    {
+      "path": "movement/wmsandroid-move.png",
+      "sha256": "2aa702a13c1658513caeccee170aee3e626751e86b1e073662efde026bb47955"
+    },
+    {
+      "path": "movement/wmsandroid-replenish.png",
+      "sha256": "43d3f3d2bb069a4753583669db3e72475fb041aadda99edadbe8d94d470438c7"
+    },
+    {
+      "path": "movement/wmspda-move.png",
+      "sha256": "c500b9260fafb68263709a7fe6aceb5e86e4b25ef0d5f9d526976ca0b5b360ed"
+    },
+    {
+      "path": "movement/wmspda-replenish.png",
+      "sha256": "78e4cd24998f7eb3dcb07d1d5cd80793cac3fc76c216a4cad5f4691e3578caed"
+    },
+    {
+      "path": "pos-return/mixed/lose-receipt.png",
+      "sha256": "d1a25c99494c047c2e0d0052cfcbdfc6f877b145062b07470bd18364a4bec19e"
+    },
+    {
+      "path": "pos-return/mixed/restored-return.png",
+      "sha256": "022c7b85b19aeb20e4b6e377e6114c6259468cb801b29556614ee68ff522eb34"
+    },
+    {
+      "path": "pos-return/mixed/retry.png",
+      "sha256": "f71c1ad89beaca75bf1c8363e2a8528b11da18afd58a25b95304039a16832204"
+    },
+    {
+      "path": "precision-1440.png",
+      "sha256": "9189efaf2ee78a4ef889b90d8e01b9f9e8ffc07c7a92a75a0ce242d9c092b093"
+    },
+    {
+      "path": "precision-390.png",
+      "sha256": "9c21cebf17e0616c825c97f608edd133360fe9569915ec3250d2218d622fd3cb"
+    },
+    {
+      "path": "receivables-1440.xlsx",
+      "sha256": "783230ebed26a699131a852abc2f5c84307747960cf69c8e71d5a9342bfeab8c"
+    },
+    {
+      "path": "receivables-390.xlsx",
+      "sha256": "8d609f2e89cf5f6dbe11d8d178801baa1c8641e9482504604a54629cdab2478c"
+    },
+    {
+      "path": "sales-miniapp.png",
+      "sha256": "1044fafb9a26a4ee082db03300d45ac3d58bbb872bb4f85ab622a2fbb68aa274"
+    },
+    {
+      "path": "wmsownersale.png",
+      "sha256": "cb9c85e39c0904ef9b2011748780fd3e1069929c03b382d1e4f9fc5fcee1decc"
+    }
+  ],
+  "artifact_folder_local_temporary": "/tmp/wms-assessment-20261212-root/browsers/browser",
+  "note": "Two browser scripts write results.json in the shared artifact folder. For the first owner, mall and admin test and for POS returns see browser.json and browser.events.jsonl. Only file digests, not image or workbook data, are retained here."
+}

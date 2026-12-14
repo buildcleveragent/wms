@@ -24,12 +24,14 @@ from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
 from allapp.outbound.authz import get_assisted_order_for_task
 
+from . import outbound_work
 from .models import (
     TaskAssignment,
     TaskScanLog,
@@ -405,6 +407,32 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     ]
     ordering = ["-created_at"]
 
+    @action(detail=False, methods=["get"], url_path="outbound-work")
+    def outbound_queue(self, request):
+        kind = request.query_params.get("task_type")
+        if kind not in outbound_work.TYPES:
+            raise DRFValidationError("请选择打包或发运任务。")
+        tasks = outbound_work.visible_tasks(self.get_queryset(), request.user).filter(
+            task_type=kind, status__in=outbound_work.ACTIVE
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            tasks = tasks.filter(Q(task_no__icontains=search) | Q(ref_no__icontains=search))
+        pager = PageNumberPagination()
+        pager.page_size = 30
+        page = pager.paginate_queryset(tasks.order_by("-is_mine", "pk"), request)
+        return pager.get_paginated_response([outbound_work.summary(task) for task in page])
+
+    @action(detail=True, methods=["get"], url_path="outbound-work")
+    def outbound_detail(self, request, pk=None):
+        tasks = outbound_work.visible_tasks(self.get_queryset(), request.user)
+        return Response(outbound_work.detail(get_object_or_404(tasks, pk=pk)))
+
+    @action(detail=True, methods=["post"], url_path="claim")
+    def claim(self, request, pk=None):
+        outbound_work.begin(request, self.get_object())
+        return self.outbound_detail(request, pk)
+
     def get_serializer_class(self):  # type: ignore[override]
         if self.action == "list":
             return WmsTaskBriefSerializer
@@ -491,12 +519,15 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
         res = self._svc_or_501("task_start", request=request, task=task)
         if isinstance(res, Response):
             return res
-        serializer = self.get_serializer(task)
+        serializer = self.get_serializer(res if isinstance(res, WmsTask) else task)
         return Response(serializer.data)
 
     @action(detail=True, methods=["post"], url_path="complete")
     def complete(self, request, pk=None):
         task = self.get_object()
+        if task.task_type in outbound_work.TYPES:
+            completed = outbound_work.finish(request, task)
+            return Response(self.get_serializer(completed).data)
         self._gate_task_action(
             task,
             permission=_TASKING_OPERATOR_PERMISSION,
@@ -591,6 +622,8 @@ class WmsTaskViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="scan")
     def scan(self, request, pk=None):
         task = self.get_object()
+        if task.task_type in outbound_work.TYPES:
+            return Response(outbound_work.record(request.user, task, request.data))
         if task.task_type == WmsTask.TaskType.RELOC:
             raise DRFValidationError(
                 "移库任务必须通过 /api/relocation/pda/tasks/{id}/record/ 执行。"

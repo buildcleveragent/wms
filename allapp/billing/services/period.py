@@ -354,21 +354,6 @@ def lock_period(
     返回:
         已关账的 BillingPeriod（status=CLOSED）
     """
-    ensure_close_readiness(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        start_date=start_date,
-        end_date=end_date,
-    )
-    if _billing_accuracy_gate_enabled("BILLING_RECONCILIATION_GATE_LOCK_ENABLED"):
-        _ensure_reconciliation_for_date_range(
-            stage="锁账",
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
     period, created = _get_or_create_period_locked(
         owner_id=owner_id,
         warehouse_id=warehouse_id,
@@ -384,6 +369,22 @@ def lock_period(
             f"{period.start_date}~{period.end_date}, expected {start_date}~{end_date}."
         )
 
+    # Lock the same period as storage writers before reading the settlement evidence.
+    ensure_close_readiness(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    if _billing_accuracy_gate_enabled("BILLING_RECONCILIATION_GATE_LOCK_ENABLED"):
+        _ensure_reconciliation_for_date_range(
+            stage="锁账",
+            owner_id=owner_id,
+            warehouse_id=warehouse_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
+
     # 步骤 3: 批量将 OPEN + 尚未挂靠任何 period 的 accrual 锁定
     # 使用 QuerySet.update 而非逐条 save，因为只是做状态迁移，不需要 full_clean
     # period__isnull=True 防止误将已属于其他 period 的 accrual 抢占
@@ -397,6 +398,9 @@ def lock_period(
         .filter(service_date__gte=start_date, service_date__lte=end_date)
         .update(status=AccrualStatus.LOCKED, period=period)
     )
+    # A writer may have added a charge after readiness was checked. Validate
+    # the actual rows before any adjustments; an error rolls back the whole lock.
+    period.validate_accrual_currency()
 
     # 步骤 4: 去重 — 同一 event 因改价产生的多条 accrual，只保留最新价格的那条
     voided_count = _dedup_locked_accruals(period)
@@ -511,6 +515,16 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
     Simulate the full lock_period flow in memory without writing to DB.
     Returns per-accrual detail with original and adjusted amounts.
     """
+    period = BillingPeriod.objects.filter(
+        owner_id=owner_id, warehouse_id=warehouse_id, label=label
+    ).first() or BillingPeriod(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        label=label,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    period.validate_accrual_currency()
     warnings = inventory_close_warnings(owner_id, warehouse_id, start_date, end_date)
     accruals_qs = (
         BillingAccrual.objects.filter(
@@ -575,23 +589,6 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
             "adjustments_applied": 0,
             "accruals": [],
         }
-
-    # We need a temporary "fake" period object for bundle rule selection.
-    # Try to find existing or build a transient one (not saved).
-    period = BillingPeriod.objects.filter(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        label=label,
-    ).first()
-    if period is None:
-        period = BillingPeriod(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            label=label,
-            start_date=start_date,
-            end_date=end_date,
-            status=PeriodStatus.OPEN,
-        )
 
     # Monkey-patch accrual objects for in-memory adjustment
     # We need the actual DB accrual objects for the queryset-based cap/bundle logic

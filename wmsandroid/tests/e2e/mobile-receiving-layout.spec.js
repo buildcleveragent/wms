@@ -21,6 +21,7 @@ test('short receiving screens can scroll the final date control clear of the fix
   await page.getByTestId('product-search-input').locator('input').fill('QA-SKU')
   await page.getByTestId('product-search-submit').click()
   await expect(page.locator('.picker-button')).toHaveCount(2)
+  await expect(page.locator('.lot-warning')).toHaveCount(0)
   const scrollable = page.locator('.content')
   expect(await scrollable.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
   await scrollable.evaluate(el => { el.scrollTop = el.scrollHeight })

@@ -22,7 +22,7 @@ from allapp.inventory.models import InventoryDetail, InventoryTransaction
 from allapp.locations.models import Location, Subwarehouse, Warehouse
 from allapp.outbound.models import OutboundOrder, OutboundOrderLine
 from allapp.outbound.reorder import SHANGHAI, datetime
-from allapp.products.models import Product, ProductUom
+from allapp.products.models import Product, ProductPackage, ProductUom
 
 
 class ReorderFixture:
@@ -148,6 +148,36 @@ class ReorderFixture:
 
 
 class OwnerReorderTests(ReorderFixture, TestCase):
+    def test_sales_validation_applies_physical_quantities_per_line(self):
+        self.product.serial_control = True
+        self.product.save()
+        self.stock.product = self.product
+        self.stock.serial_no = "SN-ORDER"
+        self.stock.onhand_qty = 1
+        self.stock.damaged_qty = self.stock.allocated_qty = self.stock.locked_qty = 0
+        self.stock.save()
+        data = self.payload("0.5")
+        data["items"].append({**data["items"][0], "line_key": "second"})
+        response = self.client.post("/api/outbound/orders/validate/", data, format="json")
+        self.assertFalse(response.data["can_submit"])
+        self.assertTrue(all("序列号" in str(row["issues"]) for row in response.data["items"]))
+        self.assertEqual(self.create(data).status_code, 409)
+        self.assertEqual(OutboundOrder.objects.count(), 1)
+
+    def test_order_with_no_break_policy_requires_a_whole_number_of_boxes(self):
+        ProductPackage.objects.create(
+            product=self.product,
+            uom=ProductUom.objects.create(code="BX-ORDER", name="箱"),
+            qty_in_base=6,
+        )
+        self.product.break_box_allowed = False
+        self.product.save()
+        bad = self.create(self.payload("3"))
+        self.assertEqual(bad.status_code, 409, bad.data)
+        self.assertIn("拆箱", str(bad.data))
+        ok = self.create(self.payload("6"), key="whole-package")
+        self.assertEqual(ok.status_code, 201, ok.data)
+
     def test_preview_preserves_lines_and_uses_current_price_without_writes(self):
         OutboundOrderLine.objects.create(
             order=self.order, product=self.product, base_qty=1, base_price=10

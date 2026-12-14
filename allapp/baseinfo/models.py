@@ -39,6 +39,14 @@ class Owner(BaseModel, AddressMixin):
         default=False,
         help_text=("启用后，具备专用权限的仓库操作员可代该货主新建并完成出库。"),
     )
+    require_batch_traceability = models.BooleanField(
+        "强制批次追溯",
+        default=False,
+        help_text=(
+            "启用后，该货主所有仓库的商品均须有批次号才能销售，已有库存和预留也适用。"
+            "关闭时，商品可记录批次，缺少批次号不影响销售。"
+        ),
+    )
 
     # 证照信息ImageField(upload_to='owner_pictures/', blank=True, null=True)
     business_license = models.CharField("营业执照", max_length=100, blank=True, null=True)

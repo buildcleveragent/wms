@@ -1,0 +1,187 @@
+{
+  "note": "Counts of main nodes only, excluding subtests. No production data. Commands require APP_ENV=test, MySQL 8 wms_db_test, a fresh WMS_TEST_MANIFEST and artifact destinations. See README.md.",
+  "totals": {
+    "project": {
+      "PASS": 422
+    },
+    "audit": {
+      "PASS": 8,
+      "FAIL": 17
+    },
+    "repeat": {
+      "FAIL": 5
+    }
+  },
+  "jobs": {
+    "core": {
+      "status": "PASS",
+      "collected": 146,
+      "main_counts": {
+        "PASS": 146
+      },
+      "subtest_counts": {
+        "passed": 23
+      },
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:23:51.135111+00:00",
+      "finished_utc": "2026-12-12T13:33:49.863269+00:00",
+      "summary": "146 passed, 23 subtests passed in 598.64s (0:09:58)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short allapp/test_business_flows.py allapp/inventory/test_sale_eligibility.py allapp/inbound/test_customer_returns.py allapp/inventory/test_posting_fail_closed.py allapp/inventory/test_posting_concurrency.py allapp/inventory/test_owner_invariants.py allapp/inventory/test_locking.py allapp/outbound/test_standard_order_atomicity.py allapp/outbound/test_ownership_transfer.py allapp/pos/test_checkout_concurrency.py allapp/pos/test_cross_flow_acceptance.py allapp/pos/test_repayment_concurrency.py"
+    },
+    "probes": {
+      "status": "FAIL",
+      "collected": 17,
+      "main_counts": {
+        "PASS": 5,
+        "FAIL": 12
+      },
+      "subtest_counts": {},
+      "exit_code": 1,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:34:39.231760+00:00",
+      "finished_utc": "2026-12-12T13:35:16.551974+00:00",
+      "summary": "12 failed, 5 passed in 37.30s",
+      "group": "audit",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short /wms/var/assessments/2026-12-12/backend/assessment_cases.py"
+    },
+    "trade": {
+      "status": "PASS",
+      "collected": 125,
+      "main_counts": {
+        "PASS": 125
+      },
+      "subtest_counts": {
+        "passed": 38
+      },
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:35:20.998182+00:00",
+      "finished_utc": "2026-12-12T13:37:29.635708+00:00",
+      "summary": "125 passed, 38 subtests passed in 128.62s (0:02:08)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short allapp/accounts/tests.py::AccessScopeTests allapp/accounts/tests.py::JwtSessionLifecycleTests allapp/accounts/test_owner_finance.py allapp/billing/tests.py::BillingMetricGenerationTests::test_full_scheduler_completes_partial_day_and_matches_forced_control allapp/billing/tests.py::BillingSettlementConcurrencyTests allapp/billing/test_p1_receivables.py allapp/billing/test_billing_regressions.py allapp/reports/test_daily_billing_alerts.py allapp/core/tests.py::DataAccuracyCommandTests allapp/pos/tests.py::PosApiTests::test_missing_pos_price_needs_positive_onsite_price_and_audits_it allapp/pos/tests.py::PosApiTests::test_pos_price_mode_and_explicit_gift_are_audited_separately allapp/pos/tests.py::PosApiTests::test_negotiated_amount_partial_returns_absorb_rounding_remainder allapp/pos/tests.py::PosApiTests::test_payment_failure_rolls_back_already_posted_pos_pick allapp/pos/test_sale_zone_scope.py allapp/salesapp/tests.py::SaleMiniPaymentConcurrencyTests allapp/salesapp/tests.py::SaleMiniApiTests::test_multi_owner_checkout_splits_orders_and_keeps_inventory_accurate allapp/salesapp/tests.py::SaleMiniApiTests::test_legacy_multi_package_order_list_and_detail_preserve_amount_and_buyer_scope allapp/salesapp/tests.py::SaleMiniApiTests::test_checkout_replay_conflict_repurchase_and_account_isolation allapp/salesapp/tests.py::SaleMiniApiTests::test_multi_owner_checkout_retry_after_rollback_and_binding_revocation allapp/salesapp/tests.py::SaleMiniApiTests::test_late_payment_queues_one_refund_without_restoring_inventory allapp/salesapp/tests.py::SaleMiniApiTests::test_signed_encrypted_payment_callback_runs_full_crypto_and_business_flow allapp/salesapp/tests.py::SaleMiniApiTests::test_wechat_payment_callback_marks_paid_idempotently allapp/salesapp/tests.py::SaleMiniApiTests::test_refund_network_failures_follow_backoff_then_require_manual_action allapp/salesapp/tests.py::SaleMiniApiTests::test_payment_callback_rolls_back_all_business_state_on_failure"
+    },
+    "browser": {
+      "status": "PASS",
+      "collected": 7,
+      "main_counts": {
+        "PASS": 7
+      },
+      "subtest_counts": {},
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:37:33.716697+00:00",
+      "finished_utc": "2026-12-12T13:39:37.023801+00:00",
+      "summary": "7 passed in 123.29s (0:02:03)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short scripts/test_real_browser_acceptance.py scripts/test_boss_browser_acceptance.py scripts/test_pos_return_browser_acceptance.py::test_pda_recovers_committed_partial_return_after_restart\\[mixed\\] scripts/test_count_browser_acceptance.py::test_real_count_browser\\[closure-390\\] scripts/test_count_browser_acceptance.py::test_real_count_browser\\[closure-1280\\] scripts/test_count_browser_acceptance.py::test_real_count_browser\\[android-layers-390\\]"
+    },
+    "stock": {
+      "status": "PASS",
+      "collected": 80,
+      "main_counts": {
+        "PASS": 80
+      },
+      "subtest_counts": {
+        "passed": 2
+      },
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:39:41.763105+00:00",
+      "finished_utc": "2026-12-12T13:42:41.336801+00:00",
+      "summary": "80 passed, 2 subtests passed in 179.54s (0:02:59)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short allapp/inbound/tests.py allapp/inbound/test_order_and_pda_api.py allapp/tasking/test_count_history.py allapp/tasking/test_count_recount.py allapp/tasking/test_count_results_excel.py::test_partial_count_repeat_and_finish_with_scanner allapp/tasking/test_count_results_excel.py::test_permissions_scope_and_revoked_assignment allapp/tasking/test_count_results_excel.py::test_late_conflict_rejects_entire_batch_and_can_be_corrected allapp/tasking/test_count_results_excel.py::test_concurrent_confirmation_records_once allapp/tasking/test_count_results_excel.py::test_failure_in_second_chunk_rolls_back_first_chunk allapp/tasking/test_count_acceptance.py::test_posted_quantity_summary_transactions_and_retry_agree allapp/tasking/test_count_acceptance.py::test_post_failure_after_first_stock_write_rolls_back_and_can_retry allapp/tasking/test_count_acceptance.py::test_count_post_time_rolls_back_if_journal_commit_fails allapp/tasking/test_count_acceptance.py::test_concurrent_post_changes_stock_only_once allapp/tasking/test_count_inventory_integration.py allapp/tasking/test_movement_api_acceptance.py::test_scans_4_4_2_post_once_and_replay_is_stable allapp/tasking/test_movement_api_acceptance.py::test_feature_disabled_and_unscoped_account_rejected allapp/tasking/test_movement_api_acceptance.py::test_posting_failure_keeps_scan_and_manager_can_retry allapp/inventory/test_daily_close.py allapp/outbound/test_pda_returns.py::test_mixed_return_and_reverse_preserves_new_damage allapp/outbound/test_warehouse_review_contracts.py allapp/tasking/test_count_posted_at_migration.py"
+    },
+    "operations": {
+      "status": "PASS",
+      "collected": 49,
+      "main_counts": {
+        "PASS": 49
+      },
+      "subtest_counts": {
+        "passed": 13
+      },
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:42:50.815357+00:00",
+      "finished_utc": "2026-12-12T13:43:56.533101+00:00",
+      "summary": "49 passed, 13 subtests passed in 65.68s (0:01:05)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short allapp/locations/tests.py allapp/baseinfo/tests.py allapp/products/test_package_identifier_registry.py allapp/products/test_identifier_registry.py allapp/inbound/test_arrivals.py::ArrivalTests::test_full_batch_damage_and_later_delivery allapp/inbound/test_arrivals.py::ArrivalTests::test_all_rejected_has_no_stock_or_putaway allapp/inbound/test_arrivals.py::ArrivalTests::test_audit_failure_rolls_back_inventory_and_retry_is_idempotent allapp/inbound/test_arrivals.py::ArrivalTests::test_serial_and_expiry_controls_and_putaway_preserve_evidence allapp/outbound/test_drop_ship_import_security.py::DropShipImportSecurityTests::test_external_identifier_is_owner_scoped_and_conflicts_fail_closed allapp/outbound/test_drop_ship_import_security.py::DropShipImportSecurityTests::test_unpriced_import_and_retry_keep_original_pricing allapp/outbound/test_production_remediation.py::OutboundProductionRemediationTests::test_real_review_pack_dispatch_chain_closes_standard_order allapp/inventory/test_owner_access_regression.py allapp/inventory/test_daily_close_review.py::ReviewFlowTests::test_double_sign_return_resubmit_stale_and_alert_reopen allapp/inventory/test_daily_close_review.py::ReviewFlowTests::test_read_scope_includes_only_own_finance_and_private_downloads_require_warehouse allapp/billing/test_inventory_close_warnings.py allapp/tasking/test_home_todos.py::HomeTodosTests::test_count_review_matches_scoped_queue_and_tracks_decisions allapp/tasking/test_home_todos.py::HomeTodosTests::test_count_review_requires_client_opt_in_and_management_permission allapp/pos/tests.py::PosApiTests::test_checkout_accepts_split_payments_and_shift_close_uses_payment_lines allapp/pos/tests.py::PosApiTests::test_partial_credit_and_repayment_reduce_customer_debt_and_shift_cash allapp/pos/tests.py::PosApiTests::test_shift_close_records_cash_and_non_cash_differences allapp/reports/tests.py::BossDashboardApiTests::test_boss_home_keeps_currencies_and_bill_statuses_separate allapp/reports/tests.py::BossDashboardApiTests::test_historical_inventory_never_falls_back_to_current_inventory allapp/reports/tests.py::PdaThroughputApiTests::test_throughput_rejects_other_warehouse_for_scoped_user allapp/reports/tests.py::PdaThroughputApiTests::test_throughput_details_reject_other_owner_for_owner_scoped_user"
+    },
+    "profile": {
+      "status": "PASS",
+      "collected": 3,
+      "main_counts": {
+        "PASS": 3
+      },
+      "subtest_counts": {},
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:44:01.698030+00:00",
+      "finished_utc": "2026-12-12T13:45:42.887540+00:00",
+      "summary": "3 passed in 101.17s (0:01:41)",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db -q --tb=short scripts/test_boss_query_acceptance.py scripts/test_count_performance.py scripts/test_posting_capacity.py"
+    },
+    "confirmation": {
+      "status": "FAIL",
+      "collected": 8,
+      "main_counts": {
+        "PASS": 3,
+        "FAIL": 5
+      },
+      "subtest_counts": {},
+      "exit_code": 1,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:46:21.406116+00:00",
+      "finished_utc": "2026-12-12T13:47:13.230989+00:00",
+      "summary": "5 failed, 3 passed in 51.71s",
+      "group": "audit",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db -q --tb=short /wms/var/assessments/2026-12-12/backend/confirmation_cases.py"
+    },
+    "extended": {
+      "status": "PASS",
+      "collected": 12,
+      "main_counts": {
+        "PASS": 12
+      },
+      "subtest_counts": {},
+      "exit_code": 0,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:47:19.422584+00:00",
+      "finished_utc": "2026-12-12T13:47:39.638844+00:00",
+      "summary": "12 passed in 20.18s",
+      "group": "project",
+      "duplicate_node_count": 0,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short allapp/inventory/test_snapshot_balances.py allapp/billing/tests.py::BillingApiTests::test_bill_exports_do_not_leak_another_owner allapp/pos/tests.py::PosApiTests::test_checkout_rounds_amounts_consistently_across_sale_order_and_stats allapp/pos/tests.py::PosApiTests::test_checkout_accepts_zero_total_gift_sale_and_posts_stock allapp/pos/tests.py::PosApiTests::test_checkout_rejects_explicit_amount_price_mismatch allapp/pos/tests.py::PosApiTests::test_legacy_pos_zero_amount_fingerprint_replays_without_new_gift_intent"
+    },
+    "repeat": {
+      "status": "FAIL",
+      "collected": 5,
+      "main_counts": {
+        "FAIL": 5
+      },
+      "subtest_counts": {},
+      "exit_code": 1,
+      "unexpected_nodes": [],
+      "started_utc": "2026-12-12T13:47:46.436628+00:00",
+      "finished_utc": "2026-12-12T13:48:08.839394+00:00",
+      "summary": "5 failed in 22.32s",
+      "group": "repeat",
+      "duplicate_node_count": 5,
+      "command": ".venv/bin/pytest --reuse-db --fast-password-hashers -q --tb=short /wms/var/assessments/2026-12-12/backend/assessment_cases.py::test_correct_one_storage_day\\[2-3\\] /wms/var/assessments/2026-12-12/backend/assessment_cases.py::test_count_freeze_vs_physical_return\\[confirm\\] /wms/var/assessments/2026-12-12/backend/assessment_cases.py::test_count_vs_batch_arrival\\[receive\\] /wms/var/assessments/2026-12-12/backend/assessment_cases.py::test_console_outbound_entry\\[DISPATCH\\] /wms/var/assessments/2026-12-12/backend/assessment_cases.py::test_arrival_tasks_billing"
+    }
+  }
+}

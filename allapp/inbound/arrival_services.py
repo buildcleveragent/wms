@@ -311,6 +311,8 @@ def save_order(user, data, pk=None):
             row.product = products[payload["product_id"]]
             row.base_uom = row.product.base_uom.code
             row.base_qty = payload["base_qty"]
+            if row.product.serial_control and row.base_qty % 1:
+                raise ValidationError("序列号商品必须按整件预约到货。")
             row.base_price = payload.get("base_price", ZERO)
             row.note = payload.get("note", "")
             row.save()
@@ -555,6 +557,15 @@ def task_action(user, order, receipt, task, action, data):
     event(order, user, action, receipt=receipt, snapshot={"task_id": task.pk})
 
 
+def validate_serial_receipt(product, serial, ok, damaged, rejected):
+    """Each serial belongs to exactly one acceptance outcome."""
+    if product.serial_control:
+        if not serial or sorted((ok, damaged, rejected)) != [0, 0, 1]:
+            raise ValidationError("序列号商品必须逐件登记，每件只能选择合格、破损或拒收之一。")
+    elif serial:
+        raise ValidationError("非序列号商品不能填写序列号。")
+
+
 def save_batch(user, order, receipt, data):
     require(user, {"warehouse_operator"}, "tasking.claim_task_as_wh_operator")
     owns_task(user, receipt.task)
@@ -596,15 +607,14 @@ def save_batch(user, order, receipt, data):
         if payload["qty_reject"] and not payload.get("reject_reason", "").strip():
             raise ValidationError("拒收原因必填。")
         serial = payload.get("serial_no", "").strip().upper()
-        if product.serial_control:
-            if not serial or total != 1 or (product.pk, serial) in serials:
+        validate_serial_receipt(
+            product, serial, payload["qty_ok"], payload["qty_damage"], payload["qty_reject"]
+        )
+        if serial:
+            if (product.pk, serial) in serials:
                 raise ValidationError("序列号商品必须逐件登记，每个序列号只能出现一次。")
             serials.add((product.pk, serial))
-        elif serial:
-            raise ValidationError("非序列号商品不能填写序列号。")
-        if product.batch_control and not payload.get("lot_no", "").strip():
-            raise ValidationError("批次管理商品必须填写批次。")
-        if product.expiry_control and not payload.get("exp_date"):
+        if product.requires_expiry_dates and not payload.get("exp_date"):
             raise ValidationError("效期管理商品必须填写到期日。")
         if (
             payload.get("mfg_date")
@@ -623,13 +633,13 @@ def save_batch(user, order, receipt, data):
             "qty_ok",
             "qty_damage",
             "qty_reject",
-            "lot_no",
             "mfg_date",
             "exp_date",
             "damage_reason",
             "reject_reason",
         ):
             setattr(row, field, payload.get(field))
+        row.lot_no = (payload.get("lot_no") or "").strip().upper()
         row.serial_no = serial
         row.save()
     removed = set(existing) - used
@@ -720,6 +730,9 @@ def batch_action(user, order_id, receipt_id, action, data):
                 raise ArrivalConflict("验收批次尚未填写或不能提交。")
             serial_filter = Q(pk__in=[])
             for row in receipt.lines.select_related("product__base_uom"):
+                validate_serial_receipt(
+                    row.product, row.serial_no, row.qty_ok, row.qty_damage, row.qty_reject
+                )
                 if row.base_uom != row.product.base_uom.code:
                     raise ValidationError("商品基本单位已变化，请核对后重新登记。")
                 if row.serial_no and row.qty_ok + row.qty_damage > 0:

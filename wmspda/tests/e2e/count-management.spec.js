@@ -136,3 +136,60 @@ test('operator cannot access creation or management tabs', async ({ page }) => {
   await expect(page.locator('.card')).toContainText('无盘点管理权限')
   await expect(page.getByText('保存草稿', { exact: true })).toHaveCount(0)
 })
+
+for (const mode of ['直接保存', '手动预览', '确认跳过']) {
+  test(`Excel 清单创建草稿 · ${mode}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const state = await setup(page)
+    let uploads = 0
+    await page.route('**/count-tasks/excel-preview/', route => {
+      uploads++
+      return route.fulfill({ json: {
+        product_count: 1, line_count: 1, skipped: mode === '确认跳过' ? 1 : 0,
+        preview_token: 'tested-selection', rows: [],
+      } })
+    })
+    await page.getByText('新建盘点', { exact: true }).click()
+    await expect(page).toHaveTitle('新建盘点')
+    await picker(page, '选择仓库')
+    await picker(page, '选择货主')
+    await page.locator('.select').filter({ hasText: '全仓（所选货主）' }).click()
+    await page.locator('.uni-picker-container .uni-picker-item:visible').filter({ hasText: 'Excel 货品清单' }).click()
+
+    const save = page.locator('.save')
+    await expect(save).toHaveAttribute('disabled')
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByText('选择 Excel 文件', { exact: true }).click()
+    await (await chooser).setFiles({ name: '盘点货品清单.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from('mock workbook for the upload endpoint'),
+    })
+    await expect(save).not.toHaveAttribute('disabled')
+    expect(uploads).toBe(0)
+    if (mode === '直接保存') {
+      await page.screenshot({ path: testInfo.outputPath('selected.png'), fullPage: true })
+    }
+    if (mode === '手动预览') {
+      await page.getByText('预览清单', { exact: true }).click()
+      await expect(page.locator('.summary')).toContainText('预计盘点明细 1 条')
+    }
+    if (mode === '确认跳过') {
+      await save.click()
+      await expect(page.getByText(/确认跳过 1 条/)).toBeVisible()
+      expect(state.calls).not.toContain('create')
+      await expect(save).toHaveAttribute('disabled')
+      await page.locator('.import .uni-switch-input').click()
+    }
+
+    const create = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/pda/count-tasks/')
+    await save.click()
+    expect((await create).postDataJSON()).toMatchObject({
+      scope: 'EXCEL', preview_token: 'tested-selection', confirm_skip: mode === '确认跳过',
+    })
+    await expect(page.getByText('PD-E2E-001', { exact: true })).toBeVisible()
+    await expect(page.locator('vite-error-overlay')).toHaveCount(0)
+    expect(state.calls).toEqual(['create'])
+    expect(uploads).toBe(1)
+    expect(state.errors).toEqual([])
+  })
+}

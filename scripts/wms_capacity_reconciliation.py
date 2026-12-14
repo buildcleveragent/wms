@@ -27,6 +27,7 @@ CHECKS = {
     "billing": {
         "billing_metric_non_negative",
         "billing_accrual_consistency",
+        "billing_daily_storage_consistency",
         "billing_event_pricing_completeness",
         "billing_locked_period_linkage",
         "billing_invoiced_accrual_linkage",

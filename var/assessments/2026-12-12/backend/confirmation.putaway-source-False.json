@@ -1,0 +1,23 @@
+{
+  "count_blocked": false,
+  "at_source": false,
+  "before": "5.0000",
+  "after": "10.0000",
+  "lock_active": true,
+  "closed": true,
+  "posting_error": false,
+  "transactions": [
+    [
+      "RECEIVE",
+      "5.0000"
+    ],
+    [
+      "MOVE_OUT",
+      "-5.0000"
+    ],
+    [
+      "MOVE_IN",
+      "5.0000"
+    ]
+  ]
+}

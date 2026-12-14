@@ -1,12 +1,14 @@
 # inbound/admin.py
 import logging
+from decimal import Decimal
 
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import SimpleListFilter
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import models as dj_models
 from django.db import transaction
+from django.db.models import OuterRef, Prefetch, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.urls import path, reverse
 from django.utils import timezone
@@ -17,13 +19,13 @@ from allapp.accounts.access import AccessScope
 from allapp.accounts.audit import record_audit_event
 from allapp.baseinfo.models import Supplier
 from allapp.core.admin_base import AdvancedAdminBase, BaseReadonlyAdmin
-from allapp.core.formatters import format_product_qty
+from allapp.core.formatters import format_decimal, format_product_qty
 from allapp.products.identifier_lookup import (
     UnifiedProductAdminSearchMixin,
     filter_by_product_search,
 )
 from allapp.products.models import Product
-from allapp.tasking.models import WmsTaskLine
+from allapp.tasking.models import TaskScanLog, WmsTaskLine
 
 from .models import (
     InboundOrder,
@@ -810,6 +812,23 @@ class MyTaskFilter(SimpleListFilter):
         return queryset.filter(assigned_to=request.user)
 
 
+def _valid_receipt_scans():
+    return TaskScanLog.objects.filter(status=TaskScanLog.ScanStatus.OK).exclude(
+        review_status=TaskScanLog.ReviewStatus.REJECTED
+    )
+
+
+def _with_received_qty(lines):
+    scan_totals = (
+        _valid_receipt_scans()
+        .filter(task_line_id=OuterRef("pk"), task_id=OuterRef("task_id"))
+        .order_by()
+        .values("task_line_id")
+        .annotate(qty=Sum(Coalesce("qty_base_delta", "qty_base"), default=Decimal(0)))
+    )
+    return lines.annotate(actual_received=Coalesce(Subquery(scan_totals.values("qty")), "qty_done"))
+
+
 class PdaNoOrderReceiveLineInline(admin.TabularInline):
     model = WmsTaskLine
     extra = 0
@@ -826,10 +845,15 @@ class PdaNoOrderReceiveLineInline(admin.TabularInline):
 
     def get_queryset(self, request):
         return (
-            super()
-            .get_queryset(request)
-            .select_related("product", "to_location")
-            .prefetch_related("scan_logs__location", "scan_logs__product")
+            _with_received_qty(super().get_queryset(request))
+            .select_related("product__base_uom", "to_location")
+            .prefetch_related(
+                Prefetch(
+                    "scan_logs",
+                    queryset=_valid_receipt_scans().select_related("location").order_by("id")[:6],
+                    to_attr="receipt_scans",
+                )
+            )
         )
 
     def has_add_permission(self, request, obj=None):
@@ -852,12 +876,12 @@ class PdaNoOrderReceiveLineInline(admin.TabularInline):
     def qty_done_display(self, obj):
         return format_html(
             '<div style="text-align:right; min-width:72px;">{}</div>',
-            format_product_qty(obj.qty_done, obj.product),
+            format_decimal(obj.actual_received, places=6),
         )
 
     @admin.display(description="扫描批次/效期/库位")
     def scan_summary(self, obj):
-        scans = list(obj.scan_logs.all()[:6])
+        scans = obj.receipt_scans
         if not scans:
             return "-"
 
@@ -869,8 +893,7 @@ class PdaNoOrderReceiveLineInline(admin.TabularInline):
             lot_no = scan.lot_no or "-"
             exp_date = scan.exp_date.isoformat() if scan.exp_date else "-"
             qty = scan.qty_base_delta if scan.qty_base_delta is not None else scan.qty_base
-            product = scan.product or obj.product
-            qty_display = format_product_qty(qty, product)
+            qty_display = format_decimal(qty, places=6)
             parts.append(f"{location} / {lot_no} / {exp_date} / {qty_display}")
         if len(scans) > 5:
             parts.append("...")
@@ -939,14 +962,26 @@ class PdaNoOrderReceiveAdmin(UnifiedProductAdminSearchMixin, admin.ModelAdmin):
     )
 
     def get_queryset(self, request):
+        lines = _with_received_qty(WmsTaskLine.objects.all())
+        # Aggregate inside the task so that product and batch search joins cannot multiply lines.
+        totals = (
+            lines.filter(task_id=OuterRef("pk"))
+            .order_by()
+            .values("task_id")
+            .annotate(qty=Sum("actual_received"))
+        )
         queryset = (
             super()
             .get_queryset(request)
             .filter(pda_no_order_receive_q())
             .select_related("owner", "warehouse", "created_by", "posted_by")
-            .annotate(
-                _line_count=dj_models.Count("lines", distinct=True),
-                _qty_done=dj_models.Sum("lines__qty_done"),
+            .annotate(_qty_done=Coalesce(Subquery(totals.values("qty")), Decimal(0)))
+            .prefetch_related(
+                Prefetch(
+                    "lines",
+                    queryset=lines.select_related("product").order_by("id")[:4],
+                    to_attr="summary_lines",
+                )
             )
         )
         return AccessScope.for_user(request.user).filter_queryset(
@@ -976,7 +1011,7 @@ class PdaNoOrderReceiveAdmin(UnifiedProductAdminSearchMixin, admin.ModelAdmin):
 
     @admin.display(description="商品摘要")
     def items_summary(self, obj):
-        lines = list(obj.lines.select_related("product").order_by("id")[:4])
+        lines = obj.summary_lines
         if not lines:
             return "-"
 
@@ -989,15 +1024,15 @@ class PdaNoOrderReceiveAdmin(UnifiedProductAdminSearchMixin, admin.ModelAdmin):
                 or str(line.product_id or "")
             )
             name = getattr(product, "name", "") or ""
-            qty = line.qty_done or line.qty_plan
-            parts.append(f"{code} {name} x {format_product_qty(qty, product)}".strip())
-        if len(lines) > 3 or getattr(obj, "_line_count", 0) > 3:
+            qty = format_decimal(line.actual_received, places=6)
+            parts.append(f"{code} {name} x {qty}".strip())
+        if len(lines) > 3:
             parts.append("...")
         return "；".join(parts)
 
     @admin.display(description="收货数量", ordering="_qty_done")
     def received_qty(self, obj):
-        return obj._qty_done or 0
+        return format_decimal(obj._qty_done, places=6)
 
 
 class InboundReceiptLineInline(admin.TabularInline):

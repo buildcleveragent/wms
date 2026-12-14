@@ -2,9 +2,9 @@
   <view class="import">
     <view class="hint">选择仓库和货主后下载模板，填写货主商品编码即可显示商品名称。库位编码留空时，盘点该货品在所选仓库的全部有记录库位和批次。</view>
     <view class="actions">
-      <button size="mini" :disabled="working || !form.warehouse_id || !form.owner_id" @click="download">下载 Excel 模板</button>
-      <button size="mini" :disabled="working || !form.owner_id" @click="choose">{{ file ? '更换 Excel 文件' : '选择 Excel 文件' }}</button>
-      <button size="mini" :disabled="working || !file || !form.owner_id" @click="preview">{{ working ? '处理中…' : '预览清单' }}</button>
+      <button size="mini" :disabled="disabled || working || !form.warehouse_id || !form.owner_id" @click="download">下载 Excel 模板</button>
+      <button size="mini" :disabled="disabled || working || !form.owner_id" @click="choose">{{ file ? '更换 Excel 文件' : '选择 Excel 文件' }}</button>
+      <button size="mini" :disabled="disabled || working || !file || !form.owner_id" @click="preview">{{ working ? '处理中…' : '预览清单' }}</button>
       <text v-if="file">{{ file.name }}</text>
     </view>
     <view v-if="error" class="issue">{{ error }}</view>
@@ -18,19 +18,18 @@
         </view>
       </scroll-view>
       <view v-if="result.skipped && result.preview_token" class="actions">
-        <switch :checked="confirmed" @change="confirmSkip"/><text>确认跳过 {{ result.skipped }} 条无可盘明细的记录</text>
+        <switch :checked="confirmed" :disabled="disabled" @change="confirmed = $event.detail.value"/><text>确认跳过 {{ result.skipped }} 条无可盘明细的记录</text>
       </view>
     </template>
   </view>
 </template>
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '@/utils/request'
 import { chooseExcelFile } from '@/utils/excelFilePicker'
 import { countError, countPayload } from '@/utils/counting'
 
-const props = defineProps({ form: { type: Object, required: true } })
-const emit = defineEmits(['ready'])
+const props = defineProps({ form: { type: Object, required: true }, disabled: Boolean })
 const file = ref(null), result = ref(null), confirmed = ref(false)
 const working = ref(false), error = ref('')
 let version = 0
@@ -40,17 +39,23 @@ function invalidate() {
   result.value = null
   confirmed.value = false
   error.value = ''
-  emit('ready', null)
 }
 watch(() => [props.form.owner_id, props.form.warehouse_id, props.form.exclude_zero_onhand, props.form.max_lines], invalidate, { flush: 'sync' })
 onBeforeUnmount(invalidate)
 
-function updateReady() {
-  const token = result.value?.preview_token
-  emit('ready', token && (!result.value.skipped || confirmed.value)
-    ? { preview_token: token, confirm_skip: confirmed.value } : null)
+const canSave = computed(() => Boolean(
+  file.value && props.form.warehouse_id && props.form.owner_id && !working.value &&
+  (!result.value || (result.value.preview_token && (!result.value.skipped || confirmed.value)))
+))
+
+async function prepareDraft() {
+  if (!canSave.value) return null
+  if (!result.value) await preview()
+  if (!canSave.value || !result.value?.preview_token) return null
+  return { preview_token: result.value.preview_token, confirm_skip: confirmed.value }
 }
-function confirmSkip(event) { confirmed.value = event.detail.value; updateReady() }
+
+defineExpose({ canSave, prepareDraft })
 
 async function download() {
   working.value = true
@@ -83,7 +88,6 @@ async function preview() {
     const data = await api.previewCountExcel(file.value.path, countPayload(props.form))
     if (seq !== version) return
     result.value = data
-    updateReady()
   } catch (err) { if (seq === version) error.value = countError(err) }
   finally { if (seq === version) working.value = false }
 }

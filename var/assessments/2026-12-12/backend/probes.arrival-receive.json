@@ -1,0 +1,13 @@
+{
+  "stage": "receive",
+  "before": "5.0000",
+  "after": "10.0000",
+  "source_lock_still_active": true,
+  "transactions": [
+    [
+      "RECEIVE",
+      "5.0000"
+    ]
+  ],
+  "blocked": false
+}

@@ -53,7 +53,7 @@ export function chooseExcelFile(options = {}) {
   const fallbackName = options.fallbackName || 'Excel导入.xlsx'
   const cachePrefix = options.cachePrefix || 'excel-import'
   // #ifdef APP-PLUS
-  return chooseWithAndroidDocument(fallbackName, cachePrefix)
+  return chooseWithAndroidDocument(fallbackName, cachePrefix, options.maxBytes)
   // #endif
 
   // #ifdef MP-WEIXIN

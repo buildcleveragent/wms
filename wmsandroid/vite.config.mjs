@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { renderAndroidNetworkSecurityConfig } from './config/androidNetworkSecurity.mjs'
+import localH5Assets from '../frontend/local-h5-assets.mjs'
 
 const CONFIG_DIRECTORY = fileURLToPath(new URL('.', import.meta.url))
 const PROJECT_ROOT = resolve(process.env.UNI_INPUT_DIR || CONFIG_DIRECTORY)
@@ -47,6 +48,7 @@ export default defineConfig(({ mode }) => {
   return {
     root: PROJECT_ROOT,
     envDir: PROJECT_ROOT,
+    css: { postcss: { plugins: platform === 'h5' ? [localH5Assets()] : [] } },
     plugins: [
       androidNetworkSecurityPlugin({ platform, apiBaseUrl }),
       uni(),

@@ -1,0 +1,659 @@
+{
+  "workload": "One SKU per worker, one unit per inventory receipt posting",
+  "warehouse_lock_query_ms": "Warehouse SELECT FOR UPDATE including the database round trip",
+  "warmup": "One unmeasured receipt per worker before each run",
+  "runs": [
+    {
+      "scenario": "same-warehouse-hotspot",
+      "workers": 4,
+      "warehouses": 1,
+      "postings": 20,
+      "postings_per_second": 3.2499972710992613,
+      "post_p95_ms": 1493.2267950002824,
+      "warehouse_lock_query_p95_ms": 1191.5139429997907,
+      "ledger_mismatches": 0,
+      "stock_mismatches": 0,
+      "samples": [
+        {
+          "task": "CAP-4-1-0-1",
+          "post_ms": 543.0572820000634,
+          "warehouse_lock_query_ms": 287.03579299963167
+        },
+        {
+          "task": "CAP-4-1-0-2",
+          "post_ms": 1235.698267999851,
+          "warehouse_lock_query_ms": 648.7943480001377
+        },
+        {
+          "task": "CAP-4-1-0-3",
+          "post_ms": 1213.3959429997958,
+          "warehouse_lock_query_ms": 882.0960610000839
+        },
+        {
+          "task": "CAP-4-1-0-4",
+          "post_ms": 1472.875059999751,
+          "warehouse_lock_query_ms": 984.2915799999901
+        },
+        {
+          "task": "CAP-4-1-0-5",
+          "post_ms": 1182.8341220002585,
+          "warehouse_lock_query_ms": 949.9168769998505
+        },
+        {
+          "task": "CAP-4-1-1-1",
+          "post_ms": 1001.9758019998335,
+          "warehouse_lock_query_ms": 772.6342470000418
+        },
+        {
+          "task": "CAP-4-1-1-2",
+          "post_ms": 1461.1681760002284,
+          "warehouse_lock_query_ms": 1191.5139429997907
+        },
+        {
+          "task": "CAP-4-1-1-3",
+          "post_ms": 1220.5331500003922,
+          "warehouse_lock_query_ms": 861.6659490003258
+        },
+        {
+          "task": "CAP-4-1-1-4",
+          "post_ms": 1481.8376210000679,
+          "warehouse_lock_query_ms": 1163.3232700000917
+        },
+        {
+          "task": "CAP-4-1-1-5",
+          "post_ms": 988.0696360000911,
+          "warehouse_lock_query_ms": 733.4110440001496
+        },
+        {
+          "task": "CAP-4-1-2-1",
+          "post_ms": 303.2557210003688,
+          "warehouse_lock_query_ms": 8.61226600000009
+        },
+        {
+          "task": "CAP-4-1-2-2",
+          "post_ms": 895.9523230000741,
+          "warehouse_lock_query_ms": 688.898275000156
+        },
+        {
+          "task": "CAP-4-1-2-3",
+          "post_ms": 1493.2267950002824,
+          "warehouse_lock_query_ms": 1255.1697310000236
+        },
+        {
+          "task": "CAP-4-1-2-4",
+          "post_ms": 1296.094267999706,
+          "warehouse_lock_query_ms": 980.7960289999755
+        },
+        {
+          "task": "CAP-4-1-2-5",
+          "post_ms": 1452.7529899996807,
+          "warehouse_lock_query_ms": 1161.2050429998817
+        },
+        {
+          "task": "CAP-4-1-3-1",
+          "post_ms": 795.6178069998714,
+          "warehouse_lock_query_ms": 525.7681009998123
+        },
+        {
+          "task": "CAP-4-1-3-2",
+          "post_ms": 1406.6501259999313,
+          "warehouse_lock_query_ms": 971.1348290002206
+        },
+        {
+          "task": "CAP-4-1-3-3",
+          "post_ms": 1132.8807250001773,
+          "warehouse_lock_query_ms": 778.1856390001849
+        },
+        {
+          "task": "CAP-4-1-3-4",
+          "post_ms": 1521.171224000227,
+          "warehouse_lock_query_ms": 1121.3753309998538
+        },
+        {
+          "task": "CAP-4-1-3-5",
+          "post_ms": 1051.6715160001695,
+          "warehouse_lock_query_ms": 785.2852890000577
+        }
+      ]
+    },
+    {
+      "scenario": "cross-warehouse",
+      "workers": 4,
+      "warehouses": 2,
+      "postings": 20,
+      "postings_per_second": 4.58944496476831,
+      "post_p95_ms": 1182.67505599988,
+      "warehouse_lock_query_p95_ms": 619.5260079998661,
+      "ledger_mismatches": 0,
+      "stock_mismatches": 0,
+      "samples": [
+        {
+          "task": "CAP-4-2-0-1",
+          "post_ms": 1216.7805600001884,
+          "warehouse_lock_query_ms": 531.7892149996624
+        },
+        {
+          "task": "CAP-4-2-0-2",
+          "post_ms": 747.5514510001631,
+          "warehouse_lock_query_ms": 399.06895600006465
+        },
+        {
+          "task": "CAP-4-2-0-3",
+          "post_ms": 838.5635640001965,
+          "warehouse_lock_query_ms": 279.3902540001909
+        },
+        {
+          "task": "CAP-4-2-0-4",
+          "post_ms": 726.7912980000801,
+          "warehouse_lock_query_ms": 391.7776650000633
+        },
+        {
+          "task": "CAP-4-2-0-5",
+          "post_ms": 816.287690000081,
+          "warehouse_lock_query_ms": 361.53929800002516
+        },
+        {
+          "task": "CAP-4-2-1-1",
+          "post_ms": 522.3931189998439,
+          "warehouse_lock_query_ms": 7.526482000230317
+        },
+        {
+          "task": "CAP-4-2-1-2",
+          "post_ms": 1118.2940540002164,
+          "warehouse_lock_query_ms": 633.6207849999482
+        },
+        {
+          "task": "CAP-4-2-1-3",
+          "post_ms": 617.8955779996613,
+          "warehouse_lock_query_ms": 321.4636560001054
+        },
+        {
+          "task": "CAP-4-2-1-4",
+          "post_ms": 981.5118510000502,
+          "warehouse_lock_query_ms": 524.4821920000504
+        },
+        {
+          "task": "CAP-4-2-1-5",
+          "post_ms": 675.336236000021,
+          "warehouse_lock_query_ms": 281.90570000015214
+        },
+        {
+          "task": "CAP-4-2-2-1",
+          "post_ms": 576.2026229999719,
+          "warehouse_lock_query_ms": 11.290880000160541
+        },
+        {
+          "task": "CAP-4-2-2-2",
+          "post_ms": 1077.0398849999765,
+          "warehouse_lock_query_ms": 619.5260079998661
+        },
+        {
+          "task": "CAP-4-2-2-3",
+          "post_ms": 611.0243739999532,
+          "warehouse_lock_query_ms": 310.6067650001023
+        },
+        {
+          "task": "CAP-4-2-2-4",
+          "post_ms": 970.4758940001739,
+          "warehouse_lock_query_ms": 525.8055430003878
+        },
+        {
+          "task": "CAP-4-2-2-5",
+          "post_ms": 690.9956950003107,
+          "warehouse_lock_query_ms": 291.8594259999736
+        },
+        {
+          "task": "CAP-4-2-3-1",
+          "post_ms": 1182.67505599988,
+          "warehouse_lock_query_ms": 496.92119800010914
+        },
+        {
+          "task": "CAP-4-2-3-2",
+          "post_ms": 797.5545929998589,
+          "warehouse_lock_query_ms": 421.7100880000544
+        },
+        {
+          "task": "CAP-4-2-3-3",
+          "post_ms": 822.9551629997331,
+          "warehouse_lock_query_ms": 270.31419000013557
+        },
+        {
+          "task": "CAP-4-2-3-4",
+          "post_ms": 734.9256140000762,
+          "warehouse_lock_query_ms": 419.28851500006203
+        },
+        {
+          "task": "CAP-4-2-3-5",
+          "post_ms": 818.7316039998223,
+          "warehouse_lock_query_ms": 363.62355699975524
+        }
+      ]
+    },
+    {
+      "scenario": "same-warehouse-hotspot",
+      "workers": 8,
+      "warehouses": 1,
+      "postings": 40,
+      "postings_per_second": 3.0836851301678485,
+      "post_p95_ms": 3168.748410000262,
+      "warehouse_lock_query_p95_ms": 2829.6443079998426,
+      "ledger_mismatches": 0,
+      "stock_mismatches": 0,
+      "samples": [
+        {
+          "task": "CAP-8-1-0-1",
+          "post_ms": 269.5701550001104,
+          "warehouse_lock_query_ms": 1.9414919997871039
+        },
+        {
+          "task": "CAP-8-1-0-2",
+          "post_ms": 3231.855085999996,
+          "warehouse_lock_query_ms": 2844.090350999977
+        },
+        {
+          "task": "CAP-8-1-0-3",
+          "post_ms": 2510.5424029998176,
+          "warehouse_lock_query_ms": 2298.506582999835
+        },
+        {
+          "task": "CAP-8-1-0-4",
+          "post_ms": 2428.5728089998884,
+          "warehouse_lock_query_ms": 2114.9075929997707
+        },
+        {
+          "task": "CAP-8-1-0-5",
+          "post_ms": 2342.856249000306,
+          "warehouse_lock_query_ms": 2032.3272759997053
+        },
+        {
+          "task": "CAP-8-1-1-1",
+          "post_ms": 1139.8288370000955,
+          "warehouse_lock_query_ms": 538.5540360002778
+        },
+        {
+          "task": "CAP-8-1-1-2",
+          "post_ms": 3168.748410000262,
+          "warehouse_lock_query_ms": 2689.3396460000076
+        },
+        {
+          "task": "CAP-8-1-1-3",
+          "post_ms": 2206.9834010003433,
+          "warehouse_lock_query_ms": 1906.9895669999823
+        },
+        {
+          "task": "CAP-8-1-1-4",
+          "post_ms": 2590.8319699997264,
+          "warehouse_lock_query_ms": 2220.615462999831
+        },
+        {
+          "task": "CAP-8-1-1-5",
+          "post_ms": 2398.6632760002067,
+          "warehouse_lock_query_ms": 2174.2395589999433
+        },
+        {
+          "task": "CAP-8-1-2-1",
+          "post_ms": 3128.4623189999365,
+          "warehouse_lock_query_ms": 2516.524209000181
+        },
+        {
+          "task": "CAP-8-1-2-2",
+          "post_ms": 2683.2739050000782,
+          "warehouse_lock_query_ms": 2402.02159699993
+        },
+        {
+          "task": "CAP-8-1-2-3",
+          "post_ms": 2328.422163999676,
+          "warehouse_lock_query_ms": 1965.910530000201
+        },
+        {
+          "task": "CAP-8-1-2-4",
+          "post_ms": 2341.186323999864,
+          "warehouse_lock_query_ms": 2117.606639999849
+        },
+        {
+          "task": "CAP-8-1-2-5",
+          "post_ms": 2488.121138999759,
+          "warehouse_lock_query_ms": 2279.098746999807
+        },
+        {
+          "task": "CAP-8-1-3-1",
+          "post_ms": 2099.6920119996503,
+          "warehouse_lock_query_ms": 1748.5696490002738
+        },
+        {
+          "task": "CAP-8-1-3-2",
+          "post_ms": 2955.982383999981,
+          "warehouse_lock_query_ms": 2706.8099550001534
+        },
+        {
+          "task": "CAP-8-1-3-3",
+          "post_ms": 2248.76007299963,
+          "warehouse_lock_query_ms": 1995.238488999803
+        },
+        {
+          "task": "CAP-8-1-3-4",
+          "post_ms": 2758.423311000115,
+          "warehouse_lock_query_ms": 2554.604650999863
+        },
+        {
+          "task": "CAP-8-1-3-5",
+          "post_ms": 2498.6335329999747,
+          "warehouse_lock_query_ms": 2117.4403960003474
+        },
+        {
+          "task": "CAP-8-1-4-1",
+          "post_ms": 575.9723569999551,
+          "warehouse_lock_query_ms": 239.58496500017645
+        },
+        {
+          "task": "CAP-8-1-4-2",
+          "post_ms": 3272.3949700002777,
+          "warehouse_lock_query_ms": 2911.126756000158
+        },
+        {
+          "task": "CAP-8-1-4-3",
+          "post_ms": 2398.532898999747,
+          "warehouse_lock_query_ms": 2148.0849419999686
+        },
+        {
+          "task": "CAP-8-1-4-4",
+          "post_ms": 2504.4228970000404,
+          "warehouse_lock_query_ms": 2187.0505760002743
+        },
+        {
+          "task": "CAP-8-1-4-5",
+          "post_ms": 2551.9644129999506,
+          "warehouse_lock_query_ms": 2020.202921999953
+        },
+        {
+          "task": "CAP-8-1-5-1",
+          "post_ms": 1470.8351320000475,
+          "warehouse_lock_query_ms": 1105.5278450003243
+        },
+        {
+          "task": "CAP-8-1-5-2",
+          "post_ms": 3121.601687999828,
+          "warehouse_lock_query_ms": 2829.6443079998426
+        },
+        {
+          "task": "CAP-8-1-5-3",
+          "post_ms": 2232.191935999708,
+          "warehouse_lock_query_ms": 1918.0151499999738
+        },
+        {
+          "task": "CAP-8-1-5-4",
+          "post_ms": 2679.2387089999465,
+          "warehouse_lock_query_ms": 2275.7989700003236
+        },
+        {
+          "task": "CAP-8-1-5-5",
+          "post_ms": 2268.2215979998546,
+          "warehouse_lock_query_ms": 1985.9798399997999
+        },
+        {
+          "task": "CAP-8-1-6-1",
+          "post_ms": 2577.0786409998436,
+          "warehouse_lock_query_ms": 2045.732501999737
+        },
+        {
+          "task": "CAP-8-1-6-2",
+          "post_ms": 2974.6801149999555,
+          "warehouse_lock_query_ms": 2446.6645659999813
+        },
+        {
+          "task": "CAP-8-1-6-3",
+          "post_ms": 2236.5226519996213,
+          "warehouse_lock_query_ms": 1734.453263999967
+        },
+        {
+          "task": "CAP-8-1-6-4",
+          "post_ms": 2477.2110019998763,
+          "warehouse_lock_query_ms": 2258.952384999702
+        },
+        {
+          "task": "CAP-8-1-6-5",
+          "post_ms": 2502.734800000326,
+          "warehouse_lock_query_ms": 2285.5145540002013
+        },
+        {
+          "task": "CAP-8-1-7-1",
+          "post_ms": 1795.0701290001234,
+          "warehouse_lock_query_ms": 1427.0815519998905
+        },
+        {
+          "task": "CAP-8-1-7-2",
+          "post_ms": 3014.493849000246,
+          "warehouse_lock_query_ms": 2785.2487219997784
+        },
+        {
+          "task": "CAP-8-1-7-3",
+          "post_ms": 2248.0469409997568,
+          "warehouse_lock_query_ms": 2004.3137070001649
+        },
+        {
+          "task": "CAP-8-1-7-4",
+          "post_ms": 2809.810521000145,
+          "warehouse_lock_query_ms": 2430.5035520001184
+        },
+        {
+          "task": "CAP-8-1-7-5",
+          "post_ms": 2314.4539580002856,
+          "warehouse_lock_query_ms": 1892.410708999705
+        }
+      ]
+    },
+    {
+      "scenario": "cross-warehouse",
+      "workers": 8,
+      "warehouses": 2,
+      "postings": 40,
+      "postings_per_second": 2.5855307077207628,
+      "post_p95_ms": 4413.076938999893,
+      "warehouse_lock_query_p95_ms": 3403.6380980001013,
+      "ledger_mismatches": 0,
+      "stock_mismatches": 0,
+      "samples": [
+        {
+          "task": "CAP-8-2-0-1",
+          "post_ms": 358.7777859997914,
+          "warehouse_lock_query_ms": 4.4145550000394
+        },
+        {
+          "task": "CAP-8-2-0-2",
+          "post_ms": 1915.0078140000915,
+          "warehouse_lock_query_ms": 1367.552385000181
+        },
+        {
+          "task": "CAP-8-2-0-3",
+          "post_ms": 3955.6943940001474,
+          "warehouse_lock_query_ms": 2739.961072999904
+        },
+        {
+          "task": "CAP-8-2-0-4",
+          "post_ms": 2918.8274420002926,
+          "warehouse_lock_query_ms": 1961.8647679999413
+        },
+        {
+          "task": "CAP-8-2-0-5",
+          "post_ms": 3105.168376000165,
+          "warehouse_lock_query_ms": 2094.0970210003798
+        },
+        {
+          "task": "CAP-8-2-1-1",
+          "post_ms": 1178.0648530002509,
+          "warehouse_lock_query_ms": 841.5863019999961
+        },
+        {
+          "task": "CAP-8-2-1-2",
+          "post_ms": 2539.9379450000197,
+          "warehouse_lock_query_ms": 1502.9724989999522
+        },
+        {
+          "task": "CAP-8-2-1-3",
+          "post_ms": 3651.358932999756,
+          "warehouse_lock_query_ms": 3065.380694000396
+        },
+        {
+          "task": "CAP-8-2-1-4",
+          "post_ms": 2658.715255000061,
+          "warehouse_lock_query_ms": 2178.318994000165
+        },
+        {
+          "task": "CAP-8-2-1-5",
+          "post_ms": 4548.143666000215,
+          "warehouse_lock_query_ms": 3029.8774759999105
+        },
+        {
+          "task": "CAP-8-2-2-1",
+          "post_ms": 1737.9685890000474,
+          "warehouse_lock_query_ms": 1156.8140590002258
+        },
+        {
+          "task": "CAP-8-2-2-2",
+          "post_ms": 3285.7868119999694,
+          "warehouse_lock_query_ms": 2072.050797999964
+        },
+        {
+          "task": "CAP-8-2-2-3",
+          "post_ms": 3193.1177280002885,
+          "warehouse_lock_query_ms": 2429.197617999762
+        },
+        {
+          "task": "CAP-8-2-2-4",
+          "post_ms": 3048.722017000273,
+          "warehouse_lock_query_ms": 1883.065034000083
+        },
+        {
+          "task": "CAP-8-2-2-5",
+          "post_ms": 4196.830485000191,
+          "warehouse_lock_query_ms": 3350.1821589998144
+        },
+        {
+          "task": "CAP-8-2-3-1",
+          "post_ms": 880.1295610001034,
+          "warehouse_lock_query_ms": 351.319921999675
+        },
+        {
+          "task": "CAP-8-2-3-2",
+          "post_ms": 1811.3584169996102,
+          "warehouse_lock_query_ms": 1398.3565879998423
+        },
+        {
+          "task": "CAP-8-2-3-3",
+          "post_ms": 4203.154670999993,
+          "warehouse_lock_query_ms": 3403.6380980001013
+        },
+        {
+          "task": "CAP-8-2-3-4",
+          "post_ms": 2705.7387620002373,
+          "warehouse_lock_query_ms": 2108.8390680001794
+        },
+        {
+          "task": "CAP-8-2-3-5",
+          "post_ms": 3487.05674599978,
+          "warehouse_lock_query_ms": 2550.1037660001202
+        },
+        {
+          "task": "CAP-8-2-4-1",
+          "post_ms": 879.9791739998,
+          "warehouse_lock_query_ms": 333.7152049998622
+        },
+        {
+          "task": "CAP-8-2-4-2",
+          "post_ms": 1857.5892680000834,
+          "warehouse_lock_query_ms": 1379.4277400002102
+        },
+        {
+          "task": "CAP-8-2-4-3",
+          "post_ms": 4175.676406000093,
+          "warehouse_lock_query_ms": 3451.455800000076
+        },
+        {
+          "task": "CAP-8-2-4-4",
+          "post_ms": 2739.3786949996866,
+          "warehouse_lock_query_ms": 2202.635525000005
+        },
+        {
+          "task": "CAP-8-2-4-5",
+          "post_ms": 3515.2024119997805,
+          "warehouse_lock_query_ms": 2595.334709999861
+        },
+        {
+          "task": "CAP-8-2-5-1",
+          "post_ms": 1736.0333189999437,
+          "warehouse_lock_query_ms": 1147.5910240001213
+        },
+        {
+          "task": "CAP-8-2-5-2",
+          "post_ms": 3239.786489999915,
+          "warehouse_lock_query_ms": 1945.876066999972
+        },
+        {
+          "task": "CAP-8-2-5-3",
+          "post_ms": 3126.923258000261,
+          "warehouse_lock_query_ms": 2379.529427000307
+        },
+        {
+          "task": "CAP-8-2-5-4",
+          "post_ms": 2841.421246000209,
+          "warehouse_lock_query_ms": 1905.5259589999878
+        },
+        {
+          "task": "CAP-8-2-5-5",
+          "post_ms": 4413.076938999893,
+          "warehouse_lock_query_ms": 3619.184914000016
+        },
+        {
+          "task": "CAP-8-2-6-1",
+          "post_ms": 1195.0571000002128,
+          "warehouse_lock_query_ms": 848.2630389999031
+        },
+        {
+          "task": "CAP-8-2-6-2",
+          "post_ms": 2666.753852000056,
+          "warehouse_lock_query_ms": 1525.3825529998721
+        },
+        {
+          "task": "CAP-8-2-6-3",
+          "post_ms": 3639.0981659997124,
+          "warehouse_lock_query_ms": 3029.3874970002435
+        },
+        {
+          "task": "CAP-8-2-6-4",
+          "post_ms": 2631.146462000288,
+          "warehouse_lock_query_ms": 2131.593495999823
+        },
+        {
+          "task": "CAP-8-2-6-5",
+          "post_ms": 4539.402387999871,
+          "warehouse_lock_query_ms": 3035.338629999842
+        },
+        {
+          "task": "CAP-8-2-7-1",
+          "post_ms": 372.1397300000717,
+          "warehouse_lock_query_ms": 25.182340999890584
+        },
+        {
+          "task": "CAP-8-2-7-2",
+          "post_ms": 1927.4779519996628,
+          "warehouse_lock_query_ms": 1357.3988900002405
+        },
+        {
+          "task": "CAP-8-2-7-3",
+          "post_ms": 3803.3660689998214,
+          "warehouse_lock_query_ms": 2660.114301000249
+        },
+        {
+          "task": "CAP-8-2-7-4",
+          "post_ms": 2922.5503889997526,
+          "warehouse_lock_query_ms": 1951.7356370001835
+        },
+        {
+          "task": "CAP-8-2-7-5",
+          "post_ms": 3150.8821789998365,
+          "warehouse_lock_query_ms": 1926.9989959998384
+        }
+      ]
+    }
+  ]
+}

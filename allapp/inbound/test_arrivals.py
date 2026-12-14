@@ -1,19 +1,28 @@
 """Real MySQL contracts for owner ASN batches, approval and classified stock."""
 
+from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import UserRoleScope
 from allapp.baseinfo.models import Supplier
 from allapp.inventory import test_owner_detail as inventory_fixtures
-from allapp.inventory.models import InventoryDetail, InventorySummary, InventoryTransaction
-from allapp.tasking.models import WmsTask
+from allapp.inventory.models import (
+    InventoryDetail,
+    InventoryLayerPosition,
+    InventorySummary,
+    InventoryTransaction,
+)
+from allapp.inventory.sale_eligibility import sale_layers
+from allapp.tasking import counting
+from allapp.tasking.models import CountScopeLock, WmsTask, WmsTaskLine
 
 from .arrival_api import ArrivalOrderViewSet
 from .models import InboundOrder
@@ -172,9 +181,9 @@ class ArrivalTests(TestCase):
         self.assertFalse(obj["batches"][-1]["posting_error"], obj)
         return obj
 
-    def putaway(self, obj):
+    def record_putaway(self, obj):
         obj = self.batch(obj, "putaway-claim")
-        obj = self.batch(
+        return self.batch(
             obj,
             "putaway-record",
             putaway_lines=[
@@ -182,7 +191,9 @@ class ArrivalTests(TestCase):
                 for r in obj["batches"][-1]["putaway_lines"]
             ],
         )
-        return self.batch(obj, "putaway-approve", self.wh)
+
+    def putaway(self, obj):
+        return self.batch(self.record_putaway(obj), "putaway-approve", self.wh)
 
     @override_settings(INVENTORY_FIFO_ENABLED=True)
     def test_full_batch_damage_and_later_delivery(self):
@@ -207,6 +218,69 @@ class ArrivalTests(TestCase):
         self.assertEqual(
             InventorySummary.objects.get(owner=self.owner, product=self.product).available_qty, 8
         )
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_empty_tracking_allows_receipt_and_putaway_with_cost(self):
+        obj = self.receive(
+            self.ready("3"), "3", "0", "0", lot_no=None, mfg_date="", exp_date="  ", serial_no=None
+        )
+        self.assertTrue(self.putaway(obj)["is_closed"])
+        row = sale_layers().get(location=self.location2, onhand_qty__gt=0)
+        self.assertEqual((row.available_qty, row.batch_no), (3, ""))
+        self.assertIsNone(row.production_date)
+        self.assertIsNone(row.expiry_date)
+        cost = InventoryLayerPosition.objects.get(location=self.location2)
+        self.assertEqual(
+            (cost.remaining_qty, cost.layer.batch_no, cost.layer.expiry_date), (3, "", None)
+        )
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_putaway_keeps_optional_expiry_when_legacy_cost_lacks_date(self):
+        obj = self.receive(self.ready("3"), "3", "0", "0", lot_no="", exp_date="2030-01-01")
+        source = InventoryLayerPosition.objects.get(location=self.location)
+        source.layer.expiry_date = None
+        source.layer.save(update_fields=["expiry_date"])
+        self.assertTrue(self.putaway(obj)["is_closed"])
+        row = sale_layers().get(location=self.location2, onhand_qty__gt=0)
+        self.assertEqual((row.available_qty, row.expiry_date), (3, date(2030, 1, 1)))
+        cost = InventoryLayerPosition.objects.get(location=self.location2)
+        self.assertEqual(
+            (cost.layer_id, cost.remaining_qty, cost.layer.expiry_date), (source.layer_id, 3, None)
+        )
+        source.refresh_from_db()
+        self.assertEqual(source.remaining_qty, 0)
+
+    def test_legacy_default_without_shelf_life_allows_undated_receipt(self):
+        type(self.product).objects.filter(pk=self.product.pk).update(
+            batch_control=True, expiry_control=True, expiry_basis="MFG", shelf_life_days=None
+        )
+        obj = self.putaway(self.receive(self.ready("1"), "1", "0", "0", lot_no=""))
+        self.assertTrue(obj["is_closed"])
+        detail = sale_layers().get(location=self.location2, onhand_qty__gt=0)
+        self.assertEqual(
+            (detail.batch_no, detail.production_date, detail.expiry_date), ("", None, None)
+        )
+
+    def test_receipt_and_putaway_preserve_dates_without_lot_under_either_policy(self):
+        self.product.batch_control = True
+        self.product.save()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        obj = self.ready("3")
+        self.assertTrue(obj["require_batch_traceability"])
+        obj = self.receive(
+            obj, "3", "0", "0", lot_no="", mfg_date="2026-01-01", exp_date="2030-01-01"
+        )
+        obj = self.putaway(obj)
+        self.assertTrue(obj["is_closed"])
+        detail = InventoryDetail.objects.get(location=self.location2, onhand_qty__gt=0)
+        self.assertEqual((detail.onhand_qty, detail.batch_no), (3, ""))
+        self.assertEqual(str(detail.production_date), "2026-01-01")
+        self.assertEqual(str(detail.expiry_date), "2030-01-01")
+        self.assertFalse(sale_layers().filter(pk=detail.pk).exists())
+        self.owner.require_batch_traceability = False
+        self.owner.save()
+        self.assertTrue(sale_layers().filter(pk=detail.pk).exists())
 
     def test_all_rejected_has_no_stock_or_putaway(self):
         obj = self.receive(self.ready("2"), "0", "0", "2")
@@ -247,6 +321,7 @@ class ArrivalTests(TestCase):
         ):
             obj = self.batch(obj, "batch-approve", self.wh)
         self.assertTrue(obj["batches"][0]["posting_error"])
+        self.assertEqual(obj["batches"][0]["posting_hold_reason"], "")
         self.assertFalse(InventoryTransaction.objects.exists())
         self.assertFalse(InventoryDetail.objects.exists())
         closing = self.call(
@@ -336,6 +411,222 @@ class ArrivalTests(TestCase):
         obj = self.batch(obj, "batch-approve", self.wh, approve_overage=True)
         self.assertEqual(Decimal(obj["lines"][0]["over_qty"]), 1)
         self.assertEqual(Decimal(obj["lines"][0]["base_qty"]), 2)
+
+    def freeze(self, location, **scope):
+        task = counting.create_count_task(
+            created_by=self.wh,
+            owner_id=self.owner.pk,
+            warehouse_id=self.warehouse.pk,
+            location_id=location.pk,
+            scope="SKU" if scope else "LOC",
+            **scope,
+        )[0]
+        return counting.release_count_task(task.pk, by_user=self.wh)
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_count_freeze_blocks_whole_receipt_including_damage_and_allows_retry(self):
+        obj = self.ready("5")
+        stock = InventoryDetail.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            product=self.product,
+            location=self.location,
+            batch_no="LOT-A",
+            onhand_qty=5,
+        )
+        line = {"order_line_id": obj["lines"][0]["id"], "location_id": self.location.pk}
+        obj = self.batch(
+            obj,
+            "batch-edit",
+            lines=[
+                {**line, "qty_ok": "3", "lot_no": "LOT-B"},
+                {**line, "qty_damage": "2", "damage_reason": "破损", "lot_no": "LOT-A"},
+            ],
+        )
+        obj = self.batch(obj, "batch-submit")
+        count = self.freeze(self.location, product_id=self.product.pk, batch_no="lot-a")
+        for operation in ("batch-approve", "retry-posting"):
+            obj = self.batch(obj, operation, self.wh)
+            receipt = obj["batches"][0]
+            self.assertTrue(receipt["posting_error"])
+            self.assertIn("盘点冻结", receipt["posting_hold_reason"])
+            self.assertIn("收货未入账", receipt["posting_hold_reason"])
+            self.assertEqual(receipt["stage"], "APPROVED")
+            self.assertIn("retry-posting", receipt["allowed_actions"])
+            self.assertFalse(WmsTask.objects.filter(task_type="PUTAWAY").exists())
+            self.assertFalse(InventoryTransaction.objects.exists())
+            self.assertFalse(InventoryLayerPosition.objects.exists())
+            stock.refresh_from_db()
+            self.assertEqual((stock.onhand_qty, stock.damaged_qty), (5, 0))
+            self.assertFalse(InventoryDetail.objects.filter(batch_no="LOT-B").exists())
+        counting.record_count(
+            count.pk,
+            line_id=count.lines.get().pk,
+            qty_counted="5",
+            client_seq="receipt-held",
+            by_user=self.wh,
+        )
+        outcome = counting.submit_count_task(count.pk, by_user=self.wh)
+        self.assertEqual(outcome["outcome"], "AUTO_POSTED_NO_DIFF")
+        obj = self.batch(obj, "retry-posting", self.wh)
+        self.assertFalse(obj["batches"][0]["posting_error"])
+        self.assertFalse(obj["batches"][0]["posting_hold_reason"])
+        stock.refresh_from_db()
+        self.assertEqual((stock.onhand_qty, stock.damaged_qty), (7, 2))
+        self.assertEqual(InventoryDetail.objects.get(batch_no="LOT-B").onhand_qty, 3)
+        self.assertEqual(InventoryTransaction.objects.count(), 2)
+        self.assertEqual(WmsTask.objects.filter(task_type="PUTAWAY").count(), 1)
+
+    def test_serial_receipt_cannot_move_a_frozen_empty_serial(self):
+        type(self.product).objects.filter(pk=self.product.pk).update(serial_control=True)
+        self.product.refresh_from_db()
+        stock = InventoryDetail.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            location=self.location2,
+            product=self.product,
+            onhand_qty=0,
+            serial_no="EMPTY-1",
+            batch_no="OLD",
+        )
+        obj = self.ready("1")
+        obj = self.batch(
+            obj,
+            "batch-edit",
+            lines=[
+                {
+                    "order_line_id": obj["lines"][0]["id"],
+                    "location_id": self.location.pk,
+                    "serial_no": "EMPTY-1",
+                    "qty_ok": "1",
+                    "lot_no": "NEW",
+                }
+            ],
+        )
+        obj = self.batch(obj, "batch-submit")
+        count = self.freeze(self.location2)
+        obj = self.batch(obj, "batch-approve", self.wh)
+        self.assertIn("盘点冻结", obj["batches"][0]["posting_hold_reason"])
+        stock.refresh_from_db()
+        self.assertEqual(
+            (stock.location_id, stock.batch_no, stock.onhand_qty), (self.location2.pk, "OLD", 0)
+        )
+        self.assertFalse(InventoryTransaction.objects.exists())
+        self.assertFalse(WmsTask.objects.filter(task_type="PUTAWAY").exists())
+        counting.cancel_count_task(count.pk, by_user=self.wh)
+        self.batch(obj, "retry-posting", self.wh)
+        stock.refresh_from_db()
+        self.assertEqual(
+            (stock.location_id, stock.batch_no, stock.onhand_qty), (self.location.pk, "NEW", 1)
+        )
+
+    def test_batch_freeze_allows_other_lot_and_no_stock_receipt(self):
+        stock = InventoryDetail.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            product=self.product,
+            location=self.location,
+            batch_no="LOT-A",
+            onhand_qty=5,
+        )
+        count = self.freeze(self.location, product_id=self.product.pk, batch_no="LOT-A")
+        rejected = self.receive(self.ready("1"), "0", "0", "1")
+        self.assertEqual(rejected["batches"][0]["stage"], "NO_STOCK")
+        obj = self.receive(self.ready("1"), "1", "0", "0", lot_no="LOT-B")
+        self.assertTrue(self.putaway(obj)["is_closed"])
+        stock.refresh_from_db()
+        self.assertEqual(stock.onhand_qty, 5)
+        self.assertEqual(InventoryTransaction.objects.count(), 3)
+        counting.cancel_count_task(count.pk, by_user=self.wh)
+
+    def test_inflight_putaway_rejects_count_release_without_leaving_a_lock(self):
+        obj = self.receive(self.ready("1"), "1", "0", "0")
+        with self.assertRaisesMessage(DjangoValidationError, "在途任务"):
+            self.freeze(self.location)
+        self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
+        self.assertTrue(self.putaway(obj)["is_closed"])
+
+    def check_frozen_putaway(self, *, source):
+        obj = self.record_putaway(self.receive(self.ready("5"), "3", "2", "0"))
+        if not source:
+            InventoryDetail.objects.create(
+                owner=self.owner,
+                warehouse=self.warehouse,
+                product=self.product,
+                location=self.location2,
+                batch_no="OTHER",
+                onhand_qty=5,
+            )
+        count = self.freeze(self.location if source else self.location2)
+        obj = self.batch(obj, "putaway-approve", self.wh)
+        receipt = obj["batches"][0]
+        self.assertTrue(receipt["posting_error"])
+        self.assertIn("盘点冻结", receipt["posting_hold_reason"])
+        self.assertIn("上架未入账", receipt["posting_hold_reason"])
+        self.assertIn("仍在收货库位", receipt["posting_hold_reason"])
+        self.assertFalse(obj["is_closed"])
+        self.assertEqual(InventoryTransaction.objects.count(), 1)
+        stock = InventoryDetail.objects.get(batch_no="LOT-A")
+        self.assertEqual(
+            (stock.location_id, stock.onhand_qty, stock.damaged_qty), (self.location.pk, 5, 2)
+        )
+        position = InventoryLayerPosition.objects.get()
+        self.assertEqual((position.location_id, position.remaining_qty), (self.location.pk, 5))
+        counting.cancel_count_task(count.pk, by_user=self.wh)
+        obj = self.batch(obj, "retry-posting", self.wh)
+        self.assertTrue(obj["is_closed"])
+        self.assertFalse(obj["batches"][0]["posting_error"])
+        stock.refresh_from_db()
+        self.assertEqual(stock.onhand_qty, 0)
+        moved = InventoryDetail.objects.get(batch_no="LOT-A", location=self.location2)
+        self.assertEqual((moved.onhand_qty, moved.damaged_qty), (5, 2))
+        self.assertEqual(InventoryTransaction.objects.count(), 5)
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_freeze_at_source_after_putaway_record_blocks_approval_posting(self):
+        self.check_frozen_putaway(source=True)
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_freeze_at_target_after_putaway_record_blocks_approval_posting(self):
+        self.check_frozen_putaway(source=False)
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_partial_putaway_cannot_move_good_stock_when_damaged_destination_is_frozen(self):
+        damage = type(self.location).objects.create(
+            warehouse=self.warehouse, subwarehouse=self.sub, code="OIDS-01-01-03", name="残次品位"
+        )
+        InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=damage,
+            batch_no="OTHER",
+            onhand_qty=1,
+        )
+        obj = self.batch(self.receive(self.ready("5"), "3", "2", "0"), "putaway-claim")
+        rows = {r["quality"]: r["id"] for r in obj["batches"][0]["putaway_lines"]}
+        good = {"id": rows["OK"], "location_id": self.location2.pk}
+        obj = self.batch(obj, "putaway-record", putaway_lines=[{**good, "qty": "1"}])
+        count = self.freeze(damage)
+        obj = self.batch(
+            obj,
+            "putaway-record",
+            putaway_lines=[
+                {**good, "qty": "2"},
+                {"id": rows["DAMAGED"], "location_id": damage.pk, "qty": "2"},
+            ],
+        )
+        obj = self.batch(obj, "putaway-approve", self.wh)
+        self.assertIn("盘点冻结", obj["batches"][0]["posting_hold_reason"])
+        self.assertFalse(InventoryDetail.objects.filter(location=self.location2).exists())
+        self.assertEqual(InventoryTransaction.objects.count(), 1)
+        counting.cancel_count_task(count.pk, by_user=self.wh)
+        obj = self.batch(obj, "retry-posting", self.wh)
+        self.assertTrue(obj["is_closed"])
+        self.assertEqual(InventoryDetail.objects.get(location=self.location2).available_qty, 3)
+        self.assertEqual(
+            InventoryDetail.objects.get(location=damage, batch_no="LOT-A").damaged_qty, 2
+        )
 
     def test_location_disabled_after_submission_blocks_posting_and_keeps_evidence_for_retry(self):
         obj = self.ready("1")
@@ -647,9 +938,62 @@ class ArrivalTests(TestCase):
         self.assertLessEqual(len(large), len(small) + 2)
         self.assertTrue(all(q["sql"].lstrip().upper().startswith("SELECT") for q in large))
 
+    def test_serial_receipt_cannot_split_one_item_across_quality_outcomes(self):
+        self.product.serial_control = True
+        self.product.save()
+        obj = self.ready("1")
+        batch = obj["batches"][0]
+        for split in ("qty_damage", "qty_reject"):
+            line = {
+                "order_line_id": obj["lines"][0]["id"],
+                "location_id": self.location.pk,
+                "serial_no": "SN-SPLIT",
+                "qty_ok": "0.5",
+                split: "0.5",
+                "damage_reason": "运输损坏",
+                "reject_reason": "拒收",
+            }
+            response = self.call(
+                "batch_action",
+                {"request_id": str(uuid4()), "version": batch["version"], "lines": [line]},
+                self.op,
+                obj["id"],
+                receipt_id=batch["id"],
+                operation="batch-edit",
+            )
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn("序列号", str(response.data))
+        self.assertFalse(InventoryDetail.objects.filter(serial_no="SN-SPLIT").exists())
+
+    def test_serial_putaway_refuses_a_half_scan_without_affecting_received_stock(self):
+        self.product.serial_control = True
+        self.product.save()
+        obj = self.receive(self.ready("1"), "1", "0", "0", serial_no="UNIT-A")
+        obj = self.batch(obj, "putaway-claim")
+        batch = obj["batches"][-1]
+        line = batch["putaway_lines"][0]
+        data = {"id": line["id"], "location_id": self.location2.pk, "qty": "0.5"}
+        response = self.call(
+            "batch_action",
+            {
+                "request_id": str(uuid4()),
+                "version": batch["version"],
+                "putaway_lines": [data],
+            },
+            self.op,
+            obj["id"],
+            receipt_id=batch["id"],
+            operation="putaway-record",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("序列号", str(response.data))
+        stock = InventoryDetail.objects.get(serial_no="UNIT-A")
+        self.assertEqual((stock.onhand_qty, stock.location_id), (1, self.location.pk))
+        self.assertEqual(WmsTaskLine.objects.get(pk=line["id"]).qty_done, 0)
+
     def test_serial_and_expiry_controls_and_putaway_preserve_evidence(self):
         type(self.product).objects.filter(pk=self.product.pk).update(
-            serial_control=True, batch_control=True, expiry_control=True
+            serial_control=True, batch_control=True, expiry_control=True, shelf_life_days=365
         )
         obj = self.ready("1")
         batch = obj["batches"][0]
@@ -839,6 +1183,75 @@ class ArrivalConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.setUpTestData()
         ArrivalTests.setUp(self)
+
+    def test_posting_waits_for_concurrent_count_release_and_sees_new_freeze(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from django.db import connections, transaction
+
+        from allapp.inventory.locking import lock_warehouses_for_inventory_write
+
+        from . import arrival_posting, arrival_services
+
+        stock = InventoryDetail.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            product=self.product,
+            location=self.location,
+            batch_no="LOT-A",
+            onhand_qty=5,
+        )
+        obj = ArrivalTests.ready(self, "1")
+        obj = self.batch(
+            obj,
+            "batch-edit",
+            lines=[
+                {
+                    "order_line_id": obj["lines"][0]["id"],
+                    "location_id": self.location.pk,
+                    "qty_ok": "1",
+                    "lot_no": "LOT-A",
+                }
+            ],
+        )
+        receipt = self.batch(obj, "batch-submit")["batches"][0]
+        arrival_services.batch_action(
+            self.wh,
+            obj["id"],
+            receipt["id"],
+            "batch-approve",
+            {"version": receipt["version"], "request_id": str(uuid4())},
+        )
+        entering = Event()
+
+        def lock(warehouse_id):
+            entering.set()
+            return lock_warehouses_for_inventory_write(warehouse_id)
+
+        def post():
+            try:
+                user = get_user_model().objects.get(pk=self.wh.pk)
+                with patch.object(arrival_posting, "lock_warehouses_for_inventory_write", lock):
+                    return arrival_posting.post_batch(user, receipt["id"])
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                count = ArrivalTests.freeze(self, self.location)
+                result = pool.submit(post)
+                self.assertTrue(entering.wait(timeout=15))
+                self.assertFalse(result.done())
+            self.assertFalse(result.result(timeout=30))
+        stock.refresh_from_db()
+        self.assertEqual(stock.onhand_qty, 5)
+        self.assertFalse(InventoryTransaction.objects.exists())
+        counting.cancel_count_task(count.pk, by_user=self.wh)
+        self.assertTrue(arrival_posting.post_batch(self.wh, receipt["id"]))
+        stock.refresh_from_db()
+        self.assertEqual(stock.onhand_qty, 6)
+        self.assertEqual(InventoryTransaction.objects.count(), 1)
 
     def test_concurrent_confirmation_and_approval_do_not_duplicate_task_or_stock(self):
         from concurrent.futures import ThreadPoolExecutor

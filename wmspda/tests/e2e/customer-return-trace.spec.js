@@ -51,6 +51,7 @@ test('partial receipt survives a lost confirmation and page reload with the orig
     const received = requests.length > 0
     return {
       id: 2, number: 'CR-2', version: received ? 7 : 5,
+      require_batch_traceability: true,
       status_label: received ? '部分验收' : '待到货', allowed_actions: ['receive'],
       lines: [{ id: 11, original_line_no: 1, product_name: '样品', unit: '件', qty: '3',
         qty_ok: received ? '1' : '0', received_qty: received ? '1' : '0',
@@ -72,6 +73,7 @@ test('partial receipt survives a lost confirmation and page reload with the orig
       : route.fulfill({ json: detail() })
   })
   await page.goto('/#/pages/customer-returns/index?id=2')
+  await expect(page.getByText(/缺少批次号可退货入库/)).toBeVisible()
   await page.getByText('增加验收行', { exact: true }).click()
   await page.locator('uni-label').filter({ hasText: '合格数量' }).locator('input').fill('1')
   await page.getByText('确认本次验收并入账', { exact: true }).click()

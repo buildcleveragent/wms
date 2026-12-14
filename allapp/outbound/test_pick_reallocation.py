@@ -225,6 +225,26 @@ class PickReallocationTests(PhysicalReviewFixture, TestCase):
         replacement = task.lines.get(from_location_id=new.location_id)
         self.assertEqual((replacement.qty_done, replacement.qty_plan), (0, Decimal("1")))
 
+    def test_reallocation_can_combine_four_place_replacement_layers(self):
+        from allapp.outbound.services import confirm_warehouse_order
+
+        order = self.prepared()
+        _, task = confirm_warehouse_order(order, by_user=self.wh_manager)
+        line = task.lines.get()
+        self.loc.is_frozen = True
+        self.loc.save(update_fields=["is_frozen"])
+        first = self.replacement_stock("REORDERS-02-01-08", "0.5005")
+        second = self.replacement_stock("REORDERS-02-01-09", "1.6245")
+        result = self.reallocate(task, self.request_data(line), self.wh_manager)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(len(result.data["replacement_lines"]), 2)
+        for detail in (first, second):
+            detail.refresh_from_db()
+            replacement = task.lines.get(from_location_id=detail.location_id)
+            self.assertEqual(replacement.qty_plan, detail.onhand_qty)
+            self.assertEqual(detail.allocated_qty, detail.onhand_qty)
+            self.assertEqual(detail.available_qty, 0)
+
     def test_never_scanned_line_uses_zero_revision_from_manager_endpoint(self):
         from allapp.outbound.services import confirm_warehouse_order
 
@@ -350,6 +370,25 @@ class PickReallocationTests(PhysicalReviewFixture, TestCase):
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual(response.data["replacement_lines"][0]["inventory_detail_id"], alt.pk)
             self.assertEqual(TaskScanLog.objects.get(task_line=line).status, "IGNORED")
+
+    def test_owner_activates_lot_requirement_before_post_must_reallocate_to_traced_stock(self):
+        task = self.ready_pick()
+        line = task.lines.get()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        refused = self.post_review(task)
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.assertIn("批次号", str(refused.data))
+        self.assertFalse(InventoryTransaction.objects.filter(src_id=task.pk).exists())
+        other = self.replacement_stock("REORDERS-02-01-08", "30")
+        traced = self.replacement_stock("REORDERS-02-01-09", "3")
+        traced.batch_no = "TRACE"
+        traced.save()
+        response = self.reallocate(task, self.request_data(line), self.wh_manager)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["replacement_lines"][0]["inventory_detail_id"], traced.pk)
+        other.refresh_from_db()
+        self.assertEqual(other.allocated_qty, 0)
 
     def test_shortage_rolls_back_and_valid_line_cannot_be_reallocated(self):
         task = self.ready_pick()

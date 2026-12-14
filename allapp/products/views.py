@@ -418,9 +418,11 @@ def get_product_details(request, product_id):
         is_active=True,
         is_deleted=False,
         uom__is_active=True,
+        uom__is_deleted=False,
     ).select_related("uom")
     pack_uoms = [
         {
+            "package_id": package.pk,
             "uom": package.uom.name,
             "pack_qty": package.qty_in_base,
             "unit": package.uom.name,

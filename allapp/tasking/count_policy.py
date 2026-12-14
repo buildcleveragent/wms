@@ -7,6 +7,9 @@ from allapp.tasking.count_options import can_manage_count
 from allapp.tasking.models import TaskAssignment, WmsTask
 
 COUNT_WORK_STATUSES = (WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS)
+COUNT_PENDING_REVIEW = Q(
+    status=WmsTask.Status.COMPLETED, review_status=WmsTask.ReviewStatus.PENDING
+)
 
 
 def visible_count_tasks(user):

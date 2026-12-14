@@ -6,12 +6,14 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
-from allapp.baseinfo.models import Owner, OwnerWarehouseBinding
+from allapp.baseinfo.models import Customer, Owner, OwnerWarehouseBinding
 from allapp.core.choices import InvTxType, ZoneType
 from allapp.inventory.models import InventoryDetail, InventoryTransaction
 from allapp.locations.models import Location, Subwarehouse, Warehouse
+from allapp.outbound.models import OutboundOrder
 from allapp.products.models import Product, ProductPackage, ProductUom
 from allapp.tasking.models import (
+    CountScopeLock,
     ReplenishmentPolicy,
     ReplenishmentRequest,
     TaskAssignment,
@@ -20,6 +22,7 @@ from allapp.tasking.models import (
 )
 from allapp.tasking.replenishment import (
     approve_request,
+    create_demand_tasks,
     evaluate_policy,
     record_replenishment,
 )
@@ -109,12 +112,52 @@ class ReplenishmentFlowTests(TestCase):
         with self.assertRaises(ValidationError):
             self._policy(target_location=self.other_storage)
 
+    def test_sales_demand_uses_sellable_unfrozen_sources_and_transit_only(self):
+        self.product.expiry_control = False
+        self.product.save()
+        today = timezone.now().date()
+        day = datetime.timedelta(days=1)
+        self._detail(qty="10", batch="", expiry=today)
+        policy = self._policy(min_qty=Decimal("5"), target_qty=Decimal("10"))
+        optional_task = evaluate_policy(policy.pk, by_user=self.user)["task"]
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        self._detail(qty="10", batch="PAST", expiry=today - day)
+        self._detail(qty="10", batch="COUNT", expiry=today + day)
+        self._detail(qty="10", batch="BLOCK", expiry=today + 2 * day)
+        valid = self._detail(qty="10", batch="OK", expiry=today + 3 * day)
+        count = WmsTask.objects.create(
+            task_no="RPL-COUNT", task_type="COUNT", owner=self.owner, warehouse=self.warehouse
+        )
+        for location, batch in [(self.storage, "COUNT"), (self.pick, "BLOCK")]:
+            CountScopeLock.objects.create(
+                root_task=count,
+                active_task=count,
+                location=location,
+                product=self.product,
+                warehouse=self.warehouse,
+                owner=self.owner,
+                batch_no=batch,
+                lock_key=batch,
+                active_key=batch,
+            )
+        customer = Customer.objects.create(
+            owner=self.owner, code="RPL-C", name="补货客户", salesperson=self.user
+        )
+        order = OutboundOrder.objects.create(
+            owner=self.owner, warehouse=self.warehouse, customer=customer, order_no="RPL-ORDER"
+        )
+        shortages = [{"product_id": self.product.pk, "shortage": "10"}]
+        (task,) = create_demand_tasks(order, shortages, by_user=self.user)
+        self.assertEqual(task.lines.get().src_id, valid.pk)
+        optional_task.refresh_from_db()
+        self.assertEqual(optional_task.status, WmsTask.Status.DRAFT)
+        self.assertEqual(create_demand_tasks(order, shortages, by_user=self.user), [task])
+
     def test_minmax_rounds_to_package_splits_fefo_and_counts_in_transit(self):
         self._detail(qty="10", batch="LATE", expiry=datetime.date(2027, 6, 1))
         early = self._detail(qty="10", batch="EARLY", expiry=datetime.date(2027, 1, 1))
-        self._detail(
-            qty="5", batch="PICK", expiry=datetime.date(2027, 12, 1), location=self.pick
-        )
+        self._detail(qty="5", batch="PICK", expiry=datetime.date(2027, 12, 1), location=self.pick)
         policy = self._policy()
 
         first = evaluate_policy(policy.pk, by_user=self.user)
@@ -130,9 +173,7 @@ class ReplenishmentFlowTests(TestCase):
         second = evaluate_policy(policy.pk, by_user=self.user)
         self.assertFalse(second["created"])
         self.assertEqual(second["reason"], "ABOVE_MIN")
-        self.assertEqual(
-            WmsTask.objects.filter(task_type=WmsTask.TaskType.REPLEN).count(), 1
-        )
+        self.assertEqual(WmsTask.objects.filter(task_type=WmsTask.TaskType.REPLEN).count(), 1)
 
     def test_manual_request_stays_pending_when_full_quantity_is_unavailable(self):
         self._detail(qty="9", batch="ONLY", expiry=datetime.date(2027, 1, 1))
@@ -155,15 +196,18 @@ class ReplenishmentFlowTests(TestCase):
         self.assertIsNone(request.generated_task_id)
 
     def test_record_is_idempotent_and_posts_paired_replenishment_move(self):
-        source = self._detail(qty="10", batch="MOVE", expiry=datetime.date(2027, 1, 1))
-        policy = self._policy(
-            min_qty=Decimal("5"), target_qty=Decimal("10"), auto_release=True
-        )
+        self._record_and_post(batch="MOVE", expiry=datetime.date(2027, 1, 1))
+
+    def test_unconfigured_product_can_replenish_without_batch_or_dates(self):
+        self.assertFalse(self.product.requires_expiry_dates)
+        self._record_and_post(batch="", expiry=None)
+
+    def _record_and_post(self, *, batch, expiry):
+        source = self._detail(qty="10", batch=batch, expiry=expiry)
+        policy = self._policy(min_qty=Decimal("5"), target_qty=Decimal("10"), auto_release=True)
         task = evaluate_policy(policy.pk, by_user=self.user)["task"]
         line = task.lines.get()
-        TaskAssignment.objects.create(
-            task=task, assignee=self.user, accepted_at=timezone.now()
-        )
+        TaskAssignment.objects.create(task=task, assignee=self.user, accepted_at=timezone.now())
         task.status = WmsTask.Status.IN_PROGRESS
         task.started_at = timezone.now()
         task.save(update_fields=["status", "started_at", "updated_at"])
@@ -192,8 +236,10 @@ class ReplenishmentFlowTests(TestCase):
             owner=self.owner,
             product=self.product,
             location=self.pick,
-            batch_no="MOVE",
+            batch_no=batch,
         )
+        self.assertEqual(target.expiry_date, expiry)
+        self.assertIsNone(target.production_date)
         task.refresh_from_db()
         self.assertEqual(source.onhand_qty, Decimal("0.0000"))
         self.assertEqual(target.onhand_qty, Decimal("10.0000"))

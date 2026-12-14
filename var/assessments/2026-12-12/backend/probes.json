@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "run_id": "dc98a6f8da93481b8abcfbcf4b94bfc3",
+  "status": "FAIL",
+  "exit_code": 1,
+  "collected": 17,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/probes.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 5,
+    "FAIL": 12
+  },
+  "subtest_counts": {},
+  "tests": {
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_receive_to_bill": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_correct_one_storage_day[3-3]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_correct_one_storage_day[2-3]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_correct_one_storage_day[3-2]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_other_warehouse_billing_event": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_checkout_replay": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_mall_traceability[False]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_mall_traceability[True]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_conflicting_posting_dates": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_freeze_vs_physical_return[confirm]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_freeze_vs_physical_return[reverse]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_console_outbound_entry[PACK]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_console_outbound_entry[DISPATCH]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_vs_batch_arrival[receive]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_vs_batch_arrival[putaway]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_pack_dispatch_api_control": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_arrival_tasks_billing": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

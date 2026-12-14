@@ -1,7 +1,7 @@
 <template>
   <view class="page">
     <view class="heading"><text class="title">盘点任务</text><button v-if="manager" size="mini" type="primary" @click="create">新建盘点</button></view>
-    <view class="tabs"><button v-for="tab in tabs" :key="tab.key" :class="{ active: mode === tab.key }" @click="setMode(tab.key)">{{ tab.label }}</button></view>
+    <view class="tabs"><button v-for="tab in tabs" :key="tab.key" :class="{ active: mode === tab.key }" @click="setMode(tab.key)">{{ tab.label }}</button><button @click="openHistory">已过账</button></view>
     <view v-if="submittedMessage" class="submission-result">{{ submittedMessage }}</view>
     <view v-if="error" class="error">{{ error }}<button size="mini" @click="refresh">重试</button></view>
     <view v-if="loading" class="empty">加载中…</view>
@@ -27,6 +27,7 @@ const tabs = computed(() => countStages.filter(tab => manager.value || tab.key =
 async function refresh() { await session.load({ stage: mode.value, refreshAuth: true }) }
 function setMode(value) { submittedMessage.value = ''; mode.value = value; session.load({ stage: value }) }
 function open(task) { uni.navigateTo({ url: `/pages/inventory/stocktake/detail?task_id=${task.id}` }) }
+function openHistory() { uni.navigateTo({ url: '/pages/inventory/stocktake/history' }) }
 function create() { uni.navigateTo({ url: '/pages/inventory/stocktake/create' }) }
 function showReleased(taskNo) {
   mode.value = 'work'

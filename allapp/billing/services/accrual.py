@@ -10,7 +10,7 @@
 本模块提供四条应计生成路径
 --------------------------
 1. accrue_for_posting
-   任务扫描日志（TaskScanLog）过账后触发。
+   分批收货、上架按已过账库存流水计量，其他任务按已过账扫描日志计量。
    覆盖收货(RECEIVE)、上架(PUTAWAY)、移位(RELOC)、拣货(PICK)、
    复核(REVIEW)、打包(PACK)、装车(LOAD)、派发(DISPATCH)、
    盘点(COUNT) 等操作类型。
@@ -20,7 +20,7 @@
 
 3. accrue_metrics_for_date
    读取当日 BillingMetricDaily 中的托盘(PALLET)、立方米(CBM)、
-   面积(AREA_M2)、订单金额(ORDER_AMT) 等指标，逐一生成应计。
+   面积(AREA_M2) 等指标，逐一生成应计。
    AREA_M2 使用月费按当月天数摊销为日费。
 
 4. accrue_order_processing_from_posted
@@ -42,26 +42,32 @@
 
 指纹机制（Fingerprint-based Idempotency）
 -----------------------------------------
-- BillingEvent 使用 _event_fp() 生成事件指纹，确保同一操作不会重复写入事件。
+- 分批收货、上架按任务生成事件指纹，普通扫描按 _event_fp() 生成指纹。
 - BillingAccrual 使用 _acc_fp() 生成应计指纹，确保同一计价结果不会重复写入应计。
-- 两个 get_or_create 均以指纹字段作为唯一键，可安全重入（idempotent）。
+- 日仓储按货主、仓库、服务日和计量方式维护有效版本，旧事件和应计保留供追溯。
 """
 
 import datetime
 import importlib
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Dict, Iterable, Optional, Set, Tuple
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Sum
 from django.utils import timezone
 
+from allapp.billing.daily_storage import (
+    StorageCorrectionBlocked,
+    effective_accruals,
+    lock_open_storage_periods,
+)
 from allapp.billing.enums import (
+    STORAGE_METRICS,
     AccrualStatus,
     CalcMethod,
     ChargeType,
-    MetricType,
     PricingStatus,
     SourceQuality,
 )
@@ -70,6 +76,7 @@ from allapp.billing.models import (
     BillingEvent,
     BillingMetricDaily,
     BillingRule,
+    BillLine,
 )
 
 from ._common import (
@@ -160,10 +167,27 @@ def _mark_priced(event, rule, pricing, *, metric=None, bundle_key=""):
 # ------------------------ 路径一：过账触发的扫描日志应计 ------------------------ #
 
 
+def _posting_quantities(task, journal):
+    from allapp.tasking.models import TaskScanLog
+
+    from .arrival import posted_arrival_quantity
+
+    quantity = posted_arrival_quantity(task, journal)
+    if quantity is not None:
+        yield None, quantity, task.posted_at.date()
+        return
+    logs = TaskScanLog.objects.filter(
+        task=task, posting_journal=journal, status="OK", posted_at__isnull=False
+    ).select_related("task_line", "owner", "warehouse")
+    for log in logs:
+        qty = log.qty_base_delta if log.qty_base_delta is not None else log.qty_base
+        yield log, abs(Decimal(qty or 0)), log.posted_at.date()
+
+
 @transaction.atomic
 def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
     """
-    根据任务过账日志（TaskScanLog）生成费用应计。
+    根据已过账的作业事实生成费用应计。分批收货、上架以核对后的实际库存流水计量。
 
     调用时机
     --------
@@ -190,7 +214,7 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
 
     完整执行流程
     ------------
-    1. 查询该任务、该过账凭证下所有状态为 OK 且已过账的 TaskScanLog。
+    1. 分批入库每项任务计一次，其他作业按过账凭证下成功的 TaskScanLog 计量。
     2. 按 task_type 从 mapping 表确定 (charge_type, calc_method)；
        未知类型直接跳过（continue）。
     3. 计算计费数量：
@@ -208,15 +232,6 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
     ----
     (created_events, created_accruals): 本次调用新创建的事件数与应计数。
     """
-    from allapp.tasking.models import TaskScanLog
-
-    # 查询该任务在本次过账凭证下的所有成功（OK）且已过账的扫描日志
-    logs = (
-        TaskScanLog.objects.filter(task=task, status="OK", posted_at__isnull=False)
-        .filter(Q(posting_journal=posting_journal))
-        .select_related("task", "task_line", "owner", "warehouse")
-    )
-
     # task_type → (ChargeType, CalcMethod) 映射表
     # 决定：①产生哪种费用类型；②按什么口径计算数量（绝对增量/行/任务）
     mapping = {
@@ -255,35 +270,28 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         return _closed_period_cache[cache_key]
 
     created_events = created_accruals = 0
-    for log in logs:
-        ttype = task.task_type
-        # 不在映射表中的任务类型暂不计费，直接跳过
-        if ttype not in mapping:
-            continue
-        ctype, cm = mapping[ttype]
-
-        # 计算原始数量：优先使用 qty_base_delta（增量），为空则用 qty_base（总量）
-        qty = (log.qty_base_delta if log.qty_base_delta is not None else log.qty_base) or Decimal(
-            "0"
+    if task.task_type not in mapping:
+        return 0, 0
+    ctype, cm = mapping[task.task_type]
+    for log, qty_abs, service_date in _posting_quantities(task, posting_journal):
+        source = task if log is None else log
+        # A batch operation has one immutable task identity, regardless of how
+        # many locations or quality rows were needed to carry it out.
+        ev_fp = (
+            _event_fp(task.id, log.id, ctype, cm, service_date, qty_abs)
+            if log is not None
+            else f"arrival|{task.id}|{ctype}|{cm}"
         )
-        # 取绝对值：收货/拣货等操作可能产生负增量，但计费只关心绝对变动量
-        qty_abs = abs(Decimal(qty))
-        # 服务日期：以过账时间为准，无过账时间则取当前时间
-        service_date = (log.posted_at or timezone.now()).date()
-
-        # 步骤 4：生成事件指纹并幂等创建 BillingEvent
-        # _event_fp 将 (task_id, log_id, charge_type, calc_method, date, qty) 哈希为唯一字符串
-        ev_fp = _event_fp(task.id, log.id, ctype, cm, service_date, qty_abs)
         event, ev_created = BillingEvent.objects.get_or_create(
             event_fp=ev_fp,
             defaults=dict(
-                owner=log.owner,
-                warehouse=log.warehouse,
+                owner=source.owner,
+                warehouse=source.warehouse,
                 charge_type=ctype,
                 service_date=service_date,
                 calc_method=cm,
                 task=task,
-                task_line=log.task_line,
+                task_line=log.task_line if log is not None else None,
                 scan_log=log,
                 posting_journal=posting_journal,
                 quantity=_q(qty_abs, "0.0001"),
@@ -292,9 +300,18 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         )
         if ev_created:
             created_events += 1
+        elif log is None:
+            # A retry must never use up a daily cap again or reprice settled work.
+            if (event.quantity, event.service_date, event.posting_journal_id) != (
+                qty_abs,
+                service_date,
+                posting_journal.pk,
+            ):
+                raise ValueError("原分批入库计费事件与过账记录不一致。")
+            continue
 
         # 步骤 5：按 (客户, 仓库, 费用类型, 计算方式, 服务日期) 匹配有效计费规则
-        rule = _select_rule(log.owner_id, log.warehouse_id, ctype, cm, service_date)
+        rule = _select_rule(source.owner_id, source.warehouse_id, ctype, cm, service_date)
         if not rule:
             _mark_unpriced(event)
             continue
@@ -310,7 +327,7 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         # 调用阶梯定价引擎计算金额和有效单价
         raw_amount, eff_price = _compute_fee_with_rule(rule, qty_bill)
         pricing = _finalize_daily_price(
-            rule, log.owner_id, log.warehouse_id, service_date, qty_bill, raw_amount
+            rule, source.owner_id, source.warehouse_id, service_date, qty_bill, raw_amount
         )
         amount, eff_price = pricing.final_amount, pricing.effective_price
         # 金额为零或负数的应计无意义，跳过
@@ -325,8 +342,8 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         # _acc_fp 将 (客户, 仓库, 规则ID, 费用类型, 日期, 数量, 单价, 币种, 事件指纹) 哈希为唯一字符串
         # 这保证了相同参数重复调用不会产生重复应计记录
         acc_fp = _acc_fp(
-            log.owner_id,
-            log.warehouse_id,
+            source.owner_id,
+            source.warehouse_id,
             rule.id,
             ctype,
             service_date,
@@ -338,8 +355,8 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         _, acc_created = BillingAccrual.objects.get_or_create(
             acc_fingerprint=acc_fp,
             defaults=dict(
-                owner=log.owner,
-                warehouse=log.warehouse,
+                owner=source.owner,
+                warehouse=source.warehouse,
                 period=None,
                 charge_type=ctype,
                 rule=rule,
@@ -366,7 +383,7 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         if acc_created:
             created_accruals += 1
             # 晚到过账检测：accrual 落在已关账区间时发出警告
-            closed_label = _check_closed_period(log.owner_id, log.warehouse_id, service_date)
+            closed_label = _check_closed_period(source.owner_id, source.warehouse_id, service_date)
             if closed_label:
                 logger.warning(
                     "accrue_for_posting: late-posting detected — accrual for date %s "
@@ -389,388 +406,272 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
 # ------------------------ 路径二：每日在库存储费 ------------------------ #
 
 
-@transaction.atomic
-def accrue_storage_for_date(
-    owner_id, warehouse_id, service_date: datetime.date, by_user=None
-) -> Tuple[int, int]:
-    """
-    生成指定日期的在库存储费应计（每日在库基本单位计费）。
+@dataclass(frozen=True)
+class _StorageInput:
+    method: str
+    quantity: Decimal
+    quality: str
+    metric: BillingMetricDaily | None = None
 
-    调用时机
-    --------
-    每日定时任务（通常午夜后）触发，对当天快照时刻的在库数量计算存储费。
 
-    参数
-    ----
-    owner_id      : 货主 ID。
-    warehouse_id  : 仓库 ID。
-    service_date  : 计费服务日期（通常为当天或昨日）。
-    by_user       : 操作人，写入 BillingAccrual.created_by。
-
-    执行流程
-    --------
-    1. 查找 (客户, 仓库, STORAGE, PER_DAY_ONHAND_BASE, 日期) 对应的有效规则；
-       无规则则直接返回 (0, 0)。
-    2. 从 InventoryDetail 按 (owner_id, warehouse_id) 聚合 onhand_qty 总量；
-       在库量 ≤ 0 跳过（无库存不产生存储费）。
-    3. 生成事件指纹 → get_or_create BillingEvent。
-    4. 阶梯定价 → 最低收费 → 每日硬上限 → 税额。
-    5. 生成应计指纹 → get_or_create BillingAccrual。
-
-    注意
-    ----
-    - qty_bill 直接使用在库数量（单位：BASE，如件/箱/托盘等规则配置的基本单位）。
-    - 存储费规则通常按天计费（PER_DAY_ONHAND_BASE），月租则用路径三的 AREA_M2。
-
-    返回
-    ----
-    (created_events, created_accruals)
-    """
+def _onhand_storage(owner_id, warehouse_id, service_date):
+    """Missing historical snapshots are not proof of zero stock."""
     from allapp.inventory.models import InventoryDetail, InventorySnapshotDaily
 
-    # 步骤 2：汇总该客户在该仓库的在库总量
-    # 历史日期使用库存快照（InventorySnapshotDaily），当天使用实时库存（InventoryDetail）
-    today = timezone.now().date()
-    if service_date < today:
-        from ._metrics import _inventory_rows_source_quality, _pilot_inventory_rows
+    from ._metrics import _inventory_rows_source_quality, _pilot_inventory_rows
 
-        pilot_rows = _pilot_inventory_rows(owner_id, warehouse_id, service_date)
-        if pilot_rows is not None:
-            approximate_snapshot = (
-                _inventory_rows_source_quality(pilot_rows) == SourceQuality.APPROXIMATE
-            )
-            qs = [{"onhand": sum(row.onhand_qty for row in pilot_rows)}]
+    scope = dict(owner_id=owner_id, warehouse_id=warehouse_id)
+    quality = SourceQuality.VERIFIED
+    if service_date >= timezone.now().date():
+        total = InventoryDetail.objects.filter(**scope, is_active=True).aggregate(
+            total=Sum("onhand_qty")
+        )["total"]
+    else:
+        rows = _pilot_inventory_rows(owner_id, warehouse_id, service_date)
+        if rows is not None:
+            quality = _inventory_rows_source_quality(rows)
+            total = sum(row.onhand_qty for row in rows)
         else:
-            approximate_snapshot = InventorySnapshotDaily.objects.filter(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                snapshot_date=service_date,
+            snapshots = InventorySnapshotDaily.objects.filter(**scope, snapshot_date=service_date)
+            if not snapshots.exists():
+                return None
+            if snapshots.filter(
                 snapshot_source__in=[
                     InventorySnapshotDaily.Source.BOOTSTRAP_DETAIL,
                     InventorySnapshotDaily.Source.TX_ROLLFORWARD_APPROX,
-                ],
-            ).exists()
-            qs = (
-                InventorySnapshotDaily.objects.filter(
-                    owner_id=owner_id,
-                    warehouse_id=warehouse_id,
-                    snapshot_date=service_date,
-                    onhand_qty__gt=0,
-                )
-                .values("owner_id", "warehouse_id")
-                .annotate(onhand=Sum("onhand_qty"))
-            )
-    else:
-        approximate_snapshot = False
-        qs = (
-            InventoryDetail.objects.filter(
-                owner_id=owner_id, warehouse_id=warehouse_id, is_active=True
-            )
-            .values("owner_id", "warehouse_id")
-            .annotate(onhand=Sum("onhand_qty"))
-        )
+                ]
+            ).exists():
+                quality = SourceQuality.APPROXIMATE
+            total = snapshots.filter(onhand_qty__gt=0).aggregate(total=Sum("onhand_qty"))["total"]
+    return _StorageInput(CalcMethod.PER_DAY_ONHAND_BASE, max(Decimal(0), total or 0), quality)
 
-    created_events = created_accruals = 0
-    for row in qs:
-        qty = Decimal(row["onhand"] or 0)
-        # 在库量为零或负数，跳过（无存储费）
-        if qty <= 0:
-            continue
 
-        # 步骤 3：生成事件指纹（task_id=None, log_id=None 因为存储费无对应扫描日志）
-        ev_fp = _event_fp(
-            None,
-            None,
-            ChargeType.STORAGE,
-            CalcMethod.PER_DAY_ONHAND_BASE,
-            service_date,
-            qty,
-            scope_key=f"{owner_id}:{warehouse_id}",
-        )
-        event, ev_created = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ChargeType.STORAGE,
-                calc_method=CalcMethod.PER_DAY_ONHAND_BASE,
-                service_date=service_date,
-                quantity=_q(qty, "0.0001"),
-                quantity_uom="BASE",
-            ),
-        )
-        if ev_created:
-            created_events += 1
+def _same_storage_result(events, charges, observation, rule, pricing, tax):
+    """Retries keep their original IDs even when the daily cap is fully consumed."""
+    if len(events) != 1:
+        return False
+    event = events[0]
+    if event.quantity != observation.quantity or event.metric_id != getattr(
+        observation.metric, "pk", None
+    ):
+        return False
+    if not rule:
+        return event.pricing_status == PricingStatus.UNPRICED and not charges
+    if event.pricing_rule_id != rule.pk or any(
+        event.pricing_detail.get(key) != value for key, value in pricing.as_detail().items()
+    ):
+        return False
+    if pricing.final_amount == 0:
+        return event.pricing_status == PricingStatus.NO_CHARGE and not charges
+    if len(charges) != 1 or event.pricing_status != PricingStatus.ACCRUED:
+        return False
+    charge = charges[0]
+    return (
+        charge.event_id == event.pk
+        and charge.rule_id == rule.pk
+        and charge.quantity == observation.quantity
+        and charge.unit_price == pricing.effective_price
+        and charge.amount == pricing.final_amount
+        and charge.tax_amount == tax
+        and charge.currency == rule.currency
+        and charge.bundle_key == (rule.bundle_key or "")
+        and charge.source_quality == observation.quality
+    )
 
-        rule = _select_rule(
-            owner_id,
-            warehouse_id,
-            ChargeType.STORAGE,
-            CalcMethod.PER_DAY_ONHAND_BASE,
-            service_date,
-        )
-        if not rule:
-            _mark_unpriced(event)
-            continue
 
-        # 步骤 4a：存储费以实际在库数量参与阶梯定价
-        qty_bill = qty
-        raw_amount, eff_price = _compute_fee_with_rule(rule, qty_bill)
+def _replace_storage_charge(scope, observation, events, charges, exclude_ids, by_user):
+    """Write a new revision and retire only open, unbilled predecessors atomically."""
+    method, qty = observation.method, observation.quantity
+    owner_id, warehouse_id, day = scope["owner_id"], scope["warehouse_id"], scope["service_date"]
+    rule = _select_rule(owner_id, warehouse_id, ChargeType.STORAGE, method, day)
+    pricing = None
+    tax = Decimal("0.00")
+    if rule:
+        raw, _ = _compute_daily_fee_with_rule(rule, qty, day)
         pricing = _finalize_daily_price(
-            rule, owner_id, warehouse_id, service_date, qty_bill, raw_amount
+            rule, owner_id, warehouse_id, day, qty, raw, exclude_ids=exclude_ids
         )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule, pricing, bundle_key=(rule.bundle_key or "")):
-            continue
+        if rule.taxable:
+            tax = _q(pricing.final_amount * (rule.tax_rate or 0))
+    if _same_storage_result(events, charges, observation, rule, pricing, tax):
+        return 0, 0
 
-        # 反推有效单价，用于账单明细
-        # 步骤 4d：税额计算
-        tax_amount = _q(amount * (rule.tax_rate or 0), "0.01") if rule.taxable else Decimal("0.00")
+    # The revision follows the preceding event ID, not the measured value. In
+    # particular 2 -> 3 -> 2 must never resurrect the first, voided charge.
+    previous = events[-1].pk if events else 0
+    event = BillingEvent.objects.create(
+        **scope,
+        charge_type=ChargeType.STORAGE,
+        calc_method=method,
+        metric=observation.metric,
+        quantity=_q(qty, "0.0001"),
+        quantity_uom="BASE",
+        event_fp=f"STORAGE|{owner_id}|{warehouse_id}|{day}|{method}|{previous}",
+    )
+    if charges:
+        BillingAccrual.objects.filter(pk__in=[a.pk for a in charges]).update(
+            status=AccrualStatus.VOID
+        )
+    for old in events:
+        old.pricing_detail = {
+            **old.pricing_detail,
+            "previous_status": old.pricing_status,
+            "superseded_by": event.pk,
+            "superseded_at": timezone.now().isoformat(),
+            "operator_id": getattr(by_user, "pk", None),
+        }
+        old.pricing_status = PricingStatus.SUPERSEDED
+        old.save(update_fields=["pricing_status", "pricing_detail"])
 
-        # 步骤 5：生成应计指纹并幂等写入 BillingAccrual
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule.id,
-            ChargeType.STORAGE,
-            service_date,
-            qty_bill,
-            eff_price,
-            rule.currency,
-            ev_fp,
-        )
-        _, acc_created = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ChargeType.STORAGE,
-                rule=rule,
-                service_date=service_date,
-                currency=rule.currency,
-                quantity=_q(qty_bill, "0.0001"),
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=(rule.bundle_key or ""),
-                source_quality=(
-                    SourceQuality.APPROXIMATE if approximate_snapshot else SourceQuality.VERIFIED
-                ),
-                source_note=(
-                    "Historical inventory snapshot is approximate." if approximate_snapshot else ""
-                ),
-            ),
-        )
+    if not rule:
+        _mark_unpriced(event)
+        return 1, 0
+    bundle_key = rule.bundle_key or ""
+    if not qty and charges:
         _complete_event(
             event,
-            status=PricingStatus.ACCRUED,
+            status=PricingStatus.NO_CHARGE,
             rule=rule,
-            reason="PRICED",
-            detail=pricing.as_detail(),
-            bundle_key=(rule.bundle_key or ""),
+            reason="CORRECTED_TO_ZERO",
+            detail={**pricing.as_detail(), "replaced_accrual_ids": [a.pk for a in charges]},
+            bundle_key=bundle_key,
         )
-        if acc_created:
-            created_accruals += 1
+        return 1, 0
+    if not _mark_priced(event, rule, pricing, bundle_key=bundle_key):
+        return 1, 0
 
-    logger.info(
-        "accrue_storage_for_date: owner=%s warehouse=%s date=%s events=%d accruals=%d",
-        owner_id,
-        warehouse_id,
-        service_date,
-        created_events,
-        created_accruals,
+    note = ""
+    if observation.quality == SourceQuality.APPROXIMATE:
+        note = (
+            "Generated from approximate billing metric."
+            if observation.metric
+            else "Historical inventory snapshot is approximate."
+        )
+    BillingAccrual.objects.create(
+        **scope,
+        charge_type=ChargeType.STORAGE,
+        rule=rule,
+        currency=rule.currency,
+        quantity=event.quantity,
+        unit_price=pricing.effective_price,
+        amount=pricing.final_amount,
+        tax_amount=tax,
+        status=AccrualStatus.OPEN,
+        event=event,
+        created_by=by_user,
+        bundle_key=bundle_key,
+        source_quality=observation.quality,
+        source_note=note,
+        acc_fingerprint=f"STORAGE|event:{event.pk}",
     )
-    return created_events, created_accruals
-
-
-# ------------------------ 路径三：指标驱动的应计 ------------------------ #
+    return 1, 1
 
 
 @transaction.atomic
-def accrue_metrics_for_date(
+def _accrue_storage_day(owner_id, warehouse_id, service_date, by_user, *, onhand, metric_types):
+    """Reprice a day's selected storage dimensions in a deterministic order."""
+    lock_open_storage_periods(owner_id, warehouse_id, service_date, service_date)
+    scope = dict(owner_id=owner_id, warehouse_id=warehouse_id, service_date=service_date)
+    observations = []
+    if onhand:
+        stock = _onhand_storage(**scope)
+        if stock is not None:
+            observations.append(stock)
+    if metric_types:
+        methods = {
+            metric_type: method
+            for method, metric_type in STORAGE_METRICS.items()
+            if metric_type in metric_types
+        }
+        rows = (
+            BillingMetricDaily.objects.select_for_update()
+            .filter(**scope, metric_type__in=methods)
+            .order_by("pk")
+        )
+        observations.extend(
+            _StorageInput(methods[row.metric_type], row.value, row.source_quality, row)
+            for row in rows
+        )
+    if not observations:
+        return 0, 0
+
+    events = list(
+        BillingEvent.objects.select_for_update()
+        .filter(
+            **scope,
+            charge_type=ChargeType.STORAGE,
+            calc_method__in=[o.method for o in observations],
+        )
+        .exclude(pricing_status=PricingStatus.SUPERSEDED)
+        .order_by("pk")
+    )
+    charges = list(
+        effective_accruals(BillingAccrual.objects.select_for_update())
+        .filter(event__in=events)
+        .order_by("pk")
+    )
+    if (
+        any(
+            a.status != AccrualStatus.OPEN
+            or a.period_id
+            or a.charge_type != ChargeType.STORAGE
+            or any(getattr(a, field) != value for field, value in scope.items())
+            for a in charges
+        )
+        or BillLine.objects.filter(accrual__in=charges).exists()
+    ):
+        raise StorageCorrectionBlocked("存在已关联账期、已开票或范围异常的仓储应计，不能自动更正。")
+
+    # All rows about to be repriced share the same initial daily budget.
+    # Restore unchanged rows to the used amount as we advance through the day.
+    pending = {a.pk for a in charges}
+    created_events = created_accruals = 0
+    for observation in observations:
+        prior = [e for e in events if e.calc_method == observation.method]
+        if not prior and not observation.metric and not observation.quantity:
+            continue
+        prior_ids = {e.pk for e in prior}
+        replaced = [a for a in charges if a.event_id in prior_ids]
+        ev, acc = _replace_storage_charge(scope, observation, prior, replaced, pending, by_user)
+        pending.difference_update(a.pk for a in replaced)
+        created_events += ev
+        created_accruals += acc
+    return created_events, created_accruals
+
+
+def accrue_storage_for_date(
     owner_id, warehouse_id, service_date: datetime.date, by_user=None
 ) -> Tuple[int, int]:
-    """
-    读取当日 BillingMetricDaily 指标记录，按指标类型生成对应的费用应计。
-
-    调用时机
-    --------
-    每日定时任务触发，在指标汇总作业完成后运行。
-
-    参数
-    ----
-    owner_id      : 货主 ID。
-    warehouse_id  : 仓库 ID。
-    service_date  : 计费服务日期。
-    by_user       : 操作人。
-
-    指标类型 → (CalcMethod, ChargeType) 映射
-    -----------------------------------------
-    PALLET    → PER_PALLET_DAY         , STORAGE    # 托盘存储：按托盘数/天
-    CBM       → PER_CBM_DAY            , STORAGE    # 体积存储：按立方米/天
-    AREA_M2   → PER_AREA_MONTH         , STORAGE    # 面积租金：月费摊日（见下方说明）
-    ORDER_AMT → PERCENT_OF_ORDER_AMOUNT, DISPATCH   # 订单金额百分比（见路径四）
-
-    AREA_M2 月费摊销逻辑（重点）
-    ----------------------------
-    面积类存储（如租用固定库区）通常按月收费。为实现每日应计，本函数将
-    月费按当月实际天数均摊到每一天：
-
-        每日费用 = _compute_fee_with_rule(rule, 面积) / 当月天数
-        每日单价 = 月单价                             / 当月天数
-
-    _days_in_month(service_date) 返回 service_date 所在月份的实际天数
-    （如 2024年2月=29天，2024年3月=31天），确保月费均摊精确。
-
-    执行流程
-    --------
-    1. 查询当日所有该客户/仓库的 BillingMetricDaily 记录。
-    2. 按 metric_type 确定 (calc_method, charge_type)；未知类型跳过。
-    3. 查找对应有效规则；无规则跳过。
-    4. 计算金额：AREA_M2 先算月费再按天数均摊，其他类型直接计算。
-    5. 应用最低收费 → 每日硬上限 → 税额。
-    6. 生成事件指纹 → get_or_create BillingEvent。
-    7. 生成应计指纹 → get_or_create BillingAccrual。
-
-    返回
-    ----
-    (created_events, created_accruals)
-    """
-    created_events = created_accruals = 0
-
-    # 步骤 1：取当日该客户/仓库的所有指标记录
-    ms = BillingMetricDaily.objects.filter(
-        owner_id=owner_id, warehouse_id=warehouse_id, service_date=service_date
+    """按实时在库量或历史快照计提基本单位仓储费，返回新增事件和应计数。"""
+    return _accrue_storage_day(
+        owner_id, warehouse_id, service_date, by_user, onhand=True, metric_types=()
     )
-    for m in ms:
-        # 步骤 2：将指标类型映射到计算方法和费用类型
-        if m.metric_type == MetricType.PALLET:
-            cm, ctype = CalcMethod.PER_PALLET_DAY, ChargeType.STORAGE
-        elif m.metric_type == MetricType.CBM:
-            cm, ctype = CalcMethod.PER_CBM_DAY, ChargeType.STORAGE
-        elif m.metric_type == MetricType.AREA_M2:
-            # 面积指标使用月费率规则，后续需要按月天数摊销
-            cm, ctype = CalcMethod.PER_AREA_MONTH, ChargeType.STORAGE
-        elif m.metric_type == MetricType.ORDER_AMT:
-            logger.info(
-                "accrue_metrics_for_date: skip ORDER_AMT metric owner=%s warehouse=%s date=%s",
-                owner_id,
-                warehouse_id,
-                service_date,
-            )
-            continue
-        else:
-            # 未知指标类型，暂不支持，跳过
-            continue
 
-        qty_bill = Decimal(m.value)
-        ev_fp = _event_fp(
-            None,
-            None,
-            ctype,
-            cm,
-            service_date,
-            qty_bill,
-            scope_key=f"{owner_id}:{warehouse_id}",
-        )
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ctype,
-                calc_method=cm,
-                service_date=service_date,
-                metric=m,
-                quantity=_q(qty_bill, "0.0001"),
-                quantity_uom="BASE",
-            ),
-        )
-        created_events += int(ev_new)
 
-        # 步骤 3：查找有效的计费规则
-        rule = _select_rule(owner_id, warehouse_id, ctype, cm, service_date)
-        if not rule:
-            _mark_unpriced(event)
-            continue
-
-        # 步骤 4：计算费用金额
-        amount, eff_price = _compute_daily_fee_with_rule(rule, qty_bill, service_date)
-
-        # 步骤 5a：应用每日上限/打包规则
-        pricing = _finalize_daily_price(
-            rule, owner_id, warehouse_id, service_date, qty_bill, amount
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule, pricing, metric=m, bundle_key=(rule.bundle_key or "")):
-            continue
-
-        # 反推有效单价（实际金额 / 指标数量）
-        # 步骤 5c：税额计算
-        tax_amount = _q(amount * (rule.tax_rate or 0), "0.01") if rule.taxable else Decimal("0.00")
-
-        # 步骤 7：生成应计指纹并幂等创建 BillingAccrual
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule.id,
-            ctype,
-            service_date,
-            qty_bill,
-            eff_price,
-            rule.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ctype,
-                rule=rule,
-                service_date=service_date,
-                currency=rule.currency,
-                quantity=_q(qty_bill, "0.0001"),
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=(rule.bundle_key or ""),
-                source_quality=m.source_quality,
-                source_note=(
-                    "Generated from approximate billing metric."
-                    if m.source_quality == SourceQuality.APPROXIMATE
-                    else ""
-                ),
-            ),
-        )
-        _complete_event(
-            event,
-            status=PricingStatus.ACCRUED,
-            rule=rule,
-            reason="PRICED",
-            detail=pricing.as_detail(),
-            metric=m,
-            bundle_key=(rule.bundle_key or ""),
-        )
-        created_accruals += 1 if acc_new else 0
-
-    logger.info(
-        "accrue_metrics_for_date: owner=%s warehouse=%s date=%s events=%d accruals=%d",
+def accrue_metrics_for_date(
+    owner_id, warehouse_id, service_date: datetime.date, by_user=None, *, metric_types=None
+) -> Tuple[int, int]:
+    """计提托盘、体积和按月摊日的面积费用。订单金额由订单处理单独计费。"""
+    return _accrue_storage_day(
         owner_id,
         warehouse_id,
         service_date,
-        created_events,
-        created_accruals,
+        by_user,
+        onhand=False,
+        metric_types=STORAGE_METRICS.values() if metric_types is None else metric_types,
     )
-    return created_events, created_accruals
+
+
+def accrue_daily_storage(owner_id, warehouse_id, service_date, by_user=None):
+    """Recalculate on-hand and metric charges together, including shared daily caps."""
+    return _accrue_storage_day(
+        owner_id,
+        warehouse_id,
+        service_date,
+        by_user,
+        onhand=True,
+        metric_types=STORAGE_METRICS.values(),
+    )
 
 
 # ------------------------ 路径四：订单处理费（从已过账扫描日志汇总） ------------------------ #

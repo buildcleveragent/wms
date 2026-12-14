@@ -977,6 +977,8 @@ def resume_task(task_id: int, *, by_user):
 @transaction.atomic
 @inventory_operation()
 def void_task(task_id: int, *, by_user, note: str):
+    from allapp.tasking.counting import CountStockKey, assert_inventory_scopes_not_count_locked
+
     warehouse_id = WmsTask.objects.filter(pk=task_id).values_list("warehouse_id", flat=True).get()
     lock_warehouses_for_inventory_write(warehouse_id)
     task = WmsTask.objects.select_for_update().get(pk=task_id, task_type=WmsTask.TaskType.RELOC)
@@ -992,6 +994,7 @@ def void_task(task_id: int, *, by_user, note: str):
     )
     for reservation in reservations:
         detail = InventoryDetail.objects.select_for_update().get(pk=reservation.inventory_detail_id)
+        assert_inventory_scopes_not_count_locked([CountStockKey.from_detail(detail)])
         if Decimal(detail.locked_qty or 0) < Decimal(reservation.qty):
             raise ValidationError("来源库存锁定量异常，不能自动作废。")
         detail.locked_qty = Decimal(detail.locked_qty or 0) - Decimal(reservation.qty)
@@ -1315,6 +1318,7 @@ def post_relocation_inventory(
                 quantity=qty,
                 batch_no=detail.batch_no or "",
                 serial_no=detail.serial_no or "",
+                expiry_date=detail.expiry_date,
                 from_container_id=line_extra.from_container_id,
                 to_container_id=line_extra.to_container_id,
                 inventory_transaction_id=move_in_tx.id,

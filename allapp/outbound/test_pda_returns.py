@@ -29,6 +29,8 @@ from allapp.inventory.snapshot_services import generate_inventory_snapshot_for_d
 from allapp.outbound.return_models import ReturnEvent, ReturnOrder
 from allapp.products.identifier_services import add_product_barcode
 from allapp.products.models import Product
+from allapp.tasking import counting
+from allapp.tasking.test_count_acceptance import release
 
 BASE = "/api/pda/return-orders/"
 
@@ -163,6 +165,30 @@ def test_quantity_rejections_never_touch_stock(env, quantities):
     assert not InventoryTransaction.objects.exists()
 
 
+def test_serial_return_cannot_split_normal_and_new_damage(env):
+    detail = env.detail
+    detail.product.serial_control = True
+    detail.product.save()
+    detail.serial_no = "SN-RET"
+    detail.onhand_qty = 1
+    detail.allocated_qty = detail.locked_qty = detail.damaged_qty = 0
+    detail.save()
+    data = payload(env)
+    line = data["lines"][0]
+    line.update(available_qty="0.5", damaged_qty="0", new_damage_qty="0.5")
+    response = env.client.post(BASE, data, format="json")
+    assert response.status_code == 400
+    assert "序列号" in str(response.data)
+    assert not ReturnOrder.objects.exists()
+    assert not InventoryTransaction.objects.exists()
+    line.update(available_qty="1", new_damage_qty="0")
+    order = create(env, data)
+    assert action(env, order).status_code == 200
+    detail.refresh_from_db()
+    assert detail.onhand_qty == 0
+    assert InventoryTransaction.objects.get(serial_no=detail.serial_no).qty_delta == -1
+
+
 def test_stale_stock_and_post_failure_are_atomic(env):
     row = create(env)
     env.detail.locked_qty = 10
@@ -263,8 +289,7 @@ def test_edit_versions_and_completed_readonly(env):
     )
 
 
-@override_settings(INVENTORY_FIFO_ENABLED=True)
-def test_fifo_return_and_reverse_restore_original_positions(env):
+def return_stock_layer(env):
     layer, _ = create_receipt_layer(
         owner_id=env.owner.pk,
         warehouse_id=env.warehouse.pk,
@@ -276,10 +301,67 @@ def test_fifo_return_and_reverse_restore_original_positions(env):
         unit_cost=Decimal(5),
         cost_currency="CNY",
     )
+    return layer
+
+
+@pytest.mark.parametrize("operation", ["confirm", "reverse"])
+@override_settings(INVENTORY_FIFO_ENABLED=True)
+def test_count_freeze_keeps_return_stock_quality_and_fifo_unchanged_until_retry(env, operation):
+    env.manager = get_user_model().objects.create_superuser(username="return-count")
+    layer = return_stock_layer(env)
+    row = create(env)
+    if operation == "reverse":
+        row = action(env, row).data
+    count = release(env, scope="LOC", location_id=env.location.pk)
+    request_id = str(uuid4())
+    before = (20, 5) if operation == "confirm" else (14, 2)
+    after = (14, 2) if operation == "confirm" else (20, 6)
+    events = ReturnEvent.objects.count()
+    txs = InventoryTransaction.objects.count()
+    blocked = action(env, row, operation, request_id=request_id)
+    assert blocked.status_code == 409, blocked.data
+    assert "盘点冻结" in str(blocked.data)
+    env.detail.refresh_from_db()
+    assert (env.detail.onhand_qty, env.detail.damaged_qty) == before
+    assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == before[0]
+    assert ReturnEvent.objects.count() == events
+    assert InventoryTransaction.objects.count() == txs
+
+    counting.cancel_count_task(count.pk, by_user=env.manager)
+    for _ in range(2):
+        assert action(env, row, operation, request_id=request_id).status_code == 200
+    env.detail.refresh_from_db()
+    assert (env.detail.onhand_qty, env.detail.damaged_qty) == after
+    assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == after[0]
+    assert ReturnEvent.objects.filter(kind=operation.upper()).count() == 1
+    assert ReturnEvent.objects.filter(kind="DAMAGE").count() == 1
+    assert InventoryTransaction.objects.count() == txs + 1
+
+
+@override_settings(INVENTORY_FIFO_ENABLED=True)
+def test_fifo_return_and_reverse_restore_original_positions(env):
+    layer = return_stock_layer(env)
     done = action(env, create(env))
     assert done.status_code == 200, done.data
     assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == 14
     assert action(env, done.data, "reverse").status_code == 200
+    assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == 20
+
+
+@override_settings(INVENTORY_FIFO_ENABLED=True)
+def test_owner_return_and_reversal_preserve_known_expiry_without_legacy_cost_date(env):
+    layer = return_stock_layer(env)
+    expiry = timezone.now().date() - timedelta(days=3)
+    env.detail.expiry_date = expiry
+    env.detail.save()
+    done = action(env, create(env))
+    assert done.status_code == 200, done.data
+    assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == 14
+    assert action(env, done.data, "reverse").status_code == 200
+    env.detail.refresh_from_db()
+    layer.refresh_from_db()
+    assert env.detail.onhand_qty == 20
+    assert env.detail.expiry_date == expiry and layer.expiry_date is None
     assert InventoryLayerPosition.objects.get(layer=layer).remaining_qty == 20
 
 
@@ -335,6 +417,36 @@ def test_quality_changes_roll_forward_in_daily_snapshot(env):
     )
     snapshot = InventorySnapshotDaily.objects.get(snapshot_date=now.date(), product=env.product)
     assert (snapshot.onhand_qty, snapshot.damaged_qty, snapshot.available_qty) == (20, 6, 9)
+
+
+def test_one_frozen_lot_blocks_the_whole_return_but_not_a_separate_unfrozen_return(env):
+    env.manager = get_user_model().objects.create_superuser(username="return-lot-count")
+    second = InventoryDetail.objects.create(
+        owner=env.owner,
+        warehouse=env.warehouse,
+        product=env.product,
+        location=env.location,
+        batch_no="SECOND",
+        onhand_qty=8,
+    )
+    first_line = {"inventory_id": env.detail.pk, "available_qty": "2"}
+    second_line = {"inventory_id": second.pk, "available_qty": "3"}
+    row = create(env, payload(env, lines=[first_line, second_line]))
+    count = release(env, scope="SKU", product_id=env.product.pk, batch_no="SECOND")
+    blocked = action(env, row)
+    assert blocked.status_code == 409 and "盘点冻结" in str(blocked.data)
+    assert not InventoryTransaction.objects.exists()
+    assert not ReturnEvent.objects.exists()
+    separate = create(env, payload(env, lines=[first_line]))
+    assert action(env, separate).status_code == 200
+    env.detail.refresh_from_db()
+    second.refresh_from_db()
+    assert (env.detail.onhand_qty, second.onhand_qty) == (18, 8)
+    counting.cancel_count_task(count.pk, by_user=env.manager)
+    assert action(env, row).status_code == 200
+    env.detail.refresh_from_db()
+    second.refresh_from_db()
+    assert (env.detail.onhand_qty, second.onhand_qty) == (16, 5)
 
 
 def test_multiline_return_is_atomic_and_counted_once(env):

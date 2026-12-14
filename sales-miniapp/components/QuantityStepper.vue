@@ -1,12 +1,15 @@
 <template>
   <view class="stepper">
-    <button class="step" @click="emitChange(Number(modelValue || 0) - Number(step || 1))">-</button>
-    <input class="qty" type="number" :value="modelValue" @input="emitChange($event.detail.value)" />
-    <button class="step" @click="emitChange(Number(modelValue || 0) + Number(step || 1))">+</button>
+    <button class="step" @click="stepBy(-1)">-</button>
+    <input class="qty" type="digit" :value="draft ?? modelValue" @input="edit" @blur="finishEdit" />
+    <button class="step" @click="stepBy(1)">+</button>
   </view>
 </template>
 
 <script setup>
+import { ref } from 'vue'
+import { quantityError, steppedQty } from '../utils/qty'
+
 const props = defineProps({
   modelValue: {
     type: [String, Number],
@@ -20,13 +23,37 @@ const props = defineProps({
     type: [String, Number],
     default: 1,
   },
+  rules: { type: Object, default: () => ({}) },
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
+const draft = ref(null)
+
+function edit(event) {
+  // Keep partial decimal input local to the stepper until the cart edit is committed.
+  draft.value = event.detail.value
+  emit('update:modelValue', draft.value)
+}
+
+function finishEdit() {
+  if (draft.value === null) return
+  const value = draft.value
+  draft.value = null
+  emitChange(value)
+}
+
+function stepBy(direction) {
+  const next = steppedQty(props.modelValue, props.step, props.min, direction)
+  if (next !== Number(props.modelValue)) emitChange(next)
+}
 
 function emitChange(value) {
-  const min = Number(props.min || 0)
-  const next = Math.max(Number(value) || min, min)
+  const error = quantityError(value, props.rules)
+  if (error) {
+    uni.showToast({ title: error, icon: 'none' })
+    return
+  }
+  const next = Number(value)
   emit('update:modelValue', next)
   emit('change', next)
 }

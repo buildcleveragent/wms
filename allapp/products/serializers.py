@@ -1,10 +1,11 @@
 # apps/products/serializers.py  可直接覆盖版
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
 from allapp.accounts.access import AccessScope
+from allapp.inventory.tracking_input import TRACKING_SETTINGS, ProductSwitch, omit_blank_fields
 
 from .identifier_services import (
     IdentifierConcurrencyError,
@@ -14,6 +15,7 @@ from .identifier_services import (
     set_external_primary,
 )
 from .models import (
+    LEGACY_PRODUCT_IDENTIFIER_FIELDS,
     PRODUCT_IDENTIFIER_FIELDS,
     Product,
     ProductBarcode,
@@ -67,6 +69,12 @@ class ProductIdentifierConflict(APIException):
 
 
 class ProductSerializer(serializers.ModelSerializer):
+    # Multipart uploads are API updates, not a full set of HTML checkboxes.
+    # An omitted switch must not deactivate the product or reset a tracking rule.
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.BooleanField: ProductSwitch,
+    }
     transfer_protection = serializers.SerializerMethodField()
 
     def get_transfer_protection(self, obj):
@@ -90,6 +98,12 @@ class ProductSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         if hasattr(data, "copy"):
             data = data.copy()
+        # Blank form fields leave settings unchanged. An explicit JSON null can
+        # still clear a nullable setting, such as the optional warning threshold.
+        nullable = ()
+        if self.instance is not None:
+            nullable = {key for key in TRACKING_SETTINGS if self.fields[key].allow_null}
+        data = omit_blank_fields(data, TRACKING_SETTINGS, keep_null=nullable)
         request = self.context.get("request")
         user = getattr(request, "user", None)
         authed_non_superuser = (
@@ -109,7 +123,24 @@ class ProductSerializer(serializers.ModelSerializer):
             owner_id = AccessScope.for_user(user).single_owner_id if user else None
             if owner_id:
                 data["owner"] = owner_id
-        return super().to_internal_value(data)
+        values = super().to_internal_value(data)
+        if self.instance is not None:
+            # DRF adds None defaults for nullable fields in unique_constraints on
+            # PUT. Only an explicitly submitted identifier is an edit request.
+            for field in LEGACY_PRODUCT_IDENTIFIER_FIELDS:
+                if field not in data:
+                    values.pop(field, None)
+        if self.instance is not None and values.get("expiry_control", self.instance.expiry_control):
+            # Clearing a required duration must not silently turn a real policy
+            # into the legacy empty default. The switch can disable it explicitly.
+            basis = values.get("expiry_basis") or self.instance.expiry_basis
+            duration = (
+                "inbound_valid_days" if basis == Product.ExpiryBasis.INBOUND else "shelf_life_days"
+            )
+            for field in ("expiry_basis", duration):
+                if values.get(field) is None:
+                    values.pop(field, None)
+        return values
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -160,7 +191,7 @@ class ProductSerializer(serializers.ModelSerializer):
                     {"carton_package": "箱码对应包装层级必须启用且未删除。"}
                 )
         if self.instance is not None:
-            for field in ("gtin", "unit_barcode", "carton_barcode", "external_code"):
+            for field in LEGACY_PRODUCT_IDENTIFIER_FIELDS:
                 if field in attrs and not normalize_product_identifier(attrs[field]):
                     raise serializers.ValidationError(
                         {field: "不能通过清空主值退役标识；请使用条码或外部标识维护接口执行退役。"}
@@ -200,6 +231,13 @@ class ProductSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
+        # Preserve existing integrations that supply a duration without the switch.
+        validated_data.setdefault(
+            "expiry_control",
+            bool(validated_data.get("shelf_life_days") or validated_data.get("inbound_valid_days")),
+        )
+        if validated_data.get("inbound_valid_days") and not validated_data.get("shelf_life_days"):
+            validated_data.setdefault("expiry_basis", Product.ExpiryBasis.INBOUND)
         try:
             return super().create(validated_data)
         except DjangoValidationError as exc:
@@ -215,7 +253,7 @@ class ProductSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         legacy = {
             field: validated_data.pop(field)
-            for field in ("gtin", "unit_barcode", "carton_barcode", "external_code")
+            for field in LEGACY_PRODUCT_IDENTIFIER_FIELDS
             if field in validated_data
         }
         carton_package = validated_data.pop("carton_package", instance.carton_package)

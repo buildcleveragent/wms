@@ -6,7 +6,11 @@
       <button :class="['tab', { active: mode === 'review' }]" @click="setMode('review')">待审核</button>
     </view>
     <view v-if="loading" class="empty">加载中...</view>
-    <view v-else-if="!rows.length" class="empty">暂无盘点任务</view>
+    <view v-else-if="error" class="empty failed">
+      <text>{{ error }}</text>
+      <button class="retry" size="mini" @click="load">重试</button>
+    </view>
+    <view v-else-if="!rows.length" class="empty">{{ mode === 'review' ? '暂无待审核任务' : '暂无盘点任务' }}</view>
     <view v-else class="list">
       <view v-for="task in rows" :key="task.id" class="card" @click="openTask(task)">
         <view class="title-row">
@@ -22,7 +26,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 
 import { countStatus, countSubmitMessages } from '../../../../frontend/shared/counting/lines'
@@ -30,24 +34,37 @@ import { countStatus, countSubmitMessages } from '../../../../frontend/shared/co
 const submissionResult = ref('')
 const rows = ref<any[]>([])
 const loading = ref(false)
+const error = ref('')
 const mode = ref<'work' | 'review'>('work')
+let sequence = 0
 
 async function load() {
+  const id = ++sequence
+  const selected = mode.value
   loading.value = true
+  error.value = ''
+  rows.value = []
   try {
-    const params = mode.value === 'review' ? { status: 'COMPLETED' } : {}
+    const params = selected === 'review' ? { status: 'COMPLETED' } : {}
     const result: any = await api.countTasks(params)
-    const list = Array.isArray(result) ? result : (result?.results || [])
-    rows.value = mode.value === 'review'
+    if (id !== sequence) return
+    const list = Array.isArray(result) ? result : result?.results
+    if (!Array.isArray(list)) throw new Error('盘点任务列表不完整，请重试')
+    rows.value = selected === 'review'
       ? list.filter((item: any) => item.review_status === 'PENDING')
       : list.filter((item: any) => ['RELEASED', 'IN_PROGRESS'].includes(item.status))
-  } catch (error) {
-    rows.value = []
-    console.error(error)
-    uni.showToast({ title: '加载盘点任务失败', icon: 'none' })
+  } catch (cause: any) {
+    if (id === sequence) error.value = cause?.message || '加载盘点任务失败，请重试'
   } finally {
-    loading.value = false
+    if (id === sequence) loading.value = false
   }
+}
+
+function invalidate() {
+  ++sequence
+  rows.value = []
+  error.value = ''
+  loading.value = false
 }
 
 function setMode(value: 'work' | 'review') {
@@ -64,6 +81,8 @@ onLoad((query: any) => {
   if (query?.mode === 'review') mode.value = 'review'
 })
 onShow(load)
+onHide(invalidate)
+onUnload(invalidate)
 </script>
 
 <style scoped>
@@ -78,4 +97,6 @@ onShow(load)
 .status { color: #2563eb; }
 .meta { color: #64748b; font-size: 24rpx; margin-top: 6rpx; }
 .empty { padding: 80rpx 0; text-align: center; color: #94a3b8; }
+.failed { color: #92400e; overflow-wrap: anywhere; }
+.retry { display: block; margin: 24rpx auto; width: 180rpx; background: #2563eb; color: #fff; }
 </style>

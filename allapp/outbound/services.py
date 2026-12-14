@@ -21,12 +21,17 @@ from allapp.core.utils.log_context import build_log_payload
 from allapp.inventory.locking import lock_warehouses_for_inventory_write
 from allapp.inventory.models import InventoryDetail
 from allapp.inventory.operation_time import inventory_operation
-from allapp.inventory.sale_eligibility import sale_layers
+from allapp.inventory.sale_eligibility import require_sale_layers, sale_layers, sale_shortage_hint
 from allapp.inventory.services import (
     _refresh_summaries,
     lock_active_inventory_details_for_update,
 )
 from allapp.products.pricing import InvalidSalePriceRule
+from allapp.tasking.counting import (
+    CountStockKey,
+    assert_inventory_scopes_not_count_locked,
+    inventory_count_frozen,
+)
 from allapp.tasking.models import (
     DispatchTaskExtra,
     PackTaskExtra,
@@ -58,8 +63,8 @@ def require_assisted_owner_warehouse(owner, warehouse_id) -> None:
         raise PermissionDenied("该货主未关联当前授权仓库。")
 
 
-def validate_sale_mini_payment_for_fulfillment(order) -> None:
-    """Block sale-mini fulfillment until its settlement is authoritative."""
+def validate_sale_mini_payment_for_fulfillment(order):
+    """Require authoritative settlement and return the mapping for a mall order."""
 
     from allapp.salesapp.models import SaleMiniOrderMapping
 
@@ -68,7 +73,7 @@ def validate_sale_mini_payment_for_fulfillment(order) -> None:
         mappings = mappings.select_for_update()
     mapping = mappings.first()
     if not mapping:
-        return
+        return None
     allowed = {
         SaleMiniOrderMapping.PaymentStatus.PAID,
         SaleMiniOrderMapping.PaymentStatus.OFFLINE,
@@ -78,6 +83,7 @@ def validate_sale_mini_payment_for_fulfillment(order) -> None:
             f"商城订单支付状态为 {mapping.get_payment_status_display()}，"
             "付款确认前禁止仓库履约。"
         )
+    return mapping
 
 
 def validate_pick_task_sale_mini_payment(task) -> None:
@@ -638,15 +644,30 @@ def _get_or_create_reserved_task(order, by_user=None) -> WmsTask:
 
 
 # Helper: 计算订单行需求
-def _compute_line_demands(order) -> list:
+def _compute_line_demands(order, *, validate_quantities=False) -> list:
     """计算出库单的总需求"""
     demands = []
-    line_map = {}
-    for line in order.lines.all().only("id", "product_id", "base_qty"):  # 可根据你的需求字段调整
-        qty = getattr(line, "base_qty") or Decimal("0")
+    lines = order.lines.all()
+    if validate_quantities:
+        lines = lines.select_related("product").only(
+            "id",
+            "order_id",
+            "base_qty",
+            "aux_qty",
+            "aux_uom_id",
+            "ratio",
+            "product__serial_control",
+            "product__break_box_allowed",
+            "product__pick_policy",
+        )
+    else:
+        lines = lines.only("id", "product_id", "base_qty")
+    for line in lines:
+        qty = line.base_qty or Decimal("0")
         if qty <= 0:
             continue
-        line_map[line.id] = line.product_id
+        if validate_quantities:
+            line.validate_physical_quantity()
         demands.append(
             {
                 "line_id": line.id,
@@ -658,7 +679,15 @@ def _compute_line_demands(order) -> list:
 
 
 # Helper: 获取按 FEFO 排序的库存明细（冻结量）
-def _fefo_details_qs(owner_id: int, warehouse_id: int, product_id: int, *, for_sale=True):
+def _fefo_details_qs(
+    owner_id: int,
+    warehouse_id: int,
+    product_id: int,
+    *,
+    for_sale=True,
+    target_owner_id=None,
+    target_product_id=None,
+):
     """获取某产品按 FEFO 排序的库存明细，按库存可用量递减"""
     qs = (
         InventoryDetail.objects.filter(
@@ -674,7 +703,17 @@ def _fefo_details_qs(owner_id: int, warehouse_id: int, product_id: int, *, for_s
             "-onhand_qty",
             "pk",  # 若效期相同，优先使用库存多的
         )
-        .only("id", "location_id", "available_qty", "allocated_qty", "onhand_qty")
+        .only(
+            "id",
+            "owner_id",
+            "warehouse_id",
+            "product_id",
+            "batch_no",
+            "location_id",
+            "available_qty",
+            "allocated_qty",
+            "onhand_qty",
+        )
     )
     target_ids = []
     if settings.REPLENISHMENT_DEMAND_ENABLED:
@@ -689,7 +728,9 @@ def _fefo_details_qs(owner_id: int, warehouse_id: int, product_id: int, *, for_s
         )
     if target_ids:
         qs = qs.filter(location_id__in=target_ids)
-    return sale_layers(qs) if for_sale else qs
+    if not for_sale:
+        return qs.filter(~inventory_count_frozen())
+    return sale_layers(qs, target_owner_id=target_owner_id, target_product_id=target_product_id)
 
 
 # 冻结库存：available → allocated，并将切分结果写入保留态任务（RESERVED）
@@ -721,7 +762,7 @@ def allocate_inventory(order, by_user=None, allow_backorder=True):
         row["src_id"]: Decimal(row["qty"] or 0)
         for row in existing_lines.values("src_id").annotate(qty=Sum("qty_plan"))
     }
-    demands = _compute_line_demands(order)
+    demands = _compute_line_demands(order, validate_quantities=True)
     if not demands:
         raise ValidationError("出库单没有有效需求行。")
     pairs = {(order.owner_id, d["product_id"]) for d in demands}
@@ -748,16 +789,7 @@ def allocate_inventory(order, by_user=None, allow_backorder=True):
 
             alloc = min(avail, remaining)
 
-            from allapp.tasking.counting import assert_inventory_not_count_locked
-
-            assert_inventory_not_count_locked(
-                owner_id=det.owner_id,
-                warehouse_id=det.warehouse_id,
-                product_id=det.product_id,
-                location_id=det.location_id,
-                batch_no=det.batch_no,
-                task=task,
-            )
+            assert_inventory_scopes_not_count_locked([CountStockKey.from_detail(det)], task=task)
 
             # 硬分配：冻结 available → allocated
             updated = InventoryDetail.objects.filter(pk=det.pk, available_qty__gte=alloc).update(
@@ -812,7 +844,16 @@ def allocate_inventory(order, by_user=None, allow_backorder=True):
 
         # 如果库存不足，并且不允许补货，抛出错误
         if remaining > 0 and not allow_backorder:
-            raise ValidationError(f"库存不足，产品 {d['product_id']} 缺口 {remaining}。")
+            hint = (
+                sale_shortage_hint(
+                    owner_id=order.owner_id,
+                    warehouse_id=order.warehouse_id,
+                    product_id=d["product_id"],
+                )
+                if order.outbound_type == "SALES"
+                else ""
+            )
+            raise ValidationError(f"库存不足，产品 {d['product_id']} 缺口 {remaining}。{hint}")
 
         # 如果库存不足，并且允许补货，提醒用户
         if remaining > 0 and allow_backorder:
@@ -831,7 +872,50 @@ def allocate_inventory(order, by_user=None, allow_backorder=True):
     return task
 
 
-def allocation_shortfalls(order, task=None) -> list[dict]:
+def require_reserved_sale_stock(order):
+    """Recheck a mall order's actual holds under the warehouse and order locks."""
+    from allapp.tasking.pick_inventory import manual_pick_sources
+
+    tasks = list(
+        WmsTask.objects.select_for_update()
+        .filter(_task_source_q(order), task_type=TASK_TYPE_PICK)
+        .exclude(status=WmsTask.Status.CANCELLED)
+        .order_by("pk")[:2]
+    )
+    if (
+        len(tasks) != 1
+        or tasks[0].status != WmsTask.Status.RESERVED
+        or tasks[0].owner_id != order.owner_id
+        or tasks[0].warehouse_id != order.warehouse_id
+    ):
+        raise ValidationError("商城订单未关联有效的预留拣货任务。")
+    task = tasks[0]
+    lines = list(
+        task.lines.select_for_update().exclude(status=WmsTaskLine.Status.CANCELLED).order_by("pk")
+    )
+    sources = manual_pick_sources(task, lines)
+    required = {
+        (row["line_id"], row["product_id"]): row["demand"]
+        for row in _compute_line_demands(order, validate_quantities=True)
+    }
+    held = {}
+    for line in lines:
+        key = (line.src_id, line.product_id)
+        detail = sources[line.pk]
+        if key not in required or line.qty_plan <= 0 or detail.owner_id != order.owner_id:
+            raise ValidationError("商城订单与库存预留不匹配。")
+        if detail.serial_no and line.qty_plan != 1:
+            raise ValidationError("序列号商品预留必须逐件分配。")
+        required[key] -= line.qty_plan
+        held[detail.pk] = held.get(detail.pk, 0) + line.qty_plan
+        if held[detail.pk] > detail.allocated_qty:
+            raise ValidationError("商城订单的预留库存不足。")
+    if not required or any(required.values()):
+        raise ValidationError("商城订单未完整预留。")
+    require_sale_layers(sources.values())
+
+
+def allocation_shortfalls(order, task=None, *, validate_quantities=False) -> list[dict]:
     """Return order-line shortages against the active reserved PICK allocation."""
 
     task = task or (
@@ -854,7 +938,7 @@ def allocation_shortfalls(order, task=None) -> list[dict]:
         }
 
     shortages = []
-    for demand in _compute_line_demands(order):
+    for demand in _compute_line_demands(order, validate_quantities=validate_quantities):
         allocated = allocated_by_line.get(demand["line_id"], Decimal("0"))
         shortage = demand["demand"] - allocated
         if shortage > 0:
@@ -889,7 +973,7 @@ def promote_reserved_pick(
         raise ValidationError("保留拣货任务仅允许发布为 RELEASED。")
     if order.approval_status != "WHS_APPROVED":
         raise ValidationError("订单尚未完成仓库确认，禁止发布拣货任务。")
-    validate_sale_mini_payment_for_fulfillment(order)
+    mapping = validate_sale_mini_payment_for_fulfillment(order)
 
     candidates = list(
         WmsTask.objects.select_for_update()
@@ -914,7 +998,10 @@ def promote_reserved_pick(
     if task.status != WmsTask.Status.RESERVED:
         raise ValidationError(f"任务状态为 {task.status}，仅 RESERVED 可发布。")
 
-    shortages = allocation_shortfalls(order, task=task)
+    # Previously paid or offline orders do not pass through prepayment again.
+    if mapping and not order.matches_frozen_amount(mapping.goods_amount):
+        raise ValidationError("商城订单商品金额与出库单不一致，禁止发布拣货任务。")
+    shortages = allocation_shortfalls(order, task=task, validate_quantities=mapping is not None)
     if shortages:
         detail = "；".join(
             f"订单行 {row['line_id']} 缺口 {row['shortage']}" for row in shortages[:10]
@@ -1594,15 +1681,19 @@ def close_order_after_dispatch(dispatch_task, *, by_user=None):
     if order is None:
         raise ValidationError("发运任务无法解析对应的出库订单。")
 
-    dispatch_tasks = (
-        WmsTask.objects.select_for_update()
-        .filter(
-            task_type=WmsTask.TaskType.DISPATCH,
-            source_model="outboundorder",
-            source_pk=str(order.pk),
-        )
-        .exclude(status=WmsTask.Status.CANCELLED)
-    )
+    # The order lock above serializes these checks with other completions and
+    # follow-up creation. Locking sibling tasks here can deadlock a second
+    # operator who already holds their own task lock and is waiting on the order.
+    work = WmsTask.objects.filter(
+        owner_id=order.owner_id,
+        warehouse_id=order.warehouse_id,
+        source_model__in=("outboundorder", "outbound.outboundorder"),
+        source_pk=str(order.pk),
+    ).exclude(status=WmsTask.Status.CANCELLED)
+    # Direct goods may ship before packing generates the other dispatch.
+    if work.filter(task_type=WmsTask.TaskType.PACK).exclude(status="COMPLETED").exists():
+        return order
+    dispatch_tasks = work.filter(task_type=WmsTask.TaskType.DISPATCH)
     if (
         not dispatch_tasks.exists()
         or dispatch_tasks.exclude(status=WmsTask.Status.COMPLETED).exists()
@@ -1711,6 +1802,7 @@ def unallocate_for_order(order, *, by_user=None) -> Decimal:
                 qty = min(Decimal(detail.allocated_qty or 0), remaining)
                 if qty <= 0:
                     continue
+                assert_inventory_scopes_not_count_locked([CountStockKey.from_detail(detail)])
                 updated = InventoryDetail.objects.filter(
                     pk=detail.pk,
                     allocated_qty__gte=qty,
@@ -1890,7 +1982,7 @@ def create_pick_task(order, task_status="DRAFT") -> WmsTask:
     """生成拣货任务草稿"""
     task = _get_or_create_reserved_task(order)
 
-    demands = _compute_line_demands(order)
+    demands = _compute_line_demands(order, validate_quantities=True)
     if not demands:
         raise ValidationError("出库单没有有效需求行。")
 

@@ -1,0 +1,7 @@
+{
+  "detail": 200,
+  "manual": 500,
+  "manual_error": "Object of type Decimal is not JSON serializable",
+  "scan": 500,
+  "scan_error": "Object of type Decimal is not JSON serializable"
+}

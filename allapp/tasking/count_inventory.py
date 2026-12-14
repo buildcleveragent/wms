@@ -3,9 +3,11 @@
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
+from django.db.models import Case, DateTimeField, Exists, F, OuterRef, Subquery, When
+from django.db.models.functions import Coalesce
 
-from allapp.inventory.models import InventoryDetail
-from allapp.tasking.models import CountLineExtra
+from allapp.inventory.models import InventoryDetail, InventoryTransaction
+from allapp.tasking.models import CountLineExtra, TaskScanLog
 
 COUNT_MAX_QTY = Decimal("99999999999999.9999")
 COUNT_QUANT = Decimal("0.0001")
@@ -28,6 +30,12 @@ def count_quantity(value, *, field="qty_counted"):
         raise ValidationError(
             {field: "数量须在 0～99999999999999.9999 之间，最多四位小数。"}
         ) from exc
+
+
+def validate_serial_count(product, quantity):
+    """A count line references one physical serial, even on a blind count."""
+    if product.serial_control and quantity not in (0, 1):
+        raise ValidationError({"qty_counted": "单个序列号的实盘数量只能是 0 或 1。"})
 
 
 def inventory_snapshot(detail):
@@ -97,6 +105,8 @@ def validate_count_sources(task, *, extras=None, scans=None):
             raise ValidationError(
                 f"盘点行 {line.pk} 的原库存层或账面库存已变化，请取消后重新发布。"
             )
+        if extra.count_status == "COUNTED":
+            validate_serial_count(detail.product, extra.qty_counted)
         sources[line.pk] = detail
         by_line[line.pk] = extra
     if scans is not None:
@@ -123,3 +133,41 @@ def validate_count_sources(task, *, extras=None, scans=None):
             ):
                 raise ValidationError(f"盘点行 {extra.line_id} 的实盘数量与有效扫描不一致。")
     return sources
+
+
+def with_count_posting_time(tasks):
+    """Resolve posted count times from the same evidence as the historical backfill.
+
+    A timestamp is usable only when every non-null source agrees, including
+    the task itself. Keep the original evidence unchanged for investigation.
+    """
+    scope = dict(
+        owner_id=OuterRef("owner_id"),
+        warehouse_id=OuterRef("warehouse_id"),
+        posted_at__isnull=False,
+    )
+    scans = TaskScanLog.objects.filter(task_id=OuterRef("pk"), status="OK", **scope).exclude(
+        review_status="REJECTED"
+    )
+    moves = InventoryTransaction.objects.filter(
+        src_model__in=("WmsTask", "tasking.WmsTask"),
+        src_id=OuterRef("pk"),
+        tx_type__in=("ADJ_GAIN", "ADJ_LOSS"),
+        is_deleted=False,
+        **scope,
+    )
+    tasks = tasks.alias(
+        candidate_time=Coalesce(
+            "posted_at",
+            Subquery(scans.order_by("pk").values("posted_at")[:1]),
+            Subquery(moves.order_by("pk").values("posted_at")[:1]),
+        )
+    ).annotate(
+        time_conflict=Exists(scans.exclude(posted_at=OuterRef("candidate_time")))
+        | Exists(moves.exclude(posted_at=OuterRef("candidate_time")))
+    )
+    return tasks.annotate(
+        post_time=Case(
+            When(time_conflict=False, then=F("candidate_time")), output_field=DateTimeField()
+        )
+    )

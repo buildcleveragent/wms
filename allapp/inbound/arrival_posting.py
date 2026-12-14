@@ -12,6 +12,7 @@ from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from allapp.billing import services as billing_services
 from allapp.core.models import DocSequence
 from allapp.inventory.fifo import create_receipt_layer, move_fifo
 from allapp.inventory.locking import lock_warehouses_for_inventory_write
@@ -19,6 +20,11 @@ from allapp.inventory.models import InventoryCostLayer, InventoryDetail, Invento
 from allapp.inventory.operation_time import inventory_now, inventory_operation
 from allapp.inventory.services import _lock_journal, _refresh_summaries
 from allapp.locations.models import Location
+from allapp.tasking.counting import (
+    CountScopeFrozen,
+    CountStockKey,
+    assert_inventory_scopes_not_count_locked,
+)
 from allapp.tasking.models import TaskAssignment, WmsTask, WmsTaskLine
 from allapp.tasking.services import task_release, task_start
 
@@ -29,10 +35,21 @@ from .arrival_services import (
     owns_task,
     require,
     update_completion,
+    validate_serial_receipt,
 )
 from .models import InboundOrder, InboundReceipt, InboundReceiptLine
 
 ZERO = Decimal(0)
+COUNT_HOLD_MESSAGES = {
+    "RECEIVE": "盘点冻结，本批收货未入账。验收记录已保留，请仓管在解冻后重试入账。",
+    "PUTAWAY": "盘点冻结，上架未入账。账面库存仍在收货库位，请仓管在解冻后重试入账。",
+}
+
+
+def _stock_key(order, row, location_id):
+    return CountStockKey(
+        order.owner_id, order.warehouse_id, location_id, row.product_id, row.lot_no or ""
+    )
 
 
 def dimensions(order, row, location_id=None):
@@ -66,6 +83,8 @@ def stock_row(order, row, location):
             .first()
         )
         if detail:
+            # Reusing an empty serial row also changes its previous location or lot.
+            assert_inventory_scopes_not_count_locked([CountStockKey.from_detail(detail)])
             for key, value in dims.items():
                 setattr(detail, key, value)
     if detail is None:
@@ -101,12 +120,32 @@ def receive_stock(order, receipt, task, user):
             "product__base_uom", "location", "order_line"
         )
     )
+    for row in rows:
+        validate_serial_receipt(
+            row.product, row.serial_no, row.qty_ok, row.qty_damage, row.qty_reject
+        )
     accepted = [r for r in rows if r.qty_ok + r.qty_damage > 0]
     if not accepted:
         receipt.stage = "NO_STOCK"
         task.posting_status = "POSTED"
         event(order, user, "no-stock", receipt=receipt, reason="全部拒收，无需库存入账／无需上架")
         return
+    for row in accepted:
+        if (
+            not row.order_line_id
+            or row.order_line.order_id != order.pk
+            or row.order_line.product_id != row.product_id
+            or row.location.warehouse_id != order.warehouse_id
+            or row.location.is_deleted
+            or row.location.is_disabled
+            or row.location.is_frozen
+        ):
+            raise ValidationError("验收来源或库位关联不一致，请核对。")
+        if row.base_uom != row.product.base_uom.code or row.product.owner_id != order.owner_id:
+            raise ValidationError("商品单位或货主已变化，请核对后再入账。")
+    assert_inventory_scopes_not_count_locked(
+        _stock_key(order, row, row.location_id) for row in accepted
+    )
     putaway = WmsTask.objects.create(
         owner=order.owner,
         warehouse=order.warehouse,
@@ -122,18 +161,6 @@ def receive_stock(order, receipt, task, user):
     )
     touched = set()
     for row in accepted:
-        if (
-            not row.order_line_id
-            or row.order_line.order_id != order.pk
-            or row.order_line.product_id != row.product_id
-            or row.location.warehouse_id != order.warehouse_id
-            or row.location.is_deleted
-            or row.location.is_disabled
-            or row.location.is_frozen
-        ):
-            raise ValidationError("验收来源或库位关联不一致，请核对。")
-        if row.base_uom != row.product.base_uom.code or row.product.owner_id != order.owner_id:
-            raise ValidationError("商品单位或货主已变化，请核对后再入账。")
         if (
             row.serial_no
             and InventoryDetail.objects.filter(
@@ -204,7 +231,12 @@ def record_putaway(order, receipt, user, data):
     if target.status == "RELEASED":
         task_start(request=SimpleNamespace(user=user), task=target, arrival=True)
         event(order, user, "start", receipt=receipt, snapshot={"task_id": target.pk})
-    lines = {r.pk: r for r in target.lines.select_for_update().exclude(status="CANCELLED")}
+    lines = {
+        r.pk: r
+        for r in target.lines.select_for_update()
+        .select_related("product")
+        .exclude(status="CANCELLED")
+    }
     records = data.get("putaway_lines", [])
     if not records or len({r["id"] for r in records}) != len(records):
         raise ValidationError("请填写本次上架数量，行号不能重复。")
@@ -226,6 +258,8 @@ def record_putaway(order, receipt, user, data):
             raise ValidationError("上架行或目标库位无效，目标须不同于收货库位。")
         if qty <= 0 or row.qty_done + qty > row.qty_plan:
             raise ValidationError("本次上架数量须大于零且不超过剩余量。")
+        if row.product.serial_control and (qty != 1 or row.qty_plan != 1):
+            raise ValidationError("序列号商品必须逐件上架。")
         if row.qty_done and row.to_location_id != location.pk:
             raise ValidationError("同一上架行不能更改已登记目标库位。")
         row.to_location = location
@@ -272,22 +306,17 @@ def move_stock(order, receipt, task, user):
             raise ValidationError("上架任务与验收来源不一致，请核对。")
         planned[(row.pk, quality)] += line.qty_plan
     for row in receipt_rows.values():
+        validate_serial_receipt(
+            row.product, row.serial_no, row.qty_ok, row.qty_damage, row.qty_reject
+        )
         if planned[(row.pk, "OK")] != row.qty_ok or planned[(row.pk, "DAMAGED")] != row.qty_damage:
             raise ValidationError("上架计划与已接收的良品、残次数量不一致。")
-    touched = set()
-    for line in task.lines.exclude(status="CANCELLED").select_related(
-        "from_location", "to_location"
-    ):
-        row = receipt_rows.get(line.src_id)
-        if (
-            not row
-            or line.qty_done != line.qty_plan
-            or not line.to_location_id
-            or line.qty_done <= 0
-        ):
+    for line in lines:
+        if line.qty_done != line.qty_plan or not line.to_location_id or line.qty_done <= 0:
             raise ValidationError("上架记录不完整，请核对。")
         if (
             line.to_location.warehouse_id != order.warehouse_id
+            or line.from_location.warehouse_id != order.warehouse_id
             or line.to_location.is_deleted
             or line.to_location.is_disabled
             or line.to_location.is_frozen
@@ -296,6 +325,14 @@ def move_stock(order, receipt, task, user):
             or line.from_location.is_frozen
         ):
             raise ValidationError("目标库位不可用。")
+    assert_inventory_scopes_not_count_locked(
+        _stock_key(order, receipt_rows[line.src_id], location_id)
+        for line in lines
+        for location_id in (line.from_location_id, line.to_location_id)
+    )
+    touched = set()
+    for line in lines:
+        row = receipt_rows[line.src_id]
         source = (
             InventoryDetail.objects.select_for_update()
             .filter(**dimensions(order, row), is_active=True)
@@ -333,6 +370,7 @@ def move_stock(order, receipt, task, user):
                 quantity=qty,
                 batch_no=row.lot_no or "",
                 serial_no=row.serial_no,
+                expiry_date=row.exp_date,
                 inventory_transaction_id=tx.pk,
                 by_user=user,
                 layer_ids=InventoryCostLayer.objects.filter(
@@ -413,14 +451,29 @@ def post_batch(user, receipt_id, *, putaway=False):
                 journal.status, journal.message = "POSTED", "入账成功"
                 journal.attempt_count += 1
                 journal.save()
+                try:
+                    # Pricing has its own savepoint. Retry fees, never the stock movement.
+                    billing_services.accrue_for_posting(task, journal, by_user=user)
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Arrival billing failed for task %s, journal %s", task.pk, journal.pk
+                    )
+                    journal.message = "入账成功|BILLING_FAILED"
+                    journal.save(update_fields=["message", "updated_at"])
             order.version += 1
             order.save(update_fields=["version"])
             update_completion(order)
         return True
     except ArrivalConflict:
         raise
-    except Exception:
-        logging.getLogger(__name__).exception("Arrival posting failed for receipt %s", receipt_id)
+    except Exception as exc:
+        if isinstance(exc, CountScopeFrozen):
+            message = COUNT_HOLD_MESSAGES["PUTAWAY" if putaway else "RECEIVE"]
+        else:
+            logging.getLogger(__name__).exception(
+                "Arrival posting failed for receipt %s", receipt_id
+            )
+            message = "库存入账未完成，请仓库管理员核对后重试。"
         # Never return stack traces or internal posting payloads to the portal.
         with transaction.atomic():
             lock_warehouses_for_inventory_write(initial.warehouse_id)
@@ -433,10 +486,7 @@ def post_batch(user, receipt_id, *, putaway=False):
                 task.posting_status = "FAILED"
                 task.save(update_fields=["posting_status"])
                 journal = _lock_journal("WmsTask", task.pk, "POST")
-                journal.status, journal.message = (
-                    "FAILED",
-                    "库存入账未完成，请仓库管理员核对后重试。",
-                )
+                journal.status, journal.message = "FAILED", message
                 journal.attempt_count += 1
                 journal.save()
         return False

@@ -17,6 +17,7 @@ from allapp.products.identifier_lookup import effective_product_barcodes
 from allapp.products.identifier_services import add_product_barcode
 from allapp.products.models import Product, ProductPackage
 from allapp.products.transfer_protection import _system_write, bind, differences
+from allapp.tasking.counting import CountStockKey, assert_inventory_scopes_not_count_locked
 from allapp.tasking.models import TaskStatusLog, WmsTask, WmsTaskLine
 
 from .transfer_models import (
@@ -326,8 +327,6 @@ def create_transfer_line(transfer, sales_line, item, *, actor):
 
 
 def reserve_transfer_inventory(order, task, transfer, *, actor):
-    from allapp.tasking.counting import assert_inventory_not_count_locked
-
     from .services import _fefo_details_qs
 
     if transfer.status != transfer.Status.RESERVED:
@@ -342,7 +341,13 @@ def reserve_transfer_inventory(order, task, transfer, *, actor):
         if remaining < 0:
             raise ValidationError("转货预留量超过需求。")
         details = (
-            _fefo_details_qs(transfer.source_owner_id, order.warehouse_id, line.source_product_id)
+            _fefo_details_qs(
+                transfer.source_owner_id,
+                order.warehouse_id,
+                line.source_product_id,
+                target_owner_id=transfer.target_owner_id,
+                target_product_id=line.sales_line.product_id,
+            )
             .defer(None)
             .select_related("location", "product")
         )
@@ -352,12 +357,14 @@ def reserve_transfer_inventory(order, task, transfer, *, actor):
             location = detail.location
             if location.is_disabled or location.is_frozen:
                 continue
-            assert_inventory_not_count_locked(
-                owner_id=detail.owner_id,
-                warehouse_id=detail.warehouse_id,
-                product_id=detail.product_id,
-                location_id=detail.location_id,
-                batch_no=detail.batch_no,
+            source_key = CountStockKey.from_detail(detail)
+            assert_inventory_scopes_not_count_locked(
+                [
+                    source_key,
+                    source_key._replace(
+                        owner_id=transfer.target_owner_id, product_id=line.sales_line.product_id
+                    ),
+                ],
                 task=task,
             )
             # Tasks and orders carry three decimals; never round a four-decimal
@@ -418,6 +425,7 @@ def release_transfer_inventory(order, transfer, *, actor):
             or detail.allocated_qty < reservation.quantity
         ):
             raise ValidationError("转货来源库存或预留量已变化，取消已回滚。")
+        assert_inventory_scopes_not_count_locked([CountStockKey.from_detail(detail)])
         detail.allocated_qty -= reservation.quantity
         detail.save()
         reservation.status = "RELEASED"
@@ -568,7 +576,11 @@ def post_transfer_inventory(*, task, transfer, scans, now, batch_no, actor=None)
             .select_related("product", "location")
             .get(pk=reservation.source_inventory_id)
         )
-        require_sale_layers([source])
+        require_sale_layers(
+            [source],
+            target_owner_id=transfer.target_owner_id,
+            target_product_id=line.product_id,
+        )
         if (
             not source.is_active
             or inventory_snapshot(source) != reservation.source_snapshot
@@ -676,18 +688,7 @@ def post_transfer_inventory(*, task, transfer, scans, now, batch_no, actor=None)
         )
         if getattr(settings, "INVENTORY_FIFO_ENABLED", False):
             from allapp.inventory.fifo import consume_fifo, create_receipt_layer
-            from allapp.inventory.models import InventoryCostLayer
 
-            source_layer_ids = InventoryCostLayer.objects.filter(
-                owner_id=source.owner_id,
-                warehouse_id=source.warehouse_id,
-                product_id=source.product_id,
-                batch_no=source.batch_no,
-                serial_no=source.serial_no,
-                expiry_date=source.expiry_date,
-                positions__location_id=source.location_id,
-                positions__container_id=source.container_id,
-            ).values_list("id", flat=True)
             consume_fifo(
                 owner_id=source.owner_id,
                 warehouse_id=source.warehouse_id,
@@ -696,9 +697,10 @@ def post_transfer_inventory(*, task, transfer, scans, now, batch_no, actor=None)
                 quantity=qty,
                 batch_no=source.batch_no,
                 serial_no=source.serial_no,
+                expiry_date=source.expiry_date,
                 container_id=source.container_id,
                 exact_container=True,
-                layer_ids=list(source_layer_ids),
+                for_sale=True,
                 inventory_transaction_id=outgoing.pk,
                 occurred_at=now,
                 by_user=actor,
@@ -728,6 +730,7 @@ def post_transfer_inventory(*, task, transfer, scans, now, batch_no, actor=None)
                 quantity=qty,
                 batch_no=source.batch_no,
                 serial_no=source.serial_no,
+                expiry_date=source.expiry_date,
                 layer_ids=[layer.pk],
                 inventory_transaction_id=issued.pk,
                 occurred_at=now,

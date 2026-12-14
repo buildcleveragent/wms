@@ -1,0 +1,829 @@
+{
+  "method": "Same H5 outputs as evidence.json, Playwright Chromium headless, one context at a time. Local asset files and synthetic GET responses, all other origins intercepted, no database. Date 2026-12-12 Asia/Singapore.",
+  "builds": {
+    "wmspda": "cd4c23bab1e808209761b43c2ccf7b4c8cefa1f0fb25f65c75be63a162425ad8",
+    "sales-miniapp": "35bad0b7657a0715ac14768c8c322a5a604b93c908b00ac1d49380af0a43ef0c"
+  },
+  "shift": [
+    {
+      "app": "wmspda",
+      "width": 360,
+      "decorations": [],
+      "details": [],
+      "errors": [],
+      "warnings": 0,
+      "external": 0,
+      "api": [
+        "GET /api/auth/profile/",
+        "GET /api/core/settings/",
+        "GET /api/core/print-configs/",
+        "GET /api/pos/receipt-warehouse-infos/",
+        "GET /api/pos/shifts/current/",
+        "GET /api/pos/shifts/",
+        "GET /api/pos/sales/",
+        "GET /api/pos/stats/",
+        "GET /api/pos/shifts/current/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 573,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-360-baseline.png",
+          "sha256": "d5a798ead7b069f22376ea0b75364da0545f2d375e789a5105bbb867beead90d"
+        },
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 577,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-360-active.png",
+          "sha256": "8730a3917cc7d4616ec8b5c33a401cbf1f5edf75e9d67dbecfa43d36ae5086d6"
+        }
+      ],
+      "samples": [
+        {
+          "label": "baseline",
+          "metricsWidth": 0,
+          "control": {
+            "x": 174,
+            "y": 69,
+            "width": 115,
+            "height": 29
+          },
+          "cashOverlap": 4,
+          "textCashOverlap": 4,
+          "buttonOverlap": 1,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 8
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-360-baseline.png",
+          "crop_sha256": "53462451a94d1a8c2a1f1597c66fd93fefe9e605f1a3e4c4a0336845189a56d1"
+        },
+        {
+          "label": "active",
+          "metricsWidth": 0,
+          "control": {
+            "x": 174,
+            "y": 69,
+            "width": 115,
+            "height": 29
+          },
+          "cashOverlap": 3,
+          "textCashOverlap": 3,
+          "buttonOverlap": 2,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 2
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 6
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-360-active.png",
+          "crop_sha256": "6ad85b29424e92a90601da6255afc1708f3a382de5ab883e29e1dd8307f12533"
+        }
+      ]
+    },
+    {
+      "app": "wmspda",
+      "width": 390,
+      "decorations": [],
+      "details": [],
+      "errors": [],
+      "warnings": 0,
+      "external": 0,
+      "api": [
+        "GET /api/auth/profile/",
+        "GET /api/core/settings/",
+        "GET /api/core/print-configs/",
+        "GET /api/pos/receipt-warehouse-infos/",
+        "GET /api/pos/shifts/current/",
+        "GET /api/pos/shifts/",
+        "GET /api/pos/sales/",
+        "GET /api/pos/stats/",
+        "GET /api/pos/shifts/current/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 573,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-390-baseline.png",
+          "sha256": "7f24d738fac7992f9fd37a5b1110c53e31a87a104b5a4e81f45930bce3add38b"
+        },
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 577,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-390-active.png",
+          "sha256": "ad6abf2770454d371f040a1be8c6ee7fba794e53677bd86b2773a8b8a3bb5d27"
+        }
+      ],
+      "samples": [
+        {
+          "label": "baseline",
+          "metricsWidth": 0,
+          "control": {
+            "x": 188,
+            "y": 75,
+            "width": 125,
+            "height": 31
+          },
+          "cashOverlap": 4,
+          "textCashOverlap": 4,
+          "buttonOverlap": 1,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 8
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-390-baseline.png",
+          "crop_sha256": "1c72fb079c9ea182f53b67c82609b72a97180c0ea31d5ee67ca778adb6234dac"
+        },
+        {
+          "label": "active",
+          "metricsWidth": 0,
+          "control": {
+            "x": 188,
+            "y": 75,
+            "width": 125,
+            "height": 31
+          },
+          "cashOverlap": 3,
+          "textCashOverlap": 3,
+          "buttonOverlap": 2,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 2
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 6
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-390-active.png",
+          "crop_sha256": "d2f2d61fb21b8a415a6ee6f0c0ebae8db2281f6acb1d3cc86fbe08542ff712cf"
+        }
+      ]
+    },
+    {
+      "app": "wmspda",
+      "width": 768,
+      "decorations": [],
+      "details": [],
+      "errors": [],
+      "warnings": 0,
+      "external": 0,
+      "api": [
+        "GET /api/auth/profile/",
+        "GET /api/core/settings/",
+        "GET /api/core/print-configs/",
+        "GET /api/pos/receipt-warehouse-infos/",
+        "GET /api/pos/shifts/current/",
+        "GET /api/pos/shifts/",
+        "GET /api/pos/sales/",
+        "GET /api/pos/stats/",
+        "GET /api/pos/shifts/current/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 573,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-768-baseline.png",
+          "sha256": "1f7ff426e3a7658fe407788c42f09019a82ac25f6bfeb11d1ce61666359791f7"
+        },
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 577,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-768-active.png",
+          "sha256": "d9589d8bb5a2297f2353b129cce7a69edfe649727dc604c0588e49bb51958bcf"
+        }
+      ],
+      "samples": [
+        {
+          "label": "baseline",
+          "metricsWidth": 0,
+          "control": {
+            "x": 372,
+            "y": -498,
+            "width": 246,
+            "height": 61
+          },
+          "cashOverlap": 4,
+          "textCashOverlap": 4,
+          "buttonOverlap": 1,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 8
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-768-baseline.png",
+          "crop_sha256": "d64140f84acd06a82649c1914bb16f63fe46977eea85ce93ed2397b3e3af8d9d"
+        },
+        {
+          "label": "active",
+          "metricsWidth": 0,
+          "control": {
+            "x": 372,
+            "y": 89,
+            "width": 246,
+            "height": 61
+          },
+          "cashOverlap": 3,
+          "textCashOverlap": 3,
+          "buttonOverlap": 2,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 2
+            },
+            {
+              "name": "实收",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 6
+            },
+            {
+              "name": "完成",
+              "cash": true,
+              "textCash": true,
+              "button": false,
+              "lines": 14
+            },
+            {
+              "name": "退货金额",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": true,
+              "lines": 3
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-768-active.png",
+          "crop_sha256": "c2fa60f321367bfda4ce7511f86dfcb7d15df3f4b141aa4d7dc0bcb779b22943"
+        }
+      ]
+    },
+    {
+      "app": "wmspda",
+      "width": 1280,
+      "decorations": [],
+      "details": [],
+      "errors": [],
+      "warnings": 0,
+      "external": 0,
+      "api": [
+        "GET /api/auth/profile/",
+        "GET /api/core/settings/",
+        "GET /api/core/print-configs/",
+        "GET /api/pos/receipt-warehouse-infos/",
+        "GET /api/pos/shifts/current/",
+        "GET /api/pos/shifts/",
+        "GET /api/pos/sales/",
+        "GET /api/pos/stats/",
+        "GET /api/pos/shifts/current/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 573,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-1280-baseline.png",
+          "sha256": "816c497c6b70e8fd5f909a418aacf10ef6366847926685511238a91fc3722c11"
+        },
+        {
+          "url": "#/pages/pos/index",
+          "title": "POS收银",
+          "overlay": false,
+          "textLength": 577,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/wmspda-1280-active.png",
+          "sha256": "5832c40635e56c08942392c23f35acdd458869bf513cabdffc32407a59e70a87"
+        }
+      ],
+      "samples": [
+        {
+          "label": "baseline",
+          "metricsWidth": 880,
+          "control": {
+            "x": 1086,
+            "y": 72,
+            "width": 120,
+            "height": 30
+          },
+          "cashOverlap": 0,
+          "textCashOverlap": 0,
+          "buttonOverlap": 0,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "实收",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "完成",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "退货金额",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-1280-baseline.png",
+          "crop_sha256": "0b5396b52f8445cb3f4d08e668dd7091dded08152c8e787952df4050ef06ef9b"
+        },
+        {
+          "label": "active",
+          "metricsWidth": 880,
+          "control": {
+            "x": 1086,
+            "y": 72,
+            "width": 120,
+            "height": 30
+          },
+          "cashOverlap": 0,
+          "textCashOverlap": 0,
+          "buttonOverlap": 0,
+          "metrics": [
+            {
+              "name": "净销售",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "实收",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "完成",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "退货金额",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            },
+            {
+              "name": "现金应点",
+              "cash": false,
+              "textCash": false,
+              "button": false,
+              "lines": 1
+            }
+          ],
+          "crop": "/tmp/wms-frontend-20261212-tg6HLb/followup/shift-1280-active.png",
+          "crop_sha256": "c36e1c8b7fa6b1aa915a6ceacd3dffd6b873ccd7f1af2231864001a4ffb34d95"
+        }
+      ]
+    }
+  ],
+  "mall": [
+    {
+      "app": "sales-miniapp",
+      "width": 390,
+      "decorations": [
+        "/img/shadow-grey.png"
+      ],
+      "details": [],
+      "errors": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "warnings": 0,
+      "external": 1,
+      "api": [
+        "GET /api/sale-mini/home/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 70,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/sales-miniapp-390-empty.png",
+          "sha256": "1a1f3ab4ace53ce2cb643e54eb90661c510b64b09add56fd808b9c5a6d2ca887"
+        },
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 70,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/sales-miniapp-390-error.png",
+          "sha256": "935fc2541cd7ab3cbe561752e62e51c46b75224104ea0ff64a4cb74127ebb220"
+        },
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 84,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/sales-miniapp-390-recovered.png",
+          "sha256": "b30a1f7a9a55f80dbac277ea2ca8d935031b4a030e90fd8e0d0e3873622089e2"
+        }
+      ],
+      "queries": [
+        {
+          "tag": "hot",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "new",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "recommended",
+          "status": 503,
+          "items": null
+        },
+        {
+          "tag": "new",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "recommended",
+          "status": 200,
+          "items": 1
+        }
+      ],
+      "toast": [
+        "服务器处理失败，请稍后重试"
+      ],
+      "after503": {
+        "emptyShown": true,
+        "allDomIncludingHidden": [
+          "服务器处理失败，请稍后重试"
+        ]
+      },
+      "sameTab": {
+        "queries": 0,
+        "empty": true
+      },
+      "toggleRecovered": true
+    },
+    {
+      "app": "sales-miniapp",
+      "width": 390,
+      "decorations": [
+        "/img/shadow-grey.png"
+      ],
+      "details": [],
+      "errors": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "warnings": 0,
+      "external": 1,
+      "api": [
+        "GET /api/sale-mini/home/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/products/",
+        "GET /api/sale-mini/home/",
+        "GET /api/sale-mini/products/"
+      ],
+      "evidence": [
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 70,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/repeat/sales-miniapp-390-empty.png",
+          "sha256": "1a1f3ab4ace53ce2cb643e54eb90661c510b64b09add56fd808b9c5a6d2ca887"
+        },
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 70,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/repeat/sales-miniapp-390-error.png",
+          "sha256": "935fc2541cd7ab3cbe561752e62e51c46b75224104ea0ff64a4cb74127ebb220"
+        },
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 84,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/repeat/sales-miniapp-390-recovered.png",
+          "sha256": "b30a1f7a9a55f80dbac277ea2ca8d935031b4a030e90fd8e0d0e3873622089e2"
+        },
+        {
+          "url": "#/pages/index/index",
+          "title": "金桥融通商城",
+          "overlay": false,
+          "textLength": 84,
+          "horizontalOverflow": false,
+          "temporary_capture": "/tmp/wms-frontend-20261212-tg6HLb/followup/repeat/sales-miniapp-390-pull.png",
+          "sha256": "b30a1f7a9a55f80dbac277ea2ca8d935031b4a030e90fd8e0d0e3873622089e2"
+        }
+      ],
+      "queries": [
+        {
+          "tag": "hot",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "new",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "recommended",
+          "status": 503,
+          "items": null
+        },
+        {
+          "tag": "new",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "recommended",
+          "status": 200,
+          "items": 1
+        },
+        {
+          "tag": "new",
+          "status": 200,
+          "items": 0
+        },
+        {
+          "tag": "recommended",
+          "status": 503,
+          "items": null
+        },
+        {
+          "tag": "recommended",
+          "status": 200,
+          "items": 1
+        }
+      ],
+      "toast": [
+        "服务器处理失败，请稍后重试"
+      ],
+      "after503": {
+        "emptyShown": true,
+        "visibleRetryLabels": [],
+        "messageStillInBody": false
+      },
+      "sameTab": {
+        "queries": 0,
+        "empty": true
+      },
+      "toggleRecovered": true,
+      "pullGesture": {
+        "requests": [
+          {
+            "tag": "recommended",
+            "status": 200,
+            "items": 1
+          }
+        ],
+        "recovered": true
+      }
+    }
+  ],
+  "shift_fixtures": {
+    "baseline": {},
+    "active": {
+      "net_amount": "1234.56",
+      "received_amount": "1200.00",
+      "credit_amount": "34.56",
+      "repayment_amount": "9.90",
+      "completed_count": 23,
+      "return_count": 2,
+      "voided_count": 1,
+      "return_amount": "20.00",
+      "expected_cash_amount": "509.90"
+    }
+  }
+}

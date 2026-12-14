@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { itemsTotal } from '../utils/money'
 import { cartService } from '../services/cart'
 import { checkoutIsCurrent, submitCheckout } from '../services/checkout'
 
@@ -65,10 +66,7 @@ const cartStore = reactive({
     return this.items.reduce((sum, item) => sum + toNumber(item.qty), 0)
   },
   get totalAmount() {
-    return this.items.reduce(
-      (sum, item) => sum + toNumber(item.line_amount || toNumber(item.qty) * toNumber(item.unit_price)),
-      0,
-    )
+    return itemsTotal(this.items)
   },
   get selectedItems() {
     return this.items.filter((item) => this.selection[item.key] === true)
@@ -80,10 +78,7 @@ const cartStore = reactive({
     return this.selectedItems.reduce((sum, item) => sum + toNumber(item.qty), 0)
   },
   get selectedTotalAmount() {
-    return this.selectedItems.reduce(
-      (sum, item) => sum + toNumber(item.line_amount || toNumber(item.qty) * toNumber(item.unit_price)),
-      0,
-    )
+    return itemsTotal(this.selectedItems)
   },
   get selectedGroups() {
     return this.groups
@@ -93,10 +88,7 @@ const cartStore = reactive({
           ...group,
           items,
           line_count: items.length,
-          total_amount: items.reduce(
-            (sum, item) => sum + toNumber(item.line_amount || toNumber(item.qty) * toNumber(item.unit_price)),
-            0,
-          ),
+          total_amount: itemsTotal(items),
         }
       })
       .filter((group) => group.items.length)

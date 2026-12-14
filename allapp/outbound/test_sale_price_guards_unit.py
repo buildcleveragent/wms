@@ -24,6 +24,8 @@ def product(**overrides):
         "code": "UNIT-PRICE-SKU",
         "sku": "UNIT-PRICE-SKU",
         "is_active": True,
+        "serial_control": False,
+        "break_box_allowed": True,
         "price": Decimal("100.00"),
         "min_price": Decimal("1.00"),
         "max_discount": Decimal("20.00"),

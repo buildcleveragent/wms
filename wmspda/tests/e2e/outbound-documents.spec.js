@@ -89,6 +89,51 @@ for (const width of [1280, 1920, 390]) {
     expect(state.errors).toEqual([])
   })
 }
+test('two batch fractions stay exact through scanning, manual picking and reload', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const lines = ['0.5005', '0.4995'].map((qty_plan, i) => ({
+    id: i + 1, product_name: '分批商品', from_loc_code: 'A-01',
+    source_inventory: { batch_no: 'LOT-' + (i + 1) }, qty_plan, qty_done: '0.000',
+  }))
+  const state = await setup(page, { picking: true, reviewLines: lines })
+  const sent = []
+  await page.route('**/pick-tasks/7/scan/', route => {
+    const { qty } = route.request().postDataJSON()
+    sent.push(qty)
+    lines[0].qty_done = qty
+    return route.fulfill({ json: { line_id: 1, qty_done: qty } })
+  })
+  await page.route('**/pick-tasks/7/adjust-line-qty/', route => {
+    const { line_id, final_qty_done } = route.request().postDataJSON()
+    sent.push(final_qty_done)
+    lines[line_id - 1].qty_done = final_qty_done
+    return route.fulfill({ json: { line_id, qty_done: final_qty_done } })
+  })
+  await expect(page.locator('.qty-row').first()).toContainText('计划：0.5005')
+  await expect(page.locator('.qty-row').last()).toContainText('计划：0.4995')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.locator('.scan-bar .flex-input input').fill('SKU-007')
+  const scanQty = page.locator('.scan-bar .qty-input input')
+  await scanQty.fill('0')
+  await page.getByText('录入', { exact: true }).click()
+  await expect(page.getByText(/扫码数量须大于零/)).toBeVisible()
+  expect(sent).toEqual([])
+  await scanQty.fill('0.5005')
+  await page.getByText('录入', { exact: true }).click()
+  const edited = page.locator('.line-qty-input input')
+  await expect(edited.first()).toHaveValue('0.5005')
+  await edited.last().fill('0.4995')
+  await edited.last().blur()
+  await expect(page.locator('.qty-row').last()).toContainText('已拣：0.4995')
+  expect(sent).toEqual(['0.5005', '0.4995'])
+  await page.reload()
+  await expect(edited.first()).toHaveValue('0.5005')
+  await expect(edited.last()).toHaveValue('0.4995')
+  await page.getByText('完成拣货', { exact: true }).click()
+  await expect(page.getByText('拣货已提交，等待复核', { exact: true })).toBeVisible()
+  expect(state.errors).toEqual([])
+})
+
 for (const assisted of [false, true]) {
   test(`${assisted ? 'assisted' : 'standard'} picking prints only on request, never on completion`, async ({ page, context }) => {
     const state = await setup(page, { assisted, picking: true })

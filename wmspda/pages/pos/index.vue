@@ -28,15 +28,16 @@
           <text class="shift-meta">开班 {{ formatDateTime(currentShift.opened_at) }}</text>
         </view>
         <view class="shift-numbers">
-          <text>净销售 {{ money(shiftSummary.net_amount) }}</text>
-          <text>实收 {{ money(shiftSummary.received_amount) }} / 赊账 {{ money(shiftSummary.credit_amount) }} / 还款 {{ money(shiftSummary.repayment_amount) }}</text>
-          <text>完成 {{ shiftSummary.completed_count || 0 }} 单 / 退货 {{ shiftSummary.return_count || 0 }} 单 / 作废 {{ shiftSummary.voided_count || 0 }} 单</text>
-          <text>退货金额 {{ money(shiftSummary.return_amount) }}</text>
-          <text>现金应点 {{ money(shiftSummary.expected_cash_amount) }}</text>
+          <view v-for="item in shiftAmounts" :key="item.key" class="shift-amount">
+            <text>{{ item.label }}</text>
+            <text class="shift-value">{{ money(shiftSummary[item.key]) }}</text>
+          </view>
+          <text class="shift-counts">完成 {{ shiftSummary.completed_count || 0 }} 单 / 退货 {{ shiftSummary.return_count || 0 }} 单 / 作废 {{ shiftSummary.voided_count || 0 }} 单</text>
         </view>
         <view v-if="isActiveShift(currentShift)" class="shift-close-panel">
           <view class="shift-close-row">
-            <input class="input shift-cash-input" v-model.trim="shiftActualCashAmount" type="digit" placeholder="现金实点金额" />
+            <text>现金实点</text>
+            <input class="input shift-cash-input" v-model.trim="shiftActualCashAmount" type="digit" aria-label="现金实点金额" placeholder="现金实点金额" />
             <button class="primary-btn shift-action-btn" :disabled="shiftLoading" @click="closeCurrentShift">
               交班
             </button>
@@ -45,7 +46,7 @@
             <view class="shift-payment-row" v-for="row in shiftPaymentRows" :key="row.method">
               <text class="shift-payment-name">{{ row.method_label || paymentMethodName(row.method) }}</text>
               <text class="shift-payment-expected">应 {{ money(row.expected_amount) }} / 退 {{ money(row.refund_amount) }}</text>
-              <input class="input shift-payment-input" v-model.trim="shiftPaymentActuals[row.method]" type="digit" placeholder="实点" />
+              <input class="input shift-payment-input" v-model.trim="shiftPaymentActuals[row.method]" type="digit" :aria-label="(row.method_label || paymentMethodName(row.method)) + '实点金额'" placeholder="实点" />
               <text :class="['shift-payment-diff', { danger: Number(paymentActualDiff(row)) !== 0 }]">
                 差 {{ money(paymentActualDiff(row)) }}
               </text>
@@ -1172,6 +1173,14 @@ const returnTotalAmount = computed(() =>
   returnLines.value.reduce((sum, line) => sum + returnLineAmount(line), 0)
 )
 const shiftSummary = computed(() => currentShift.value?.summary || {})
+const shiftAmounts = [
+  { key: 'net_amount', label: '净销售' },
+  { key: 'received_amount', label: '实收' },
+  { key: 'credit_amount', label: '赊账' },
+  { key: 'repayment_amount', label: '还款' },
+  { key: 'return_amount', label: '退货金额' },
+  { key: 'expected_cash_amount', label: '现金应点' },
+]
 const canCheckout = computed(() =>
   cartItems.value.length > 0 &&
   cartPricingReady.value &&
@@ -4350,7 +4359,8 @@ function focusProductInput(delay = 80) {
   background: #f4f6f8;
   padding: 6rpx;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-size: 28rpx;
 }
 
@@ -4426,7 +4436,17 @@ function focusProductInput(delay = 80) {
   font-size: 25rpx;
 }
 
-.shift-card,
+.shift-card {
+  display: grid;
+  grid-template-columns: minmax(155px, 1fr) minmax(0, 3fr) minmax(305px, 1.65fr);
+  align-items: start;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .shift-open-row {
   display: flex;
   align-items: flex-start;
@@ -4437,7 +4457,7 @@ function focusProductInput(delay = 80) {
 .shift-main {
   display: flex;
   flex-direction: column;
-  width: 360rpx;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -4445,9 +4465,7 @@ function focusProductInput(delay = 80) {
   color: #172033;
   font-size: 30rpx;
   font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .shift-meta,
@@ -4458,12 +4476,30 @@ function focusProductInput(delay = 80) {
 }
 
 .shift-numbers {
-  display: flex;
-  flex: 1;
-  gap: 18rpx;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
   min-width: 0;
-  color: #344054;
-  font-size: 26rpx;
+  color: #526076;
+  font-size: 13px;
+}
+
+.shift-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shift-value {
+  color: #172033;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.shift-counts {
+  grid-column: 1 / -1;
+  line-height: 1.5;
 }
 
 .shift-close-row {
@@ -4476,7 +4512,19 @@ function focusProductInput(delay = 80) {
   display: flex;
   flex-direction: column;
   gap: 8rpx;
-  min-width: 360rpx;
+  min-width: 0;
+}
+
+.shift-close-row .shift-cash-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  text-align: right;
+}
+
+.shift-close-row .shift-action-btn {
+  width: 74px;
+  height: 36px;
 }
 
 .shift-cash-input {
@@ -4497,44 +4545,55 @@ function focusProductInput(delay = 80) {
 }
 
 .shift-payment-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(105px, 1fr);
   align-items: center;
-  gap: 8rpx;
+  gap: 5px 10px;
+  border-top: 1px solid #e6eaf0;
+  padding-top: 6px;
   min-width: 0;
   color: #475467;
-  font-size: 23rpx;
+  font-size: 13px;
 }
 
 .shift-payment-name {
-  width: 72rpx;
-  flex: 0 0 72rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 600;
 }
 
 .shift-payment-expected {
-  width: 170rpx;
-  flex: 0 0 170rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  grid-column: 1;
+  grid-row: 2;
 }
 
-.shift-payment-input {
-  width: 132rpx;
-  height: 44rpx;
-  font-size: 20rpx;
+.shift-payment-row .shift-payment-input {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  text-align: right;
+  font-size: 15px;
 }
 
 .shift-payment-diff {
-  flex: 0 0 96rpx;
   color: #027a48;
   text-align: right;
 }
 
 .shift-payment-diff.danger {
   color: #b42318;
+}
+
+@media (max-width: 1000px) {
+  .shift-card { grid-template-columns: minmax(0, 1fr) minmax(290px, 0.95fr); }
+  .shift-main { grid-column: 1 / -1; flex-flow: row wrap; align-items: baseline; gap: 4px 12px; }
+}
+
+@media (max-width: 680px) {
+  .shift-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .shift-main, .shift-numbers { padding-bottom: 8px; border-bottom: 1px solid #e6eaf0; }
+  .shift-section .section-head { flex-wrap: wrap; gap: 6px; }
+  .shift-section { padding: 10px; }
 }
 
 .scan-line,

@@ -971,6 +971,31 @@ class AccessScopeTests(TestCase):
         self.assertFalse(scope.is_valid)
         self.assertEqual(scope.denial_reason, "role_scope_and_group_conflict")
 
+    def test_scoped_receiver_can_use_mobile_receiving_without_product_import_rights(self):
+        user = get_user_model().objects.create_user(username="profile-receiver")
+        UserRoleScope.objects.create(
+            user=user, role=UserRoleScope.Role.WAREHOUSE_OPERATOR, warehouse=self.warehouse
+        )
+
+        def capabilities():
+            request = APIRequestFactory().get(reverse("auth_profile"))
+            force_authenticate(request, user=get_user_model().objects.get(pk=user.pk))
+            return profile_view(request).data["capabilities"]
+
+        self.assertFalse(capabilities()["can_receive_without_order"])
+        self.grant(user, "accounts", "receive_without_order")
+        allowed = capabilities()
+        self.assertTrue(allowed["can_receive_without_order"])
+        self.assertFalse(allowed["can_import_products"])
+        self.assertFalse(allowed["can_receive_product_import"])
+        self.assertFalse(user.has_perm("products.add_product"))
+        self.assertFalse(user.has_perm("products.manage_all_owner_products"))
+        self.grant(user, "products", "add_product")
+        self.grant(user, "products", "manage_all_owner_products")
+        self.assertTrue(capabilities()["can_receive_product_import"])
+        UserRoleScope.objects.filter(user=user).update(is_active=False)
+        self.assertFalse(capabilities()["can_receive_without_order"])
+
     def test_profile_capability_can_change_without_expanding_explicit_role(self):
         user = get_user_model().objects.create_user(username="scope-profile-capability")
         UserRoleScope.objects.create(

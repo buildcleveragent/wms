@@ -63,6 +63,45 @@ def test_real_pdf_keeps_all_rows_amounts_and_escaped_content():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "rows, preview, unpriced",
+    [(1, False, False), (16, False, True), (45, True, False), (100, False, False)],
+)
+def test_dispatch_pages_identify_document_and_keep_signatures_with_last_row(
+    rows, preview, unpriced
+):
+    note = sample_note(rows)
+    note["is_preview"] = preview
+    if unpriced:
+        note["amount_status"] = "UNPRICED"
+        for item in note["items"]:
+            item.update(is_priced=False, amount=None, price=None)
+    html = render_to_string("reports/dispatch_note.html", {"note": note})
+    pdf = HTML(string=html, url_fetcher=_offline_url_fetcher).write_pdf()
+    pages = ["".join(page.split()) for page in pdf_text(pdf).split("\f") if page.strip()]
+    if rows == 1:
+        assert len(pages) == 1
+    else:
+        assert len(pages) > 1
+    for number, page in enumerate(pages, 1):
+        assert note["header"]["note_no"] in page
+        assert note["header"]["customer_name"] in page
+        assert f"第{number}页/共{len(pages)}页" in page
+        assert ("预览件" in page) == preview
+        assert "ROW-" in page
+    for label in ("拣货员", "复核员", "配送员", "装车检核", "客户签名"):
+        assert label in pages[-1]
+        assert "".join(pages).count(label) == 1
+    assert f"ROW-{rows - 1:04d}" in pages[-1]
+    assert f"共{rows}行" in pages[-1]
+    if unpriced:
+        assert "未计价" in pages[-1]
+        assert f"{note['total_amount']:.2f}" not in "".join(pages)
+    else:
+        assert f"{note['total_amount']:.2f}" in pages[-1]
+
+
+@pytest.mark.unit
 def test_nested_css_and_svg_resources_never_reach_default_fetcher(monkeypatch, tmp_path):
     import weasyprint
 

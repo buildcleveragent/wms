@@ -13,7 +13,7 @@ async function start(page, { emptySource = false } = {}) {
     if (message.type() === 'error' && /SyntaxError|ReferenceError|TypeError|Failed to resolve/.test(message.text())) errors.push(message.text())
   })
   await page.route('**/api/pda/token/', route => route.fulfill({ json: { access: 'test', refresh: 'test-refresh' } }))
-  await page.route('**/api/pda/home-todos/', route => route.fulfill({ json: { scope: 'test', items: [] } }))
+  await page.route(url => url.pathname === '/api/pda/home-todos/', route => route.fulfill({ json: { scope: 'test', items: [] } }))
   await page.route('**/api/auth/profile/', route => route.fulfill({ json: {
     user: { id: 7, username: 'operator', warehouse_id: 1 }, perms: [],
     capabilities: { can_process_warehouse_assisted_outbound: true },
@@ -84,7 +84,8 @@ test('no source customers still allows transfer, two prices and stable retry pay
   await page.locator('.choice-row').filter({ hasText: targetOnly.name }).click()
   const requestedOwners = []
   await page.route('**/api/outbound/assisted-orders/products/?**', route => {
-    requestedOwners.push(new URL(route.request().url()).searchParams.get('owner_id'))
+    const params = new URL(route.request().url()).searchParams
+    requestedOwners.push([params.get('owner_id'), params.get('new_owner_id')])
     return route.fulfill({ json: [{ id: 21, name: '原货主商品', sku: 'A-21', code: '21',
       available_qty: 100, base_unit_name: '件', default_price: '12', unit_options: [] }] })
   })
@@ -107,7 +108,8 @@ test('no source customers still allows transfer, two prices and stable retry pay
   await result.locator('input').nth(0).fill('10')
   await result.locator('input').nth(1).fill('12')
   await result.getByText('加入', { exact: true }).click()
-  await page.locator('.selected-row .transfer-price-input input').fill('8')
+  const transferPrice = page.locator('.selected-row .transfer-price-input input')
+  await transferPrice.fill('8')
   const printOption = page.locator('.print-option .uni-checkbox-input')
   await expect(printOption).toBeVisible()
   await expect(printOption).not.toHaveClass(/uni-checkbox-input-checked/)
@@ -115,6 +117,9 @@ test('no source customers still allows transfer, two prices and stable retry pay
   await expect(page.locator('.transfer-route')).toContainText('原货主甲 → 新货主乙 → 乙的客户')
   await expect(page.locator('vite-error-overlay')).toHaveCount(0)
   await expect(page.getByText('已加入 10 件', { exact: true })).toBeHidden()
+  await expect(transferPrice).toHaveValue('8')
+  await expect(transferPrice).toBeFocused()
+  await expect(page.locator('.assisted-product-search input')).toHaveValue('')
   await page.screenshot({ path: '/tmp/wmspda-transfer-prices-desktop.png', fullPage: true })
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await page.getByText('创建代办出库单', { exact: true }).click()
@@ -125,7 +130,8 @@ test('no source customers still allows transfer, two prices and stable retry pay
   expect(payloads[0]).toEqual(payloads[1])
   expect(payloads[0]).toMatchObject({ owner_id: 1, new_owner_id: 2, customer_id: 12,
     items: [{ product_id: 21, qty: 10, price: 12, transfer_price: 8 }] })
-  expect(requestedOwners.every(id => id === '1')).toBe(true)
+  expect(requestedOwners.length).toBeGreaterThan(0)
+  expect(requestedOwners.every(([from, to]) => from === '1' && to === '2')).toBe(true)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByText('查看出库单', { exact: true }).click()
   await expect(page).toHaveURL(/assisted_cart/)

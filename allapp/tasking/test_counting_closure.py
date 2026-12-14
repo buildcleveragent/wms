@@ -96,6 +96,13 @@ class CountProductionClosureTests(TestCase):
         self.assertEqual(result["outcome"], "AUTO_POSTED_NO_DIFF")
         self.assertEqual(task.status, WmsTask.Status.COMPLETED)
         self.assertEqual(task.posting_status, WmsTask.PostingStatus.POSTED)
+        self.assertIsNotNone(task.posted_at)
+        self.assertEqual(task.posted_at, task.scan_logs.get().posted_at)
+        self.client.force_login(self.manager)
+        page = self.client.get("/admin/tasking/wmstask/", {"q": task.task_no})
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("posted_at", page.context["cl"].list_display)
+        self.assertEqual(page.context["cl"].result_list[0].posted_at, task.posted_at)
         self.assertFalse(CountScopeLock.objects.filter(released_at__isnull=True).exists())
 
     @override_settings(COUNT_MAX_TIMES=1)

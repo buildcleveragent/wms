@@ -1,0 +1,41 @@
+{
+  "steps": [
+    [
+      "first accrual",
+      200
+    ],
+    [
+      "update",
+      200
+    ],
+    [
+      "recalculate",
+      200
+    ],
+    [
+      "lock",
+      200
+    ],
+    [
+      "invoice",
+      201
+    ]
+  ],
+  "previous_cbm": 3,
+  "final_cbm": "3.0000",
+  "unit_price": 2,
+  "metric_count": 1,
+  "event_quantities": [
+    "3.0000"
+  ],
+  "invoice_lines": [
+    {
+      "quantity": "3.0000",
+      "amount": "6.00"
+    }
+  ],
+  "expected": "6.0000",
+  "actual": "6.00",
+  "difference": "0.0000",
+  "reconciliation_issues": 0
+}

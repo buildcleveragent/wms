@@ -37,6 +37,7 @@ from allapp.core.data_accuracy import reconcile_data_accuracy
 from allapp.inbound.models import InboundOrder, InboundOrderLine
 from allapp.inventory.models import (
     InventoryDetail,
+    InventoryLayerPosition,
     InventorySnapshotDaily,
     InventorySummary,
     InventoryTransaction,
@@ -1022,8 +1023,29 @@ class BusinessFlowTests(TestCase):
             ["RECEIVE", "PUTAWAY", "PICK", "DISPATCH", "DISPATCH", "DISPATCH"],
         )
 
-    def _exercise_inbound_to_outbound(self):
-        product = self.create_product("PUTSKU")
+    @pytest.mark.e2e
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_undated_legacy_stock_flows_from_receive_to_issue_without_inventing_dates(self):
+        product = self.create_product("OLD-EMPTY")
+        Product.objects.filter(pk=product.pk).update(batch_control=True, expiry_control=True)
+        product.refresh_from_db()
+        self.assertFalse(product.requires_expiry_dates)
+        self._exercise_inbound_to_outbound(product=product)
+
+        for model in (InventoryDetail, InventoryTransaction):
+            values = model.objects.filter(product=product).values_list(
+                "batch_no", "production_date", "expiry_date"
+            )
+            self.assertEqual(set(values), {("", None, None)})
+        balance = InventoryLayerPosition.objects.get(layer__product=product, remaining_qty__gt=0)
+        self.assertEqual(balance.location_id, self.pick_location.pk)
+        self.assertEqual(balance.remaining_qty, Decimal("2"))
+        self.assertEqual(balance.layer.batch_no, "")
+        self.assertIsNone(balance.layer.expiry_date)
+        self.assertTrue(reconcile_data_accuracy(owner_id=self.owner.pk)["inventory"]["ok"])
+
+    def _exercise_inbound_to_outbound(self, *, product=None):
+        product = product or self.create_product("PUTSKU")
 
         inbound_order = self.create_formal_inbound_order(product, "5.000")
         receive_task = self.complete_formal_receive(inbound_order, product, "5.000")

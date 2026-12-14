@@ -22,7 +22,12 @@
       </view>
       <view class="row total">
         <text>应付金额</text>
-        <text>¥{{ money(payableAmount) }}</text>
+        <text v-if="payableAmount !== null">¥{{ money(payableAmount) }}</text>
+        <text v-else>{{ loading ? '加载中…' : '待确认' }}</text>
+      </view>
+      <view v-if="loadFailed" class="load-error">
+        <text>暂时无法获取最新订单详情</text>
+        <button :disabled="payLoading" @click="load">重新加载</button>
       </view>
     </view>
 
@@ -34,7 +39,7 @@
     </view>
 
     <view class="actions">
-      <button v-if="waitPay" class="primary" :loading="payLoading" @click="pay">继续支付</button>
+      <button v-if="waitPay" class="primary" :loading="payLoading" :disabled="loading" @click="pay">继续支付</button>
       <button v-else class="primary" @click="goDetail">查看订单</button>
       <button class="plain" @click="goHome">继续逛逛</button>
       <button v-if="waitPay" class="plain" @click="goDetail">查看订单</button>
@@ -45,6 +50,7 @@
 <script setup>
 import { onLoad } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
+import { checkoutSummary, orderAmount } from '../../services/checkout'
 import { orderService } from '../../services/order'
 import { paymentService } from '../../services/payment'
 import { money } from '../../utils/money'
@@ -52,16 +58,16 @@ import { money } from '../../utils/money'
 const id = ref('')
 const result = ref('created')
 const order = ref({})
+const loading = ref(false)
+const loadFailed = ref(false)
 const payLoading = ref(false)
 const batchCount = ref(0)
 const batchAmount = ref('')
 
-const payableAmount = computed(() => {
-  if (isBatch.value && batchAmount.value) return batchAmount.value
-  const data = order.value || {}
-  return data.payable_amount === undefined || data.payable_amount === null ? data.total_amount : data.payable_amount
-})
 const isBatch = computed(() => batchCount.value > 1 || result.value === 'batch_offline')
+const payableAmount = computed(() =>
+  orderAmount(isBatch.value ? { payable_amount: batchAmount.value } : order.value),
+)
 const confirming = computed(() => result.value === 'confirming')
 const waitPay = computed(
   () =>
@@ -131,16 +137,25 @@ const deadlineText = computed(() => {
 })
 
 async function load() {
-  if (!id.value) return
+  if (!id.value || loading.value) return
+  loading.value = true
+  loadFailed.value = false
   try {
-    order.value = await orderService.detail(id.value)
-  } catch (err) {
-    uni.showToast({ title: err.message || '订单加载失败', icon: 'none' })
+    const detail = await orderService.detail(id.value, {}, { silent: true })
+    if (!detail || (!isBatch.value && orderAmount(detail) === null)) {
+      loadFailed.value = true
+      return
+    }
+    order.value = detail
+  } catch {
+    loadFailed.value = true
+  } finally {
+    loading.value = false
   }
 }
 
 async function pay() {
-  if (payLoading.value || !id.value) return
+  if (payLoading.value || loading.value || !id.value) return
   payLoading.value = true
   try {
     const confirmation = await paymentService.payAndConfirm(id.value)
@@ -177,7 +192,8 @@ onLoad((query = {}) => {
   id.value = query.id || ''
   result.value = query.result || 'created'
   batchCount.value = Number(query.count || 0)
-  batchAmount.value = query.amount || ''
+  batchAmount.value = query.amount ?? ''
+  if (!isBatch.value) order.value = checkoutSummary(id.value) || {}
   load()
 })
 </script>
@@ -275,6 +291,25 @@ onLoad((query = {}) => {
   font-size: 32rpx;
 }
 
+.load-error {
+  margin-top: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  color: #92400e;
+  font-size: 25rpx;
+}
+
+.load-error button {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 16rpx;
+  color: #0f766e;
+  background: #fff;
+  font-size: 25rpx;
+}
+
 .notice {
   background: #fffbeb;
   border-color: #fde68a;
@@ -295,6 +330,8 @@ onLoad((query = {}) => {
 
 .primary,
 .plain {
+  width: 100%;
+  box-sizing: border-box;
   height: 82rpx;
   line-height: 82rpx;
   padding: 0;

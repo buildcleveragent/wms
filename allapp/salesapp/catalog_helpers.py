@@ -9,8 +9,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from .models import ChannelProductPolicy, CustomerChannel, CustomerProductPolicy
+from allapp.products.quantities import sale_quantity_error, sale_quantity_rules, whole_packages_only
 
+from .models import ChannelProductPolicy, CustomerChannel, CustomerProductPolicy
 
 MONEY_QUANT = Decimal("0.01")
 PRICE_QUANT = Decimal("0.0001")
@@ -118,6 +119,8 @@ def _uom_options(product, base_unit_price=None):
             "package",
             package.is_sales_default,
         )
+    if whole_packages_only(product):
+        return [option for option in options if Decimal(option["qty_in_base"]) > 1]
     return options
 
 
@@ -198,6 +201,17 @@ def _validate_order_uom(product, order_uom):
         valid_values.add((option.get("name") or "").strip())
     valid_values.discard("")
     if order_uom not in valid_values:
-        raise ValidationError(
-            {"order_uom": f"商品 {product.code} 未配置订货单位 {order_uom}。"}
-        )
+        if whole_packages_only(product):
+            raise ValidationError({"order_uom": "该商品禁止拆箱，请选择整箱单位。"})
+        raise ValidationError({"order_uom": f"商品 {product.code} 未配置订货单位 {order_uom}。"})
+
+
+def _validate_sale_units(product, order_uom, qty):
+    """Enforce physical unit restrictions even when retail increments are disabled."""
+    _validate_order_uom(product, order_uom)
+    ratio = _qty_in_base_for_uom(product, order_uom)
+    if ratio is None:
+        raise ValidationError({"order_uom": "该商品未配置对应的单位换算。"})
+    error = sale_quantity_error(qty * ratio, package_size=ratio, **sale_quantity_rules(product))
+    if error:
+        raise ValidationError({"qty": error})

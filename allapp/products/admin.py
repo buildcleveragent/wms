@@ -477,6 +477,18 @@ class ProductExternalIdentifierHistoryInline(TenantScopedInlineMixin, admin.Tabu
 
 @admin.register(Product)
 class ProductAdmin(TenantScopedAdminMixin, AdvancedAdminBase, BaseReadonlyAdmin):
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "batch_control":
+            kwargs["help_text"] = (
+                "用于记录和核对批次。销售是否必须有批次号由货主的“强制批次追溯”决定。"
+            )
+        elif db_field.name == "expiry_control":
+            kwargs["help_text"] = (
+                "未启用或沿用旧版默认勾选且未设任何天数时，生产日期、有效期均可留空。"
+                "已知过期或日期倒置的库存不可销售。"
+            )
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
     def get_readonly_fields(self, request, obj=None):
         from .transfer_protection import protected_fields
 

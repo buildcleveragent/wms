@@ -71,6 +71,15 @@ def profile_view(request):
     is_operator = UserRoleScope.Role.WAREHOUSE_OPERATOR in access_scope.roles
     is_manager = UserRoleScope.Role.WAREHOUSE_MANAGER in access_scope.roles
     is_finance = UserRoleScope.Role.OWNER_FINANCE in access_scope.roles
+    # Direct mobile receipts use the account's warehouse. Excel imports have
+    # their own product permissions and an explicit warehouse selector.
+    can_receive_directly = (
+        not is_finance
+        and access_scope.is_valid
+        and access_scope.single_warehouse_id is not None
+        and user.has_perm("accounts.receive_without_order")
+    )
+    can_receive_import = not is_finance and can_receive_product_import(user)
 
     return Response(
         {
@@ -108,7 +117,9 @@ def profile_view(request):
                 "can_export_operations": access_scope.is_valid
                 and user.has_perm("reports.export_operations"),
                 "can_import_products": not is_finance and can_import_products(user),
-                "can_receive_without_order": not is_finance and can_receive_product_import(user),
+                # Older PDA versions consult this flag for both entry points.
+                "can_receive_without_order": can_receive_directly or can_receive_import,
+                "can_receive_product_import": can_receive_import,
                 "can_export_products": can_export_products(user),
                 "can_request_replenishment": settings.REPLENISHMENT_MANUAL_ENABLED
                 and is_operator

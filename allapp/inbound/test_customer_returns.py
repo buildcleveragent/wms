@@ -191,6 +191,39 @@ class CustomerReturnTests(TestCase):
         self.assertTrue(response.data["as_of"])
         self.assertEqual(response.data["lines"][0]["available_qty"], "10.0000")
 
+    def test_empty_tracking_fields_do_not_hold_an_unmanaged_customer_return(self):
+        from allapp.inventory.sale_eligibility import sale_layers
+
+        self.product.batch_control = False
+        self.product.save()
+        response = self.receipt(
+            self.ready("2"), batch_no=None, production_date=" ", expiry_date="", serial_no=None
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["status"], "COMPLETED")
+        self.assertEqual(response.data["receipts"][0]["lines"][0]["missing_dates"], [])
+        row = sale_layers().get(product=self.product, batch_no="")
+        self.assertEqual((row.available_qty, row.production_date, row.expiry_date), (2, None, None))
+
+    def test_unbatched_return_is_recorded_but_strict_owner_cannot_sell_it(self):
+        from allapp.inventory.sale_eligibility import sale_layers
+
+        self.product.batch_control = True
+        self.product.save()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        obj = self.ready("2")
+        self.assertTrue(obj["require_batch_traceability"])
+        response = self.receipt(obj, batch_no="")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["status"], "COMPLETED")
+        detail = InventoryDetail.objects.get(product=self.product, batch_no="")
+        self.assertEqual(detail.onhand_qty, 2)
+        self.assertFalse(sale_layers().filter(pk=detail.pk).exists())
+        self.owner.require_batch_traceability = False
+        self.owner.save()
+        self.assertTrue(sale_layers().filter(pk=detail.pk).exists())
+
     def test_partial_complete_inventory_and_repeat_post(self):
         obj = self.ready()
         response = self.receipt(obj)
@@ -598,7 +631,7 @@ class CustomerReturnTests(TestCase):
         self.assertEqual(response.data["status"], "POSTING")
         self.assertTrue(svc.post_receipt(self.op, response.data["receipts"][0]["id"]))
 
-    def test_serial_returns_restore_zero_balance_without_duplicate_stock(self):
+    def empty_serial_return(self):
         from allapp.products.models import Product
 
         Product.objects.filter(pk=self.product.pk).update(serial_control=True)
@@ -622,7 +655,10 @@ class CustomerReturnTests(TestCase):
             serial_no="CR-SN",
             batch_no="CR-BATCH",
         )
-        obj = self.ready("1")
+        return self.ready("1")
+
+    def test_serial_returns_restore_zero_balance_without_duplicate_stock(self):
+        obj = self.empty_serial_return()
         response = self.receipt(obj, "1", serial_no="CR-SN", location_id=self.location2.pk)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["status"], "COMPLETED")
@@ -630,6 +666,30 @@ class CustomerReturnTests(TestCase):
         self.assertEqual(
             InventoryDetail.objects.get(serial_no_norm="CR-SN").location_id, self.location2.pk
         )
+
+    def test_serial_return_cannot_relocate_a_frozen_zero_balance(self):
+        obj = self.empty_serial_return()
+        self.grant(self.wh, "taskconfirm_as_wh_manager")
+        task, _, _ = counting.create_count_task(
+            created_by=self.wh,
+            owner_id=self.owner.pk,
+            warehouse_id=self.warehouse.pk,
+            scope="LOC",
+            location_id=self.location.pk,
+        )
+        counting.release_count_task(task.pk, by_user=self.wh)
+        stock = InventoryDetail.objects.get(serial_no_norm="CR-SN")
+        response = self.receipt(obj, "1", serial_no="CR-SN", location_id=self.location2.pk)
+        self.assertEqual(response.status_code, 200, response.data)
+        receipt = response.data["receipts"][0]
+        self.assertIn("盘点冻结", receipt["posting_hold_reason"])
+        stock.refresh_from_db()
+        self.assertEqual((stock.location_id, stock.onhand_qty), (self.location.pk, 0))
+        self.assertFalse(InventoryTransaction.objects.filter(memo="销售退货入库").exists())
+        counting.cancel_count_task(task.pk, by_user=self.wh)
+        self.assertTrue(svc.post_receipt(self.op, receipt["id"]))
+        stock.refresh_from_db()
+        self.assertEqual((stock.location_id, stock.onhand_qty), (self.location2.pk, 1))
 
     def test_read_endpoints_do_not_write_and_transactions_resolve_return(self):
         from django.db import connection

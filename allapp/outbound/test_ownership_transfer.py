@@ -5,9 +5,11 @@ from threading import Barrier
 from unittest import mock
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, close_old_connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from rest_framework.exceptions import ValidationError as ApiValidationError
 
 from allapp.baseinfo.customer_access import customer_binding, customers_for_owner
 from allapp.baseinfo.models import Owner, OwnerCustomerBinding, OwnerWarehouseBinding
@@ -24,6 +26,7 @@ from allapp.outbound.transfer_models import (
 from allapp.outbound.views import AssistedOutboundOrderViewSet, PickTaskViewSet
 from allapp.products.identifier_services import add_product_barcode
 from allapp.products.models import Product, ProductPackage, ProductUom
+from allapp.tasking import counting
 from allapp.tasking.models import WmsTask
 from allapp.tasking.services import adjust_pick_line_qty, scan_task
 
@@ -89,6 +92,131 @@ class TransferFixtures:
 
 @override_settings(OUTBOUND_LEGACY_AUTHZ_MODE="enforce", INVENTORY_FIFO_ENABLED=False)
 class OwnershipTransferTests(TransferFixtures, TestCase):
+    def available(self, **params):
+        request = self._request(
+            "get",
+            "/products/",
+            {"owner_id": self.owner.pk, "search": self.product.sku, **params},
+        )
+        response = AssistedOutboundOrderViewSet.as_view({"get": "products"})(request)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data[0]["available_qty"]
+
+    def test_both_owners_batch_policies_apply_to_catalog_reservation_and_posting(self):
+        self.target_owner.require_batch_traceability = True
+        self.target_owner.save()
+        target = {"new_owner_id": self.target_owner.pk}
+        self.assertEqual(self.available(), 100)
+        self.assertEqual(self.available(**target), 0)
+        self.assertEqual(self._create(self.payload()).status_code, 400)
+        self.assertFalse(OutboundOrder.objects.exists())
+        self.target_owner.require_batch_traceability = False
+        self.target_owner.save()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        self.assertEqual(self.available(**target), 0)
+        self.assertEqual(self._create(self.payload()).status_code, 400)
+        traced = InventoryDetail.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            location=self.location,
+            product=self.product,
+            batch_no="00042",
+            onhand_qty=12,
+        )
+        self.assertEqual(self.available(**target), 12)
+        _, task = self.create_order()
+        self.assertEqual(task.lines.get().plan_meta["source_inventory_detail_id"], traced.pk)
+        self.complete(task)
+        self.detail.refresh_from_db()
+        traced.refresh_from_db()
+        self.assertEqual((self.detail.onhand_qty, traced.onhand_qty), (100, 2))
+        self.assertEqual(
+            set(InventoryTransaction.objects.values_list("batch_no", flat=True)), {"00042"}
+        )
+
+    def test_transfers_respect_the_target_sku_count_without_hiding_other_lots(self):
+        target_product = Product.objects.create(
+            owner=self.target_owner,
+            code="TARGET",
+            name=self.product.name,
+            base_uom=self.uom,
+            expiry_control=False,
+            volume=self.product.volume,
+        )
+        OwnerProductMapping.objects.create(
+            source_product=self.product,
+            target_owner=self.target_owner,
+            target_product=target_product,
+        )
+        for product in (self.product, target_product):
+            InventoryDetail.objects.create(
+                owner=product.owner,
+                warehouse=self.warehouse,
+                location=self.location,
+                product=product,
+                batch_no="COUNTED",
+                onhand_qty=12,
+            )
+        manager = get_user_model().objects.create_superuser(username="trace-count-manager")
+        task, _, _ = counting.create_count_task(
+            created_by=manager,
+            owner_id=self.target_owner.pk,
+            warehouse_id=self.warehouse.pk,
+            scope="SKU",
+            product_id=target_product.pk,
+            batch_no="COUNTED",
+        )
+        counting.release_count_task(task.pk, by_user=manager)
+        self.assertEqual(self.available(), 112)
+        self.assertEqual(self.available(new_owner_id=self.target_owner.pk), 100)
+        self.target_owner.require_batch_traceability = True
+        self.target_owner.save()
+        self.assertEqual(self.available(new_owner_id=self.target_owner.pk), 0)
+        self.assertEqual(self._create(self.payload()).status_code, 400)
+        self.assertFalse(AssistedTransferReservation.objects.exists())
+        counting.cancel_count_task(task.pk, by_user=manager)
+        self.assertEqual(self.available(new_owner_id=self.target_owner.pk), 12)
+        order, _ = self.create_order()
+
+        # The pick task is held by the reseller, but cancellation writes the source owner's stock.
+        source_task, _, _ = counting.create_count_task(
+            created_by=manager,
+            owner_id=self.owner.pk,
+            warehouse_id=self.warehouse.pk,
+            scope="SKU",
+            product_id=self.product.pk,
+            batch_no="COUNTED",
+        )
+        counting.release_count_task(source_task.pk, by_user=manager)
+        with self.assertRaisesMessage(ValidationError, "盘点冻结"):
+            services.unallocate_for_order(order, by_user=self.operator)
+        self.assertEqual(AssistedTransferReservation.objects.get().status, "RESERVED")
+        counting.cancel_count_task(source_task.pk, by_user=manager)
+        self.assertEqual(services.unallocate_for_order(order, by_user=self.operator), 10)
+
+    def test_target_enabling_traceability_after_reservation_stops_pick_and_post(self):
+        _, task = self.create_order()
+        line = task.lines.get()
+        self.target_owner.require_batch_traceability = True
+        self.target_owner.save()
+        with self.assertRaisesMessage(ApiValidationError, "批次号"):
+            adjust_pick_line_qty(task.pk, line.pk, 10, by_user=self.operator)
+        with self.assertRaisesMessage(ApiValidationError, "批次号"):
+            scan_task(task.pk, self.product.sku, 10, by_user=self.operator)
+        self.assertFalse(line.scan_logs.exists())
+        self.target_owner.require_batch_traceability = False
+        self.target_owner.save()
+        adjust_pick_line_qty(task.pk, line.pk, 10, by_user=self.operator)
+        self.review(task)
+        self.target_owner.require_batch_traceability = True
+        self.target_owner.save()
+        refused = self.post(task)
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.detail.refresh_from_db()
+        self.assertEqual((self.detail.onhand_qty, self.detail.allocated_qty), (100, 10))
+        self.assertFalse(InventoryTransaction.objects.exists())
+
     def test_customer_shared_id_with_separate_codes_and_inactive_relationship(self):
         self.assertEqual(customers_for_owner(self.owner.pk).get().pk, self.customer.pk)
         self.assertEqual(
@@ -193,6 +321,40 @@ class OwnershipTransferTests(TransferFixtures, TestCase):
         self.assertEqual(physical_outbound.qty_delta, -10)
         self.assertEqual(physical_outbound.owner.owner_id, self.target_owner.pk)
         self.assertEqual(physical_outbound.order_id, order.pk)
+
+    @override_settings(INVENTORY_FIFO_ENABLED=True)
+    def test_legacy_source_can_transfer_without_lot_or_cost_date_and_keep_known_expiry(self):
+        from allapp.inventory.fifo import create_receipt_layer
+
+        Product.objects.filter(pk=self.product.pk).update(
+            batch_control=True,
+            expiry_control=True,
+            expiry_basis="MFG",
+            shelf_life_days=None,
+            inbound_valid_days=None,
+            expiry_warning_days=None,
+        )
+        self.product.refresh_from_db()
+        self.detail.production_date = None
+        self.detail.expiry_date = date.today() + timedelta(days=15)
+        self.detail.save()
+        source, _ = create_receipt_layer(
+            owner_id=self.owner.pk,
+            warehouse_id=self.warehouse.pk,
+            product_id=self.product.pk,
+            location_id=self.location.pk,
+            quantity=100,
+            source_type="OPENING",
+            source_id=1,
+        )
+        order, task = self.create_order()
+        self.assertFalse(order.lines.get().product.requires_expiry_dates)
+        self.complete(task)
+        self.assertEqual(source.positions.get().remaining_qty, 90)
+        movements = list(
+            InventoryTransaction.objects.values_list("batch_no", "production_date", "expiry_date")
+        )
+        self.assertEqual(movements, [("", None, self.detail.expiry_date)] * 3)
 
     def test_auto_clone_scan_original_code_print_and_idempotency(self):
         self.target_owner.phone = "13912345678"

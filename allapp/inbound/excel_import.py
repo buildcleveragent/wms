@@ -101,10 +101,17 @@ def _write_instructions(sheet, owner):
             "数量与单位",
             "收货数量必须大于 0；单位代码必须是该商品的基本单位或包装单位。",
         ),
-        ("批次规则", "启用批次管理的商品必须填写批次号；未启用时请留空。"),
+        (
+            "批次规则",
+            (
+                "按实物填写，缺少批次号可收货。该货主强制批次追溯，缺批次库存不可销售。"
+                if owner.require_batch_traceability
+                else "批次号选填。开启商品批次管理后也可留空，按实物记录日期。"
+            ),
+        ),
         (
             "效期规则",
-            "启用效期管理的商品必须填写有效截止日期；生产日期基准商品还必须填写生产日期。",
+            "未设置效期管理时日期可留空。已配置的商品须填写有效截止日期，按生产日期管理时还须填写生产日期。",
         ),
         ("序列号商品", "首版不支持序列号管理商品，请改用人工收货。"),
         ("整批规则", "任意一行有错误时整批不能确认，修正后重新上传。"),
@@ -186,7 +193,7 @@ def _write_reference_sheet(sheet, products):
                     multiplier,
                     product.base_uom.code,
                     "是" if product.batch_control else "否",
-                    "是" if product.expiry_control else "否",
+                    "是" if product.requires_expiry_dates else "否",
                     product.expiry_basis or "",
                     "是" if product.serial_control else "否",
                 ]
@@ -290,7 +297,7 @@ def _text(value):
 
 
 def _parse_date(value, field):
-    if value in (None, ""):
+    if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, datetime):
         return value.date()
@@ -445,11 +452,7 @@ def parse_no_order_receive_excel(uploaded_file, *, owner):
                         "换算后的基本数量必须不超过 18 位且最多 4 位小数",
                     )
 
-            if product.batch_control and not lot_no:
-                _row_error(errors, excel_row, "批次号", "该商品启用批次管理，批次号不能为空")
-            if not product.batch_control and lot_no:
-                _row_error(errors, excel_row, "批次号", "该商品未启用批次管理，请留空")
-            if product.expiry_control:
+            if product.requires_expiry_dates:
                 if not exp_date:
                     _row_error(
                         errors,
@@ -464,13 +467,6 @@ def parse_no_order_receive_excel(uploaded_file, *, owner):
                         "生产日期",
                         "该商品按生产日期管理效期，生产日期不能为空",
                     )
-            elif mfg_date or exp_date:
-                _row_error(
-                    errors,
-                    excel_row,
-                    "有效截止日期",
-                    "该商品未启用效期管理，生产日期和有效截止日期必须留空",
-                )
         if mfg_date and exp_date and exp_date < mfg_date:
             _row_error(errors, excel_row, "有效截止日期", "不得早于生产日期")
 

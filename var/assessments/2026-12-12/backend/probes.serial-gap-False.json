@@ -1,0 +1,15 @@
+{
+  "missing_serial": false,
+  "status": 201,
+  "reserved": "1.0000",
+  "available": "0.0000",
+  "orders": 1,
+  "serial_check": {
+    "name": "inventory_serial_tracking_integrity",
+    "ok": true,
+    "issue_count": 0,
+    "samples": [],
+    "note": "",
+    "skipped": false
+  }
+}

@@ -1,7 +1,7 @@
 # 计费服务包技术讲解
 
-- 文档版本：V2.3
-- 适用系统版本：2026-11-13 当前工作区业务基线
+- 文档版本：V2.4
+- 适用系统版本：2026-12-12 当前工作区业务基线
 - 适用读者：后端开发、计费维护和技术支持人员
 - 核对依据：当前工作区实现与现有测试；本文不代表数据库测试或生产验收结果。
 
@@ -62,7 +62,7 @@ from allapp.billing.services import (
 
 | 对象 / 字段 | 状态 | 含义 |
 | --- | --- | --- |
-| `BillingEvent.pricing_status` | `PENDING / ACCRUED / NO_CHARGE / UNPRICED` | 待计价、已计费、有依据的无需收费、未定价 |
+| `BillingEvent.pricing_status` | `PENDING / ACCRUED / NO_CHARGE / UNPRICED / SUPERSEDED` | 待计价、已计费、有依据的无需收费、未定价、已被更正替代 |
 | `BillingAccrual.status` | `OPEN / LOCKED / INVOICED / VOID` | 未锁定、已锁定、已开票、作废 |
 | `BillingPeriod.status` | `OPEN / CLOSED / INVOICED` | 开账、关账、已开票 |
 | `Bill.document_status` | `DRAFT / ISSUED / VOID` | 单据生命周期 |
@@ -92,7 +92,7 @@ from allapp.billing.services import (
 
 ### 3.2 指纹
 
-`_event_fp` 组合任务、扫描日志、收费类型、计算方式、服务日期和四位小数数量。仓储等无任务来源使用包含货主、仓库的 `scope_key`，避免不同范围的同日同量事件碰撞。
+作业事件的 `_event_fp` 组合任务、扫描日志、收费类型、计算方式、服务日期和四位小数数量。仓储日费用单独按货主、仓库、服务日期和计量方式确定归属，数量只用于计价。新版本的事件指纹包含上一版本的事件编号，数量改回原值也不会复用已作废记录。
 
 `_acc_fp` 还包含货主、仓库、规则、数量、有效单价、币种和事件指纹。数据库字段分别是 `event_fp` 与 `acc_fingerprint`，不是统一的 `fp` 字段。
 
@@ -127,7 +127,7 @@ from allapp.billing.services import (
 
 ### 4.1 作业计费
 
-`accrue_for_posting(task, posting_journal, by_user=None)` 查询本任务、本次过账关联的成功扫描日志，并按以下映射生成事件：
+`accrue_for_posting(task, posting_journal, by_user=None)` 按任务类型和实际过账证据生成事件。下表列出该服务使用的计量方式。
 
 | 任务类型 | 收费类型 | 计算方式 |
 | --- | --- | --- |
@@ -141,9 +141,23 @@ from allapp.billing.services import (
 | `DISPATCH` | 发运 | `PER_TASK` |
 | `COUNT` | 盘点 | `PER_LINE` |
 
-实际实现逐扫描日志处理；`PER_LINE`、`PER_TASK` 在每条记录中取计费数量 1，不能据名称推断已按整张任务或任务行再次聚合。数量口径取 `qty_base_delta`，为空时取 `qty_base`，再取绝对值；服务日期取过账日期。
+**分批到货验收**按每个已审核、已入账的批次任务计量。收货与上架各生成一笔事件，分别关联任务和过账凭证，服务日取各自的过账日期。收货核对验收行与收货流水，只计良品和残次品。上架核对每一对移入、移出流水，只累计移入量。全部拒收的批次没有库存入账，也不计费。重复执行同一任务不再生成费用。
 
-每条记录依次建立事件、匹配规则、完成定价、保存应计和计价证据。缺少规则留下未定价事件；业务过账成功不代表其计费数据已具备关账条件。已关闭账期内的迟到业务须由完整性检查和账期处理流程解决。
+例如验收 6 件，其中良品 3 件、残次品 2 件、拒收 1 件。收货和上架的计费量各为 5 件。即使良品和残次品分开上架，也只产生一笔上架事件。
+
+其他采用扫描日志的任务仍逐条读取本次过账成功的日志。`PER_LINE`、`PER_TASK` 在每条日志中取数量 1，数量计费取 `qty_base_delta` 的绝对值，缺失时取 `qty_base` 的绝对值。
+
+**处理漏计与重试**
+
+1. 按任务号核对收货、上架和过账凭证。若凭证带有 `BILLING_FAILED`，可先用 `python manage.py billing_retry_failed --dry-run` 核对其待重试范围。该命令去掉 `--dry-run` 后会处理范围内的失败凭证。库存已经入账时不要再次收货、移库或补造扫描记录。
+2. 对旧版已成功入账、缺少合同计费事件的批次，按货主、仓库和服务日期预览。下例中的编号和日期需替换为待核对的范围。
+
+   ```bash
+   python manage.py billing_backfill_arrivals --owner 12 --warehouse 3 --date-from 2026-12-01 --date-to 2026-12-12
+   ```
+
+3. 核对输出的任务号、类型和数量后，在同一命令后加 `--apply`。仅补有效作业合同下缺失的收货、上架事件，已有事件会跳过。已关账或已开票区间禁止补录。任一任务的过账证据不一致时整批回滚。
+4. 再次预览并运行关账就绪检查。`missing=0` 只说明合同要求的事件已存在。缺少价格规则时会保留未定价事件，需补齐规则并重新计价，直至账期检查通过。
 
 ### 4.2 订单处理费
 
@@ -197,11 +211,28 @@ bootstrap 基于当前库存生成历史日期快照，不能因此声称恢复�
 `_store_generated_metric` 的主要行为：
 
 - `AUTO:` 前缀标识自动指标；手动指标默认保留，显式 `overwrite=True` 才允许覆盖。
-- 零值或负值不会创建新的正费用指标；已有自动指标按零值清理流程处理。
+- 未计费的自动指标降为零时可以清理。已有仓储计费事件的指标保留零值和关联，供更正和核对。
 - 相同值、来源及备注无需重复更新；并发创建按唯一范围恢复读取已有记录。
 - 结果保留创建、更新、删除、跳过、无变化等处理信息及来源可信度。
 
 `generate_metrics_for_date` 和 `generate_metrics_for_range` 负责生成指标，`accrue_metrics_for_date` 才负责将指标转为应计。生成指标成功不等同于已经收费或关账成功。
+
+### 5.5 仓储费更正与历史错账排查
+
+以单价 2 元/立方米·天、无税且没有其他调整为例。当天体积从 2 改为 3 后，应只有一笔有效的 6 元。再改回 2 时，应只有一笔 4 元。不同货主、仓库、日期和计量方式分别计费。
+
+1. 核对日指标及其来源。已关联仓储计费事件的指标只更正数值，不能删除或移动到其他范围。
+2. 在开放账期执行“仓储计提”或 `POST /api/billing/periods/{id}/accrue-storage/`。此入口会生成指标并调用 `accrue_daily_storage`。自动指标可能被重新生成，需保留人工核定值时应使用人工来源。定时任务更新已计费指标时，会在同一事务内重算已有计费项目。
+3. 核对有效应计、税额和日封顶。更正会将被替代事件标为 `SUPERSEDED`，原开放应计标为 `VOID`，不生成负数红冲。原数量、金额和后继事件编号保留。重跑相同结果不会新增计费。正费用改为零时保留 `NO_CHARGE / CORRECTED_TO_ZERO` 依据。
+4. 复查关账就绪和对账。未重算的数量变化、重复版本或应计与计价依据不一致会触发 `BILLING_STORAGE_INCONSISTENT`，关账和开票都会阻断。日封顶不重复消耗被替代费用的额度，账期调整按调整前金额核对日费。
+
+升级迁移只增加事件状态选项，不自动修改历史单据。按货主、仓库、账期执行以下只读检查，查看 `billing_daily_storage_consistency` 的异常日期、计量方式、数量和记录编号。
+
+```bash
+python manage.py reconcile_data_accuracy --billing-only --owner "$owner_id" --warehouse "$warehouse_id" --period "$period_id" --json
+```
+
+开放账期按上述步骤核实并重算。已关账时先按授权流程撤销关账。已开票时先核对原票、收款和核销，按财务流程红冲后再重算和重新开票。保留原票与冲销链，退款和外部税务处理须单独确认。历史指标丢失时先核实原始记录，不能把缺失直接当作零。
 
 ## 6. 日调度与失败恢复
 
@@ -265,8 +296,8 @@ python manage.py billing_run_scheduler --once --date "$service_date" --owner "$o
 
 `lock_period(owner_id, warehouse_id, label, start_date, end_date, *, by_user=None)` 在事务内执行：
 
-1. 检查关账就绪；按配置执行数据对账。
-2. 获取或创建账期并加行锁；已有账期须为 OPEN，日期范围须一致。
+1. 获取或创建账期并加行锁。已有账期须为 OPEN，日期范围须一致。
+2. 持锁检查关账就绪并按配置执行数据对账。
 3. 将同货主、仓库、日期范围内 `OPEN + period=NULL` 的应计锁定到本期。
 4. 对同一事件的重复锁定应计保留最新价格，旧记录标记作废。
 5. 依次应用账期 FIXED 打包、规则 CAP、打包 CAP，确保 CAP 最终作为硬上限。
@@ -309,7 +340,7 @@ generate_invoice_for_period(
 1. 重新读取并行锁定账期，防止并发重复开票。
 2. 校验 CLOSED 状态、有效账单不存在、到期日合法。
 3. 强制开票就绪检查，按配置执行数据对账。
-4. 读取本期 LOCKED 应计，无可开票应计则拒绝。
+4. 读取本期 LOCKED 应计。没有可开票应计时，仅在有仓储正费用更正为零的依据时允许生成零额结算单，不生成虚构收费行。
 5. 创建 Bill，用 `bulk_create` 创建一条应计对应一条 BillLine，累计不含税金额和税额。
 6. 批量将应计更新为 INVOICED，账单单据状态设为 ISSUED、收款状态设为 UNPAID。
 7. 账期更新为 INVOICED，记录开票时间和操作人。

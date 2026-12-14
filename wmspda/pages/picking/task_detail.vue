@@ -32,7 +32,7 @@
       />
       <input
         class="input qty-input"
-        type="number"
+        type="digit"
         v-model="scanQty"
         @confirm="submitScan()"
       />
@@ -72,7 +72,7 @@
 		    <text class="qty-edit-label">当前拣货数：</text>
 		    <input
 		      class="line-qty-input"
-		      type="number"
+		      type="digit"
 		      :value="ln._edit_qty_done"
 		      placeholder=""
 		      @input="(e) => onEditQty(e, ln)"
@@ -117,6 +117,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
 import { useAuth } from '@/store/auth'
+import { formatQuantity, pickQuantity } from '../../../frontend/shared/quantity.js'
 
 const taskId = ref<number | null>(null)
 const auth = useAuth()
@@ -241,14 +242,14 @@ function applyManualQty(ln: any): Promise<boolean> {
     return Promise.resolve(false)
   }
 
-  const val = Number(raw)
-  if (!Number.isFinite(val) || val < 0) {
-    uni.showToast({ title: '请输入合法的拣货数量', icon: 'none' })
+  const val = pickQuantity(raw, { allowZero: true })
+  if (val === null) {
+    uni.showToast({ title: '拣货数量须为非负数，最多四位小数', icon: 'none' })
     restoreConfirmedQty(ln)
     return Promise.resolve(false)
   }
 
-  if (val === Number(ln.qty_done ?? 0)) {
+  if (val === pickQuantity(ln.qty_done ?? 0, { allowZero: true })) {
     restoreConfirmedQty(ln)
     return Promise.resolve(true)
   }
@@ -305,7 +306,11 @@ async function submitScan(barcodeOverride?: string) {
     uni.showToast({ title: '请先扫描或输入条码', icon: 'none' })
     return
   }
-  const q = Number(scanQty.value) || 1
+  const q = pickQuantity(scanQty.value)
+  if (q === null) {
+    uni.showToast({ title: '扫码数量须大于零，最多四位小数', icon: 'none' })
+    return
+  }
 
   scanning.value = true
   try {
@@ -443,32 +448,8 @@ async function createReviewTask() {
   }
 }
 
-// function formatQty(val: any): string {
-//   if (val === null || val === undefined || val === '') return ''
-
-//   const n = Number(val)
-//   if (Number.isNaN(n)) {
-//     // 非数字，就原样返回字符串
-//     return String(val)
-//   }
-
-//   // 是整数，就只显示整数部分
-//   if (Number.isInteger(n)) {
-//     return n.toString()
-//   }
-
-//   // 有小数，就正常显示（会自动去掉多余的 0，比如 10.50 -> 10.5）
-//   return n.toString()
-// }
-
-
-function formatQty(value) {
-  if (value === null || value === undefined || value === '') return '0'
-
-  const n = Number(value)
-  if (!Number.isFinite(n)) return String(value)
-
-  return String(Number(n.toFixed(4)))
+function formatQty(value: unknown) {
+  return formatQuantity(value) || '0'
 }
 
 function onEditQty(e: any, ln: any) {
@@ -494,7 +475,9 @@ onLoad((opts: any) => {
 
 <style scoped>
 .page {
+  box-sizing: border-box;
   padding: 16rpx;
+  overflow-wrap: anywhere;
 }
 .card-first {
   background: #fff;
@@ -532,9 +515,12 @@ onLoad((opts: any) => {
 }
 .flex-input {
   flex: 1;
+  min-width: 0;
 }
 .qty-input {
-  width: 120rpx;
+  box-sizing: border-box;
+  flex: 0 0 160rpx;
+  min-width: 5.5em;
   text-align: center;
 }
 .btn-outline {
@@ -560,6 +546,7 @@ onLoad((opts: any) => {
 }
 .col-info {
   flex: 1;
+  min-width: 0;
 }
 .name {
   font-size: 28rpx;
@@ -580,6 +567,7 @@ onLoad((opts: any) => {
   margin-top: 6rpx;
   font-size: 24rpx;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
 }
 .qty-edit-label {
@@ -602,6 +590,23 @@ onLoad((opts: any) => {
   margin-left: 10rpx;
   color: #64748b;
   font-size: 22rpx;
+}
+
+@media screen and (min-width: 960px) {
+  .col-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(210px, 1.2fr);
+    gap: 12px;
+    align-items: center;
+  }
+  .qty-row {
+    grid-column: 4;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .qty-edit-row {
+    grid-column: 5;
+  }
 }
 
 .footer {

@@ -19,11 +19,12 @@
     - views.py: BillingPeriodViewSet.invoice action
     - admin.py: BillingPeriodAdmin.invoice_view
 """
+
 from django.db import transaction
 from django.utils import timezone
 
-from allapp.billing.enums import AccrualStatus, BillStatus, PeriodStatus
-from allapp.billing.models import Bill, BillLine, BillingAccrual, BillingPeriod
+from allapp.billing.enums import AccrualStatus, BillStatus, ChargeType, PeriodStatus, PricingStatus
+from allapp.billing.models import Bill, BillingAccrual, BillingEvent, BillingPeriod, BillLine
 
 from ._common import _q, logger
 from ._reconciliation import (
@@ -95,7 +96,21 @@ def generate_invoice_for_period(
         .select_related("rule")
         .order_by("service_date", "charge_type", "id")
     )
-    if not accs:
+    # A corrected-to-zero settlement is supported by the retained pricing
+    # evidence. Never manufacture a payable line or issue an ordinary empty bill.
+    if (
+        not accs
+        and not BillingEvent.objects.filter(
+            owner_id=period.owner_id,
+            warehouse_id=period.warehouse_id,
+            service_date__range=(period.start_date, period.end_date),
+            charge_type=ChargeType.STORAGE,
+            pricing_status=PricingStatus.NO_CHARGE,
+            pricing_reason="CORRECTED_TO_ZERO",
+            quantity=0,
+            pricing_detail__replaced_accrual_ids__isnull=False,
+        ).exists()
+    ):
         raise ValueError("No locked accruals to invoice.")
 
     # ---- 创建 Bill 主记录 ----
@@ -157,9 +172,7 @@ def generate_invoice_for_period(
     period.invoiced_at = timezone.now()
     period.invoiced_by = by_user
     period.transition_quality = "VERIFIED"
-    period.save(
-        update_fields=["status", "invoiced_at", "invoiced_by", "transition_quality"]
-    )
+    period.save(update_fields=["status", "invoiced_at", "invoiced_by", "transition_quality"])
     # 同步调用方持有的 period 对象（可能是不同的 Python 实例）
     if original_period is not period:
         original_period.status = period.status

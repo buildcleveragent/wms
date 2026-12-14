@@ -8,6 +8,7 @@ from allapp.accounts.access import AccessScope
 from allapp.accounts.models import UserRoleScope
 from allapp.baseinfo.models import Owner, Supplier
 from allapp.inbound.models import InboundOrder, InboundOrderLine
+from allapp.inventory.tracking_input import TrackingInput
 from allapp.locations.models import Warehouse
 from allapp.products.models import Product
 from allapp.tasking.models import (
@@ -61,7 +62,16 @@ from allapp.tasking.models import (
 #         return attrs
 
 
-class ReceiveWithoutOrderItemSerializer(serializers.Serializer):
+class ReceiveWithoutOrderItemSerializer(TrackingInput):
+    tracking_fields = TrackingInput.tracking_fields + (
+        "lotNo",
+        "batch_number",
+        "batchNumber",
+        "mfgDate",
+        "expDate",
+        "productionDate",
+        "expiryDate",
+    )
     product_id = serializers.IntegerField(required=True)
     qty = serializers.DecimalField(max_digits=18, decimal_places=4, required=True)
     lot_no = serializers.CharField(required=False, allow_blank=True, default="")
@@ -141,7 +151,8 @@ class ReceiveWithoutOrderPayloadSerializer(serializers.Serializer):
     items = ReceiveWithoutOrderItemSerializer(many=True, required=True, allow_empty=False)
 
 
-class InboundOrderLineInputSerializer(serializers.Serializer):
+class InboundOrderLineInputSerializer(TrackingInput):
+    tracking_fields = ("lot_no", "min_remaining_days", "expiry_not_earlier_than")
     product_id = serializers.IntegerField(min_value=1)
     base_qty = serializers.DecimalField(max_digits=18, decimal_places=3, min_value=Decimal("0.001"))
     base_price = serializers.DecimalField(
@@ -500,6 +511,9 @@ class InboundTaskLineSerializer(serializers.ModelSerializer):
 
 
 class InboundTaskSerializer(serializers.ModelSerializer):
+    require_batch_traceability = serializers.BooleanField(
+        source="owner.require_batch_traceability", read_only=True
+    )
     arrival = serializers.SerializerMethodField()
 
     def get_arrival(self, obj):
@@ -528,6 +542,7 @@ class InboundTaskSerializer(serializers.ModelSerializer):
         model = WmsTask
         fields = (
             "arrival",
+            "require_batch_traceability",
             "id",
             "task_no",
             "task_type",
@@ -583,7 +598,7 @@ class InboundTaskSerializer(serializers.ModelSerializer):
         )
 
 
-class ReceiptRecordSerializer(serializers.Serializer):
+class ReceiptRecordSerializer(TrackingInput):
     request_id = serializers.RegexField(regex=r"^[A-Za-z0-9._:-]{8,64}$", max_length=64)
     line_id = serializers.IntegerField(min_value=1)
     location_id = serializers.IntegerField(min_value=1)

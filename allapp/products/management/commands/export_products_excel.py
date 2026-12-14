@@ -122,7 +122,7 @@ class Command(BaseCommand):
         count = 0
         for product in queryset.iterator():
             owner_value = owner.code if owner_column == "code" else owner.name
-            if product.expiry_control:
+            if product.requires_expiry_dates:
                 expiry_basis = product.expiry_basis or ""
                 shelf_life_days = product.shelf_life_days or ""
                 inbound_valid_days = product.inbound_valid_days or ""
@@ -144,7 +144,7 @@ class Command(BaseCommand):
                     product.spec or "",
                     product.base_uom.code if product.base_uom_id else "",
                     str(product.price) if product.price is not None else "",
-                    _yes_no(product.expiry_control),
+                    _yes_no(product.requires_expiry_dates),
                     expiry_basis,
                     shelf_life_days,
                     inbound_valid_days,

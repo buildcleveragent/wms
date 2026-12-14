@@ -782,7 +782,7 @@ export const api = {
 
   // PDA 盘点
   countTasks: (params = {}) =>
-    request({ url: `/api/pda/count-tasks/?${buildQuery(params)}`, method: 'GET' }),
+    request({ url: `/api/pda/count-tasks/?${buildQuery(params)}`, method: 'GET', silentError: true }),
 
   countTaskDetail: (id) =>
     request({ url: `/api/pda/count-tasks/${id}/`, method: 'GET' }),

@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from allapp.inventory.tracking_input import TrackingInput
 from allapp.locations.models import Location
 from allapp.outbound.progress import timestamp
 
@@ -61,7 +62,7 @@ class DraftInput(BaseInput):
     lines = LineInput(many=True, allow_empty=False, max_length=200)
 
 
-class ReceiptLineInput(serializers.Serializer):
+class ReceiptLineInput(TrackingInput):
     line_id = serializers.IntegerField(min_value=1)
     location_id = serializers.IntegerField(min_value=1)
     qty_ok = quantity(default=Decimal(0))
@@ -172,6 +173,7 @@ def payload(order, user, detail=True):
     )
     if not detail:
         return result
+    result["require_batch_traceability"] = order.owner.require_batch_traceability
     result["lines"] = []
     for line in (
         order.lines.filter(active=True)

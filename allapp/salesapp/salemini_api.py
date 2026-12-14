@@ -10,6 +10,7 @@ from urllib import parse
 from urllib import request as url_request
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, DecimalField, Exists, F, OuterRef, Q, Sum, Value
 from django.db.models.functions import Coalesce
@@ -27,9 +28,13 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from allapp.baseinfo.customer_access import active_bindings, customer_binding, customers_for_owner
 from allapp.baseinfo.models import Customer, OwnerCustomerBinding
 from allapp.core.url_security import require_https_endpoint
+from allapp.inventory.locking import lock_warehouses_for_inventory_write
 from allapp.inventory.sale_eligibility import sale_layers
+from allapp.outbound.amounts import line_amount as calculate_line_amount
 from allapp.outbound.models import OutboundOrder, OutboundOrderLine
+from allapp.outbound.services import require_reserved_sale_stock
 from allapp.products.models import Brand, ProductCategory
+from allapp.products.quantities import whole_packages_only
 
 from .catalog_helpers import (
     MONEY_QUANT,
@@ -39,7 +44,6 @@ from .catalog_helpers import (
     _default_order_uom,
     _error_message,
     _image_url,
-    _money,
     _owner_for_user,
     _policy_for,
     _price,
@@ -47,7 +51,7 @@ from .catalog_helpers import (
     _qty_in_base_for_uom,
     _str,
     _uom_options,
-    _validate_order_uom,
+    _validate_sale_units,
 )
 from .models import (
     MiniCustomerAddress,
@@ -870,14 +874,12 @@ def _effective_rules(product, config, policy, qty_in_base):
     if not config.enable_qty_rules:
         return Decimal("1"), Decimal("1")
     min_qty = max(
-        Decimal(config.min_order_qty or 0),
+        Decimal(config.min_order_qty or 1),
         Decimal(policy.get("min_order_qty") or 0),
-        Decimal("1"),
     )
     multiple_qty = max(
-        Decimal(config.multiple_qty or 0),
+        Decimal(config.multiple_qty or 1),
         Decimal(policy.get("multiple_qty") or 0),
-        Decimal("1"),
     )
     base_multiple = Decimal(product.min_pick_multiple or 1)
     if base_multiple > 1 and qty_in_base > 0:
@@ -943,6 +945,8 @@ def _product_payload(request, owner, customer, config, available_qty, order_date
                 _str(config.max_order_qty, QTY_QUANT) if config.max_order_qty else ""
             ),
             "break_box_allowed": product.break_box_allowed,
+            "whole_packages_only": whole_packages_only(product),
+            "serial_control": product.serial_control,
             "min_pick_multiple": product.min_pick_multiple,
         },
     }
@@ -972,12 +976,12 @@ def _product_payload(request, owner, customer, config, available_qty, order_date
     return payload
 
 
-def _line_quote_payload(product, config, qty, order_uom, base_price, unit_price, available_qty):
-    qty_in_base = _qty_in_base_for_uom(product, order_uom) or Decimal("1")
-    base_qty = _qty(qty * qty_in_base)
-    owner = config.owner
+def _line_quote_payload(ctx, available_qty):
+    product = ctx["product"]
+    config = ctx["config"]
+    order_uom = ctx["order_uom"]
     return {
-        "owner_id": owner.id,
+        "owner_id": config.owner_id,
         "config_id": config.id,
         "product_id": product.id,
         "product_code": product.code,
@@ -988,14 +992,14 @@ def _line_quote_payload(product, config, qty, order_uom, base_price, unit_price,
         "image_url": "",
         "order_uom": order_uom,
         "order_uom_name": _uom_name(product, order_uom),
-        "qty": _str(qty, QTY_QUANT),
-        "qty_in_base": _str(qty_in_base, QTY_QUANT),
-        "base_qty": _str(base_qty, QTY_QUANT),
+        "qty": _str(ctx["qty"], QTY_QUANT),
+        "qty_in_base": _str(ctx["qty_in_base"], QTY_QUANT),
+        "base_qty": _str(ctx["base_qty"], QTY_QUANT),
         "base_uom": getattr(product.base_uom, "code", ""),
         "base_uom_name": getattr(product.base_uom, "name", ""),
-        "unit_price": _str(unit_price, PRICE_QUANT),
-        "base_unit_price": _str(base_price, PRICE_QUANT),
-        "line_amount": _str(_money(unit_price * qty), MONEY_QUANT),
+        "unit_price": _str(ctx["unit_price"], PRICE_QUANT),
+        "base_unit_price": _str(ctx["base_price"], PRICE_QUANT),
+        "line_amount": _str(ctx["line_amount"], MONEY_QUANT),
         "available_qty": _str(available_qty, QTY_QUANT),
         "ok": True,
         "message": "",
@@ -1057,7 +1061,7 @@ def _build_order_preview(
         message = ""
 
         try:
-            _validate_order_uom(product, order_uom)
+            _validate_sale_units(product, order_uom, qty)
             validate_order_line_rules(
                 owner,
                 customer.id,
@@ -1086,14 +1090,6 @@ def _build_order_preview(
             message = (
                 f"{product_name} 购买数量需按 {_str(multiple_qty, QTY_QUANT)} {order_uom} 递增。"
             )
-        if (
-            not product.break_box_allowed
-            and qty_in_base == Decimal("1")
-            and product.packages.exists()
-        ):
-            line_ok = False
-            message = f"{product_name} 不支持当前单位购买，请选择整箱单位。"
-
         base_qty = _qty(qty * qty_in_base)
         available_qty = available.get(product.id, Decimal("0"))
         if base_qty > available_qty:
@@ -1105,19 +1101,23 @@ def _build_order_preview(
 
         base_price = _base_price(owner, customer, product, order_date, channel, config)
         unit_price = _price(base_price * qty_in_base)
-        line_amount = _money(unit_price * qty)
+        line_amount = calculate_line_amount(qty, unit_price, sale_mini=True)
         total += line_amount
         ok = ok and line_ok
 
-        payload = _line_quote_payload(
-            product,
-            config,
-            qty,
-            order_uom,
-            base_price,
-            unit_price,
-            available_qty,
-        )
+        ctx = {
+            "config": config,
+            "product": product,
+            "package": _package_for_uom(product, order_uom),
+            "order_uom": order_uom,
+            "qty": qty,
+            "qty_in_base": qty_in_base,
+            "base_qty": base_qty,
+            "base_price": base_price,
+            "unit_price": unit_price,
+            "line_amount": line_amount,
+        }
+        payload = _line_quote_payload(ctx, available_qty)
         payload["ok"] = line_ok
         payload["message"] = message
         payload["image_url"] = _image_url(request, product)
@@ -1125,22 +1125,13 @@ def _build_order_preview(
             "enabled": config.enable_qty_rules,
             "min_order_qty": _str(min_qty, QTY_QUANT),
             "multiple_qty": _str(multiple_qty, QTY_QUANT),
+            "max_order_qty": _str(config.max_order_qty, QTY_QUANT) if config.max_order_qty else "",
+            "whole_packages_only": whole_packages_only(product),
+            "serial_control": product.serial_control,
+            "qty_in_base": payload["qty_in_base"],
         }
         preview_lines.append(payload)
-        contexts.append(
-            {
-                "config": config,
-                "product": product,
-                "package": _package_for_uom(product, order_uom),
-                "order_uom": order_uom,
-                "qty": qty,
-                "qty_in_base": qty_in_base,
-                "base_qty": base_qty,
-                "base_price": base_price,
-                "unit_price": unit_price,
-                "line_amount": line_amount,
-            }
-        )
+        contexts.append(ctx)
 
     if strict and not ok:
         failed = next((line for line in preview_lines if not line["ok"]), None)
@@ -1371,7 +1362,7 @@ def _create_sale_mini_order_mapping(
 
     order.final_order_amount = Decimal(preview["goods_amount"])
     order.save(update_fields=["final_order_amount", "updated_at"])
-    order.owner_approve(by_user=request.user, allow_backorder=False)
+    # The locked approval reads the mapping to apply the same rounding as the buyer's quote.
     payment_method = data.get("payment_method") or "OFFLINE"
     mapping = SaleMiniOrderMapping.objects.create(
         owner=owner,
@@ -1392,6 +1383,9 @@ def _create_sale_mini_order_mapping(
         created_by=request.user,
         updated_by=request.user,
     )
+    order.owner_approve(by_user=request.user, allow_backorder=False)
+    if order.final_order_amount != mapping.goods_amount:
+        raise ValidationError({"detail": "订单商品金额与出库单不一致，请重新确认订单。"})
     lock_adjustments(
         owner=owner,
         customer=customer,
@@ -2752,7 +2746,7 @@ class SaleMiniCartAddApi(APIView):
         channel = _channel_for_customer(owner, customer)
         policy = _policy_for(owner, customer, product, channel)
         order_uom = (data.get("order_uom") or _default_order_uom(product, policy)).strip()
-        _validate_order_uom(product, order_uom)
+        _validate_sale_units(product, order_uom, data["qty"])
 
         other_uom_item = (
             cart.items.select_for_update()
@@ -2782,6 +2776,7 @@ class SaleMiniCartAddApi(APIView):
         )
         if not created:
             item.qty = _qty(Decimal(item.qty or 0) + data["qty"])
+            _validate_sale_units(product, order_uom, item.qty)
             item.updated_by = request.user
             item.save(update_fields=["qty", "updated_by", "updated_at"])
         cart.updated_by = request.user
@@ -2804,6 +2799,7 @@ class SaleMiniCartUpdateApi(APIView):
         if qty <= 0:
             item.delete()
         else:
+            _validate_sale_units(item.product, item.order_uom, qty)
             item.qty = qty
             item.updated_by = request.user
             item.save(update_fields=["qty", "updated_by", "updated_at"])
@@ -3092,13 +3088,39 @@ class SaleMiniOrderListCreateApi(APIView):
         )
 
 
-@transaction.atomic
-def _prepare_wechat_prepay(mapping_id, buyer, by_user):
+def _lock_prepay_mapping(mapping_id):
+    # Use the same lock order as cancellation and payment confirmation.
+    warehouse_id = (
+        SaleMiniOrderMapping.objects.filter(pk=mapping_id)
+        .values_list("outbound_order__warehouse_id", flat=True)
+        .get()
+    )
+    lock_warehouses_for_inventory_write(warehouse_id)
     mapping = (
         SaleMiniOrderMapping.objects.select_for_update()
         .select_related("outbound_order")
         .get(pk=mapping_id)
     )
+    if mapping.outbound_order.warehouse_id != warehouse_id:
+        raise ValidationError({"order": "订单仓库已变化，请刷新后重试。"})
+    return mapping
+
+
+def _validate_prepay_order(mapping):
+    order = mapping.outbound_order
+    if not order.matches_frozen_amount(mapping.goods_amount):
+        raise ValidationError({"order": "订单商品金额与出库单不一致，请联系商家核实。"})
+    try:
+        require_reserved_sale_stock(order)
+    except DjangoValidationError as exc:
+        raise ValidationError(
+            {"stock": "订单中的部分库存已不可售，请联系商家核实，或取消后重新下单。"}
+        ) from exc
+
+
+@transaction.atomic
+def _prepare_wechat_prepay(mapping_id, buyer, by_user):
+    mapping = _lock_prepay_mapping(mapping_id)
     order = mapping.outbound_order
     if order.approval_status == "CANCELLED":
         mapping.payment_status = SaleMiniOrderMapping.PaymentStatus.CANCELLED
@@ -3114,6 +3136,7 @@ def _prepare_wechat_prepay(mapping_id, buyer, by_user):
         raise ValidationError({"payment": "当前订单状态不能发起支付。"})
     amount = payable_amount(mapping)
     if amount == Decimal("0.00"):
+        _validate_prepay_order(mapping)
         payment = settle_internal_zero(mapping, by_user=by_user)
         mapping.refresh_from_db()
         return {"state": "zero", "mapping": mapping, "payment": payment}
@@ -3145,9 +3168,11 @@ def _prepare_wechat_prepay(mapping_id, buyer, by_user):
     )
     if payment:
         if payment.prepay_id and payment.expires_at and payment.expires_at > now:
+            _validate_prepay_order(mapping)
             return {"state": "reuse", "mapping": mapping, "payment": payment}
         return {"state": "resolve", "mapping": mapping, "payment": payment}
 
+    _validate_prepay_order(mapping)
     amount_cents = money_to_cents(amount)
     if amount_cents <= 0:
         raise ValidationError({"amount": "微信支付金额必须大于零。"})
@@ -3264,6 +3289,29 @@ def _paid_prepay_response(request, mapping, payment, settlement_channel):
     )
 
 
+def _client_prepay_response(request, payment, params):
+    # The provider call runs outside the DB transaction. Keep its result for
+    # reconciliation even if a policy change prevents handing out pay parameters.
+    with transaction.atomic():
+        mapping = _lock_prepay_mapping(payment.mapping_id)
+        if mapping.payment_status == SaleMiniOrderMapping.PaymentStatus.PAID:
+            return _paid_prepay_response(
+                request, mapping, _latest_payment(mapping), payment.channel
+            )
+        if mapping.payment_status != SaleMiniOrderMapping.PaymentStatus.UNPAID:
+            raise ValidationError({"payment": "当前订单状态不能发起支付。"})
+        _validate_prepay_order(mapping)
+    return Response(
+        {
+            "paid": False,
+            "settlement_channel": SaleMiniPayment.Channel.WECHAT_JSAPI,
+            "payment": _payment_payload(payment),
+            "pay_params": params,
+            "order": _order_payload(request, mapping),
+        }
+    )
+
+
 class SaleMiniWechatPrepayApi(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -3321,15 +3369,7 @@ class SaleMiniWechatPrepayApi(APIView):
                 payment.prepay_response,
                 params,
             )
-            return Response(
-                {
-                    "paid": False,
-                    "settlement_channel": SaleMiniPayment.Channel.WECHAT_JSAPI,
-                    "payment": _payment_payload(payment),
-                    "pay_params": params,
-                    "order": _order_payload(request, mapping),
-                }
-            )
+            return _client_prepay_response(request, payment, params)
         if prepared["state"] == "resolve":
             try:
                 query_result = query_and_apply_payment(payment, by_user=request.user)
@@ -3420,15 +3460,7 @@ class SaleMiniWechatPrepayApi(APIView):
             raw_response,
             params,
         )
-        return Response(
-            {
-                "paid": False,
-                "settlement_channel": SaleMiniPayment.Channel.WECHAT_JSAPI,
-                "payment": _payment_payload(payment),
-                "pay_params": params,
-                "order": _order_payload(request, mapping),
-            }
-        )
+        return _client_prepay_response(request, payment, params)
 
 
 class SaleMiniWechatPaymentQueryApi(APIView):

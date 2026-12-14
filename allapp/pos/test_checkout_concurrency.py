@@ -232,6 +232,44 @@ class PosCheckoutConcurrencyTests(TransactionTestCase):
         )
 
     @skipUnlessDBFeature("has_select_for_update")
+    def test_concurrent_serial_checkouts_never_split_or_duplicate_one_unit(self):
+        product = self.products[0]
+        product.serial_control = True
+        product.save()
+        stock = InventoryDetail.objects.get(product=product)
+        stock.onhand_qty = 1
+        stock.serial_no = "ONE-SERIAL"
+        stock.save()
+
+        def race(qty, amount):
+            return self._run_checkouts(
+                [
+                    {
+                        "src_bill_no": f"SERIAL-{index}-{amount}",
+                        "payment": {"method": "CASH", "amount_received": amount},
+                        "items": [{"product_id": product.pk, "qty": qty, "price": "9.0000"}],
+                    }
+                    for index in range(2)
+                ]
+            )
+
+        results, errors = race("0.500", "4.50")
+        self.assertEqual(results, [None, None])
+        for error in errors:
+            self.assertIsInstance(error, ValidationError)
+            self.assertIn("序列号", str(error))
+        stock.refresh_from_db()
+        self.assertEqual(stock.available_qty, 1)
+        ledger = InventoryTransaction.objects.filter(product=product)
+        self.assertFalse(ledger.exists())
+
+        results, errors = race("1.000", "9.00")
+        self.assertEqual(sum(result is not None for result in results), 1)
+        self.assertEqual(sum(isinstance(error, ValidationError) for error in errors), 1)
+        stock.refresh_from_db()
+        self.assertEqual((stock.onhand_qty, stock.available_qty, stock.allocated_qty), (0, 0, 0))
+        self.assertEqual(ledger.values_list("serial_no", "qty_delta").get(), ("ONE-SERIAL", -1))
+
     def test_same_sku_concurrent_checkout_cannot_oversell(self):
         product = self.products[0]
         storage = InventoryDetail.objects.get(product=product)

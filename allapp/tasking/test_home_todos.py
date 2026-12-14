@@ -36,8 +36,8 @@ class HomeTodosTests(PhysicalReviewFixture, TestCase):
         values.update(kwargs)
         return WmsTask.objects.create(**values)
 
-    def todos(self):
-        result = self.client.get("/api/pda/home-todos/")
+    def todos(self, **params):
+        result = self.client.get("/api/pda/home-todos/", params)
         self.assertEqual(result.status_code, 200, result.data)
         self.assertEqual(result["Cache-Control"], "no-store")
         return {item["key"]: item["count"] for item in result.data["items"]}
@@ -135,6 +135,40 @@ class HomeTodosTests(PhysicalReviewFixture, TestCase):
             self.assertEqual(result.status_code, 200, result.data)
             self.assertEqual({row["id"] for row in result.data}, expected)
             self.assertEqual(self.todos()["count"], len(result.data))
+
+    def test_count_review_matches_scoped_queue_and_tracks_decisions(self):
+        to_approve = self.task("COUNT", "COMPLETED")
+        to_reject = self.task("COUNT", "COMPLETED")
+        self.task("COUNT")
+        self.task("PICK", "COMPLETED")
+        self.task("COUNT", "COMPLETED", review_status="NEED_RECOUNT", posting_status="NEED_RECOUNT")
+        self.task(
+            "COUNT",
+            "COMPLETED",
+            warehouse=Warehouse.objects.create(code="OTHERCOUNT", name="Other"),
+        )
+
+        queue = self.client.get("/api/pda/count-tasks/", {"stage": "review"})
+        self.assertEqual(queue.status_code, 200, queue.data)
+        self.assertEqual({task["id"] for task in queue.data}, {to_approve.pk, to_reject.pk})
+        counts = self.todos(include_count_review=1)
+        self.assertEqual(counts["count_review"], len(queue.data))
+        self.assertEqual(counts["count"], 1)
+
+        for task, action, remaining in ((to_approve, "approve", 1), (to_reject, "reject", 0)):
+            result = self.client.post(
+                f"/api/pda/count-tasks/{task.pk}/{action}/", {"note": "已核对盘点差异"}
+            )
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(self.todos(include_count_review=1)["count_review"], remaining)
+
+    def test_count_review_requires_client_opt_in_and_management_permission(self):
+        self.task("COUNT", "COMPLETED")
+        self.assertNotIn("count_review", self.todos())
+        self.client.force_authenticate(self.operator_user)
+        counts = self.todos(include_count_review=1)
+        self.assertNotIn("count_review", counts)
+        self.assertEqual(counts["count"], 0)
 
     def test_physical_review_includes_retry_and_excludes_self_and_posted(self):
         self.task(status="COMPLETED", review_status="PENDING", posting_status="NOT_READY")

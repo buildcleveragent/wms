@@ -176,18 +176,19 @@ test('zero-priced goods can be returned without a refund row', async ({ page }) 
 })
 
 test('picking response loss locks edits and replays the same scan after reload', async ({ page }, info) => {
-  const sent = []; let done = 0
+  const sent = []; let done = '0.000'
   await installLoggedInMocks(page, {
     '/api/pda/pick-tasks/5/': route => route.fulfill({ json: { id: 5, task_no: 'PICK-MOBILE-5', status: 'RELEASED', owner_name: '测试货主', warehouse_name: '测试仓库' } }),
     '/api/pda/pick-tasks/5/lines/': route => route.fulfill({ json: [{ id: 51, product_name: '拣货测试', qty_plan: '2', qty_done: String(done) }] }),
     '/api/pda/pick-tasks/5/scan/': async route => {
       sent.push(route.request().postDataJSON())
-      if (sent.length === 1) { done = 1; return route.abort('connectionreset') }
-      await route.fulfill({ json: { line_id: 51, qty_done: '1.000', idempotent: true, line: { id: 51, qty_done: '1.000' } } })
+      if (sent.length === 1) { done = sent[0].qty; return route.abort('connectionreset') }
+      await route.fulfill({ json: { line_id: 51, qty_done: done, idempotent: true, line: { id: 51, qty_done: done } } })
     },
   })
   await page.goto('/#/pages/picking/task_detail?task_id=5')
   await page.locator('.scan-bar .flex-input input').fill('PICK-ALIAS')
+  await page.locator('.scan-bar .qty-input input').fill('0.5005')
   await page.getByText('录入', { exact: true }).click()
   await expect(page.locator('.pending-scan')).toBeVisible()
   await expect(page.locator('.line-qty-input input')).toBeDisabled()
@@ -195,7 +196,8 @@ test('picking response loss locks edits and replays the same scan after reload',
   await page.getByText('继续确认结果', { exact: true }).click()
   await expect(page.locator('.pending-scan')).toHaveCount(0)
   expect(sent).toHaveLength(2); expect(sent[1]).toEqual(sent[0])
-  await expect(page.locator('.line-qty-input input')).toHaveValue('1')
+  expect(sent[0].qty).toBe('0.5005')
+  await expect(page.locator('.line-qty-input input')).toHaveValue('0.5005')
   await expectMobileHealthy(page)
   await page.screenshot({ path: info.outputPath('picking-recovered.png') })
 })
@@ -211,7 +213,7 @@ test('360px short screen keeps payment and enlarged touch controls reachable', a
   await expectMobileHealthy(page)
   await page.getByText('现金', { exact: true }).click()
   await page.locator('.cash-row input').fill('10')
-  await page.getByText('取消', { exact: true }).click()
+  await page.locator('.sheet-actions').getByText('取消', { exact: true }).click()
   await expect(page.getByText('确认收款', { exact: true })).toHaveCount(0)
   await expect(page.locator('.cart-card')).toHaveCount(1)
   await page.screenshot({ path: info.outputPath('short-screen.png') })
@@ -254,8 +256,18 @@ test('invalid manual quantities and unit changes cannot exceed combined stock', 
   await expect(page.locator('.scan-feedback')).toContainText('合计超过')
   await quantity().fill('0'); await quantity().blur()
   await expect(quantity()).toHaveValue('0')
-  await quantity().fill('0.125'); await quantity().blur()
+  // A fast edit can blur before uni-app delivers the trailing input event.
+  await quantity().evaluate(input => {
+    input.focus()
+    for (const value of ['0.1', '0.125']) {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    }
+    input.blur()
+  })
+  await expect(quantity()).toHaveValue('0.125')
   await expect(page.locator('.cart-code').last()).toContainText('本行 0.125 盒')
+  await expect(page.locator('.scan-feedback.error')).toHaveCount(0)
   await page.locator('.unit-value').click()
   const pickerColumn = page.locator('uni-picker-view-column')
   // Wait for the opening animation before calculating real touch coordinates.

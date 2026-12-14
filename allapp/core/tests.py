@@ -17,12 +17,14 @@ from allapp.billing.enums import AccrualStatus, CalcMethod, ChargeType
 from allapp.billing.models import (
     Bill,
     BillingAccrual,
+    BillingEvent,
     BillingPeriod,
     BillingRule,
     BillLine,
 )
 from allapp.core.admin import SystemSettingAdminForm
 from allapp.core.choices import InvTxType
+from allapp.core.data_accuracy import reconcile_billing_accuracy, reconcile_data_accuracy
 from allapp.core.models import (
     SECRET_VALUE_PREFIX,
     DocSequence,
@@ -595,6 +597,93 @@ class DataAccuracyCommandTests(TestCase):
         check_names = [check["name"] for check in payload["billing"]["checks"] if not check["ok"]]
         self.assertIn("bill_header_totals", check_names)
 
+    def test_reconciliation_rejects_invalid_period_scope_before_returning_a_clean_report(self):
+        other = Warehouse.objects.create(code="ACC-B", name="Other reconciliation warehouse")
+        owner = Owner.objects.create(code="ACC-B", name="Other reconciliation owner")
+        period = self.period.pk
+        unknown = BillingPeriod.objects.order_by("-pk").first().pk + 1
+        for args in [
+            ["--period", unknown],
+            ["--period", 0],
+            ["--period", period, "--owner", owner.pk],
+            ["--period", period, "--warehouse", other.pk],
+            ["--period", period, "--warehouse", 0],
+            ["--period", period, "--date", "2026-05-01"],
+        ]:
+            for flags in [[], ["--billing-only", "--fail-on-issues"]]:
+                with self.subTest(args=args, flags=flags):
+                    out = StringIO()
+                    with self.assertRaises(CommandError):
+                        call_command(
+                            "reconcile_data_accuracy", *map(str, args), *flags, "--json", stdout=out
+                        )
+                    self.assertEqual(out.getvalue(), "")
+        for check in (reconcile_data_accuracy, reconcile_billing_accuracy):
+            with self.assertRaises(ValueError):
+                check(period_id=period, warehouse_id=other.pk)
+            with self.assertRaises(ValueError):
+                check(period_id=unknown)
+
+    def test_valid_period_reports_attached_records_with_corrupt_warehouse(self):
+        bill = self.create_consistent_billing()
+        other = Warehouse.objects.create(code="BAD-LINK", name="Historical mismatch")
+        BillingAccrual.objects.filter(period=self.period).update(warehouse=other)
+        Bill.objects.filter(pk=bill.pk).update(warehouse=other)
+
+        report = reconcile_billing_accuracy(
+            period_id=self.period.pk,
+            warehouse_id=self.period.warehouse_id,
+            owner_id=self.period.owner_id,
+        )
+        self.assertFalse(report["ok"])
+        checks = {check["name"]: check for check in report["checks"]}
+        for name in ("billing_accrual_consistency", "bill_header_totals"):
+            self.assertIn("period_scope_mismatch", checks[name]["samples"][0]["problems"])
+
+    def test_period_alone_scopes_inventory_and_billing_without_hiding_in_scope_issues(self):
+        self.create_consistent_billing()
+        other = Warehouse.objects.create(code="ACC-B", name="Other reconciliation warehouse")
+        for ref, warehouse, day in [
+            ("other-warehouse", other, self.period.start_date),
+            ("other-day", self.warehouse, self.period.start_date - datetime.timedelta(days=1)),
+        ]:
+            BillingEvent.objects.create(
+                owner=self.owner,
+                warehouse=warehouse,
+                charge_type=ChargeType.RECEIVE,
+                service_date=day,
+                quantity=1,
+                event_fp=ref,
+            )
+        report = reconcile_data_accuracy(period_id=self.period.pk)
+        self.assertEqual(report["scope"]["warehouse_id"], self.warehouse.pk)
+        self.assertEqual(report["scope"]["owner_id"], self.owner.pk)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(reconcile_billing_accuracy(owner_id=self.owner.pk)["issue_count"], 2)
+        BillingEvent.objects.create(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            charge_type=ChargeType.RECEIVE,
+            service_date=self.period.end_date,
+            quantity=1,
+            event_fp="in-scope",
+        )
+        self.assertEqual(reconcile_billing_accuracy(period_id=self.period.pk)["issue_count"], 1)
+        self.assertTrue(
+            reconcile_billing_accuracy(
+                period_id=self.period.pk, service_date=self.period.start_date
+            )["ok"]
+        )
+        with self.assertRaises(CommandError):
+            call_command(
+                "reconcile_data_accuracy",
+                "--period",
+                str(self.period.pk),
+                "--billing-only",
+                "--fail-on-issues",
+                stdout=StringIO(),
+            )
+
     def test_reconcile_data_accuracy_command_detects_inventory_transaction_replay_mismatch(
         self,
     ):
@@ -644,7 +733,83 @@ class DataAccuracyCommandTests(TestCase):
             "4.0000",
         )
 
+    def test_owner_can_preview_lot_requirement_for_all_products_without_changing_policy(self):
+        self.create_consistent_inventory()
+        self.assertFalse(self.product.batch_control)
+        with tempfile.TemporaryDirectory() as tempdir:
+            target = Path(tempdir) / "tracking.csv"
+            for preview in (False, True):
+                flags = ["--preview-batch-requirement"] if preview else []
+                call_command(
+                    "export_inventory_tracking_repair_template",
+                    str(target),
+                    "--owner",
+                    str(self.owner.pk),
+                    *flags,
+                    stdout=StringIO(),
+                )
+                report = target.read_text(encoding="utf-8-sig")
+                self.assertEqual(report.count("optional_batch_no_missing"), 2 if preview else 0)
+        self.owner.refresh_from_db()
+        self.assertFalse(self.owner.require_batch_traceability)
+        self.assertEqual(InventoryDetail.objects.get(product=self.product).batch_no, "")
+
+    def test_legacy_default_flags_without_a_shelf_life_do_not_block_stock_or_reconciliation(self):
+        from allapp.inventory.sale_eligibility import sale_layers
+        from allapp.inventory.tracking_cleanup import collect_inventory_tracking_gap_rows
+
+        self.create_consistent_inventory()
+        # Older product APIs stored these defaults even when no policy was submitted.
+        Product.objects.filter(pk=self.product.pk).update(
+            batch_control=True,
+            expiry_control=True,
+            expiry_basis="MFG",
+            shelf_life_days=None,
+            inbound_valid_days=None,
+            expiry_warning_days=None,
+        )
+        args = ["--owner", str(self.owner.pk), "--inventory-only", "--json"]
+        for days, expected in [(None, True), (90, False)]:
+            Product.objects.filter(pk=self.product.pk).update(shelf_life_days=days)
+            out = StringIO()
+            call_command("reconcile_data_accuracy", *args, stdout=out)
+            self.assertEqual(json.loads(out.getvalue())["ok"], expected)
+            self.assertEqual(sale_layers().filter(product=self.product).exists(), expected)
+            gaps = collect_inventory_tracking_gap_rows(owner_id=self.owner.pk)
+            self.assertEqual(len(gaps), 0 if expected else 2)
+
+    def test_optional_batch_is_only_a_limited_warning_and_strict_owner_blocks_missing_lots(self):
+        self.create_consistent_inventory()
+        self.product.batch_control = True
+        self.product.save()
+        args = ["--owner", str(self.owner.pk), "--inventory-only", "--limit", "1"]
+        out = StringIO()
+        call_command("reconcile_data_accuracy", *args, "--json", "--fail-on-issues", stdout=out)
+        result = json.loads(out.getvalue())
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["issue_count"], 0)
+        (warning,) = result["inventory"]["warnings"]
+        self.assertEqual(warning["name"], "optional_batch_no_missing")
+        self.assertEqual((warning["count"], len(warning["samples"])), (2, 1))
+        out = StringIO()
+        call_command("reconcile_data_accuracy", *args, stdout=out)
+        self.assertIn("[WARN] optional_batch_no_missing count=2", out.getvalue())
+        self.assertIn("Overall: PASS", out.getvalue())
+        self.product.batch_control = False
+        self.product.save()
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        out = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("reconcile_data_accuracy", *args, "--json", "--fail-on-issues", stdout=out)
+        result = json.loads(out.getvalue())
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["issue_count"], 2)
+        self.assertEqual(result["inventory"]["warnings"], [])
+
     def test_reconcile_data_accuracy_command_detects_batch_serial_expiry_issues(self):
+        self.owner.require_batch_traceability = True
+        self.owner.save()
         batch_product = Product.objects.create(
             owner=self.owner,
             code="ACC-BATCH",
@@ -789,6 +954,28 @@ class DataAccuracyCommandTests(TestCase):
         )
         self.assertIn("missing_serial_no", serial_problem_text)
         self.assertIn("tx_abs_qty_not_one", serial_problem_text)
+
+    def test_inventory_serial_report_does_not_substitute_a_stale_key_for_missing_serial(self):
+        self.product.serial_control = True
+        self.product.save()
+        detail = InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            serial_no="SN1",
+            onhand_qty=1,
+        )
+        for raw, problem in [("", "missing_serial_no"), ("SN2", "serial_key_mismatch")]:
+            with self.subTest(raw=raw):
+                InventoryDetail.objects.filter(pk=detail.pk).update(serial_no=raw)
+                report = reconcile_data_accuracy(period_id=self.period.pk, include_billing=False)
+                checks = {item["name"]: item for item in report["inventory"]["checks"]}
+                serial = checks["inventory_serial_tracking_integrity"]
+                self.assertFalse(serial["ok"])
+                self.assertEqual(serial["samples"][0]["problems"], problem)
+                self.assertEqual(serial["samples"][0]["serial_no"], raw)
+                self.assertEqual(serial["samples"][0]["serial_no_norm"], "SN1")
 
     def test_reconcile_data_accuracy_cleanup_command_applies_safe_fixes(self):
         self.create_consistent_inventory()

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -16,7 +17,7 @@ from allapp.inventory.models import InventoryDetail, PostingJournal
 from allapp.locations.models import Warehouse
 from allapp.products.models import Brand, Product
 from allapp.tasking import test_counting_closure as fixtures
-from allapp.tasking.counting import create_count_task, release_count_task
+from allapp.tasking.counting import claim_count_task, create_count_task, release_count_task
 from allapp.tasking.models import CountLineExtra, CountScopeLock, WmsTask, WmsTaskLine
 
 
@@ -62,6 +63,127 @@ class CountManagementAPITests(TestCase):
         self.assertNotContains(self.client.get(reverse("admin:tasking_wmstask_changelist")), url)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.client.post(url, {}).status_code, 403)
+
+    def _count_line_page(self, *, blind):
+        task = release_count_task(self.create(blind=blind).data["id"], by_user=self.manager)
+        line = task.lines.get()
+        self.client.force_login(self.manager)
+        url = reverse("admin:tasking_wmstaskline_change", args=[line.pk])
+        listing = self.client.get(reverse("admin:tasking_wmstaskline_changelist"))
+        self.assertContains(listing, url)
+        page = self.client.get(url)
+        self.assertContains(page, "field-qty_counted")
+        self.assertEqual(len(page.context["inline_admin_formsets"]), 1)
+        self.assertEqual(page.context["inline_admin_formsets"][0].formset.instance.pk, line.pk)
+        for response in (listing, page):
+            if blind:
+                self.assertNotContains(response, "plan=")
+                self.assertNotContains(response, str(line.qty_plan))
+            else:
+                self.assertContains(response, str(line.qty_plan))
+        return page
+
+    def test_open_count_admin_line_displays_book_and_difference(self):
+        page = self._count_line_page(blind=False)
+        for field in ("qty_plan", "qty_book", "qty_diff"):
+            self.assertContains(page, f"field-{field}")
+
+    def test_blind_count_admin_line_omits_plan_book_and_difference(self):
+        page = self._count_line_page(blind=True)
+        for field in ("qty_plan", "qty_book", "qty_diff"):
+            self.assertNotContains(page, f"field-{field}")
+
+    def _count_line_submission(self, page, quantity):
+        formset = page.context["inline_admin_formsets"][0].formset
+        extra_form = formset.forms[0]
+        data = {
+            field.html_name: field.value()
+            for field in [*formset.management_form, *extra_form.hidden_fields()]
+        }
+        data[extra_form["qty_counted"].html_name] = quantity
+        return data
+
+    @override_settings(COUNT_MAX_TIMES=1)
+    def test_count_line_admin_records_physical_quantity_before_approval(self):
+        page = self._count_line_page(blind=True)
+        line = page.context["original"]
+        data = self._count_line_submission(page, "4")
+        response = self.client.post(page.wsgi_request.path, data)
+        self.assertRedirects(response, reverse("admin:tasking_wmstaskline_changelist"))
+        pending = self.client.get(page.wsgi_request.path)
+        self.assertNotContains(pending, 'name="_save"')
+        self.assertNotContains(pending, 'name="countlineextra-0-qty_counted"')
+        delete_url = reverse("admin:tasking_wmstaskline_delete", args=[line.pk])
+        self.assertNotContains(pending, delete_url)
+        self.assertEqual(self.client.get(delete_url).status_code, 403)
+        self.assertEqual(self.client.post(delete_url, {"post": "yes"}).status_code, 403)
+        stale = self._count_line_submission(page, "2")
+        self.assertEqual(self.client.post(page.wsgi_request.path, stale).status_code, 403)
+        line.refresh_from_db()
+        self.assertEqual(line.qty_done, 4)
+        self.assertEqual(line.countlineextra.qty_counted, 4)
+        self.assertEqual(line.countlineextra.qty_diff, -1)
+        self.assertEqual(line.task.review_status, WmsTask.ReviewStatus.PENDING)
+        self.assertEqual(line.task.scan_logs.get().source, "WEB")
+        self.detail.refresh_from_db()
+        self.assertEqual(self.detail.onhand_qty, 5)
+
+    @override_settings(COUNT_MAX_TIMES=1)
+    def test_count_line_is_read_only_before_operator_claims_the_task(self):
+        page = self._count_line_page(blind=False)
+        line = page.context["original"]
+        worker = get_user_model().objects.create_user(username="count-staff", is_staff=True)
+        worker.user_permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="tasking",
+                codename__in=(
+                    "claim_task_as_wh_operator",
+                    "change_wmstaskline",
+                    "change_countlineextra",
+                ),
+            )
+        )
+        UserRoleScope.objects.create(
+            user=worker, role=UserRoleScope.Role.WAREHOUSE_OPERATOR, warehouse=self.warehouse
+        )
+        self.client.force_login(worker)
+        self.assertNotContains(self.client.get(page.wsgi_request.path), 'name="_save"')
+        data = self._count_line_submission(page, "4")
+        self.assertEqual(self.client.post(page.wsgi_request.path, data).status_code, 403)
+        line.refresh_from_db()
+        self.assertEqual(line.countlineextra.count_status, "NOT_COUNTED")
+        self.assertFalse(line.task.scan_logs.exists())
+
+        claim_count_task(line.task_id, by_user=worker)
+        editable = self.client.get(page.wsgi_request.path)
+        self.assertContains(editable, 'name="_save"')
+        data = self._count_line_submission(editable, "0")
+        self.assertEqual(self.client.post(page.wsgi_request.path, data).status_code, 302)
+        line.refresh_from_db()
+        self.assertEqual(line.countlineextra.count_status, "COUNTED")
+        self.assertEqual(line.countlineextra.qty_diff, -5)
+        self.assertEqual(line.task.review_status, WmsTask.ReviewStatus.PENDING)
+        self.assertEqual(line.task.scan_logs.get().by_user, worker)
+
+    def test_admin_count_submission_failure_rolls_back_line_and_scan(self):
+        page = self._count_line_page(blind=True)
+        line = page.context["original"]
+        data = self._count_line_submission(page, "4")
+        data["remark"] = "模拟提交失败"
+        # 模拟发布后库存层发生变化，触发提交时的真实快照校验。
+        InventoryDetail.objects.filter(pk=self.detail.pk).update(onhand_qty=6, available_qty=6)
+        response = self.client.post(page.wsgi_request.path, data, follow=True)
+        self.assertContains(response, "原库存层或账面库存已变化")
+        self.assertNotContains(response, 'class="success"')
+        line.refresh_from_db()
+        self.assertEqual(line.task.status, WmsTask.Status.RELEASED)
+        self.assertEqual(line.qty_done, 0)
+        self.assertNotEqual(line.remark, data["remark"])
+        self.assertEqual(line.countlineextra.qty_counted, 0)
+        self.assertEqual(line.countlineextra.count_status, "NOT_COUNTED")
+        self.assertFalse(line.task.scan_logs.exists())
+        self.detail.refresh_from_db()
+        self.assertEqual(self.detail.onhand_qty, 6)
 
     def test_posting_stage_includes_failures_but_not_posted_or_unapproved(self):
         ids = []
@@ -261,12 +383,8 @@ class CountManagementConcurrencyTests(TransactionTestCase):
                 barrier.wait(timeout=10)
                 release_count_task(task.pk, by_user=user)
                 return "released"
-            except Exception as exc:
-                from django.core.exceptions import ValidationError
-
-                if isinstance(exc, ValidationError):
-                    return "conflict"
-                raise
+            except ValidationError:
+                return "conflict"
             finally:
                 close_old_connections()
 

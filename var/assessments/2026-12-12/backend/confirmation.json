@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "run_id": "bf86d6643a3d4f2eaf91f86dfd186799",
+  "status": "FAIL",
+  "exit_code": 1,
+  "collected": 8,
+  "password_hasher": "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/confirmation.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 3,
+    "FAIL": 5
+  },
+  "subtest_counts": {},
+  "tests": {
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_active_contract[33]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_active_contract[23]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_active_contract[32]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_active_contract[30]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_active_contract[232]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_putaway_count_boundary[True]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_putaway_count_boundary[False]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/confirmation_cases.py::test_pos_half_unit": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

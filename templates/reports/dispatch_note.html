@@ -11,7 +11,7 @@
     .sheet { width: 190mm; margin: 0 auto; padding: 10mm 12mm; border: 1px solid #ddd; }
     h1 { font-size: 20px; text-align:center; margin:0 0 6px; letter-spacing: 2px; }
     .row { display:flex; flex-wrap: wrap; margin: 2px 0; }
-    .col { padding-right: 12px; white-space: nowrap; }
+    .col { padding-right: 12px; max-width: 100%; overflow-wrap: anywhere; }
     .bold { font-weight: 700; }
     .muted { color:#666; }
     .right { text-align: right; }
@@ -25,16 +25,37 @@
 
     .sign { display:grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; }
     .sign div { border:1px solid #333; padding: 8px; height: 34px; }
+    .signoff { border: 0; padding: 0; text-align: left; }
+    .page-identity { display: none; }
 
     .print-actions { margin: 6px 0 12px; text-align:right; }
     .print-actions button { padding:6px 10px; }
     .preview-warning { border:2px solid #b42318; color:#b42318; font-weight:700; padding:6px; text-align:center; margin-bottom:8px; }
 
+    @page {
+      size: A4;
+      margin: 12mm 12mm 15mm;
+      @bottom-center {
+        content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+        font: 11px "Microsoft YaHei", Arial, sans-serif;
+      }
+    }
     @media print {
+      body { margin: 0 1px; }
+      .page-identity {
+        display: table-row;
+      }
+      .page-identity th {
+        text-align: left; background: none; border: none; padding: 0 0 2mm;
+        font-size: 11px; line-height: 1.3; font-weight: normal;
+      }
+      .page-identity section { display: flex; }
+      .page-identity div { width: 60%; padding-right: 2mm; overflow-wrap: anywhere; }
+      .page-identity div + div { width: 40%; padding-right: 0; text-align: right; }
       table { table-layout: fixed; }
       th, td { padding: 5px 4px; overflow-wrap: anywhere; }
-      thead { display: table-header-group; }
-      tr { break-inside: avoid; }
+      thead { display: table-header-group; break-inside: avoid; }
+      tr, .last-lines { break-inside: avoid; }
       .sheet { width: auto; margin: 0; border: none; padding: 0; }
       .print-actions { display: none; }
     }
@@ -67,20 +88,37 @@
   </div>
 
   <table class="mt8">
+    <colgroup>
+      <col style="width:15%"><col style="width:25%"><col style="width:14%">
+      <col style="width:10%"><col style="width:6%"><col style="width:10%">
+      <col style="width:10%"><col style="width:10%">
+    </colgroup>
     <thead>
+      <tr class="page-identity">
+        <th colspan="8">
+          <section>
+            <div>{% if note.is_preview %}<strong>预览件 · </strong>{% endif %}单号：{{ note.header.note_no }}</div>
+            <div>客户：{{ note.header.customer_name|default:"未填写" }}</div>
+          </section>
+        </th>
+      </tr>
       <tr>
-        <th style="width:15%">仓库SKU编码</th>
-        <th style="width:25%">商品名称</th>
-        <th style="width:14%">规格</th>
-        <th style="width:10%">数量</th>
-        <th style="width:6%">单位</th>
-        <th style="width:10%">单价</th>
-        <th style="width:10%">金额</th>
-        <th style="width:10%">件数量</th>
+        <th>仓库SKU编码</th>
+        <th>商品名称</th>
+        <th>规格</th>
+        <th>数量</th>
+        <th>单位</th>
+        <th>单价</th>
+        <th>金额</th>
+        <th>件数量</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody{% if note.items|length < 2 %} class="last-lines"{% endif %}>
       {% for it in note.items %}
+      {% if forloop.last and not forloop.first %}
+    </tbody>
+    <tbody class="last-lines">
+      {% endif %}
       <tr>
         <td>{{ it.sku_code }}</td>
         <td class="tl">{{ it.sku_name }}{% if it.is_priced == False %}（未计价）{% endif %}</td>
@@ -92,21 +130,23 @@
         <td>{% if it.piece_qty %}{{ it.piece_qty|floatformat:4 }}{% endif %}</td>
       </tr>
       {% endfor %}
+      <tr>
+        <td colspan="8" class="signoff">
+          <div class="sum">
+            <div class="bold">{% if note.amount_status == "UNPRICED" %}未计价{% elif note.unpriced_line_count %}已计价小计 ¥{{ note.total_amount|floatformat:2 }}，另有 {{ note.unpriced_line_count }} 行未计价{% else %}金额：{{ note.total_amount|floatformat:2 }} （￥ {{ note.total_amount_upper }}）{% endif %}</div>
+            <div class="muted">共 {{ note.items|length }} 行</div>
+          </div>
+          <div class="sign">
+            <div>拣货员：</div>
+            <div>复核员：</div>
+            <div>配送员：</div>
+            <div>装车检核：</div>
+            <div>客户签名：</div>
+          </div>
+        </td>
+      </tr>
     </tbody>
   </table>
-
-  <div class="sum">
-    <div class="bold">{% if note.amount_status == "UNPRICED" %}未计价{% elif note.unpriced_line_count %}已计价小计 ¥{{ note.total_amount|floatformat:2 }}，另有 {{ note.unpriced_line_count }} 行未计价{% else %}金额：{{ note.total_amount|floatformat:2 }} （￥ {{ note.total_amount_upper }}）{% endif %}</div>
-    <div class="muted">共 {{ note.items|length }} 行</div>
-  </div>
-
-  <div class="sign">
-    <div>拣货员：</div>
-    <div>复核员：</div>
-    <div>配送员：</div>
-    <div>装车检核：</div>
-    <div>客户签名：</div>
-  </div>
 </div>
 </body>
 </html>

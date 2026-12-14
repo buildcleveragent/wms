@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, Optional, Union
 
 from django.apps import apps
@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import F, OneToOneRel, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.module_loading import import_string
 from rest_framework.exceptions import ValidationError
@@ -34,8 +35,23 @@ from allapp.tasking.models import (
     WmsTask,
     WmsTaskLine,
 )
+from allapp.tasking.pick_inventory import pick_quantity_text
 
 logger = logging.getLogger(__name__)
+
+
+def _outbound_quantity(value) -> Decimal:
+    """Reject any loss of inventory precision, including after package conversion."""
+    try:
+        quantity = Decimal(str(value))
+        if not quantity.is_finite() or not 0 <= quantity <= Decimal("99999999999999.9999"):
+            raise ValueError
+        exact = quantity.quantize(Decimal("0.0001"))
+        if exact != quantity:
+            raise ValueError
+        return exact
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValidationError("出库数量须在 0 到 99999999999999.9999 之间，最多四位小数。") from exc
 
 
 @transaction.atomic
@@ -47,8 +63,6 @@ def adjust_pick_line_qty(
     client_seq: str | None = None,
 ) -> dict:
     """Append a signed pick adjustment with the allocated stock's real dimensions."""
-    from decimal import InvalidOperation
-
     from django.core.exceptions import ValidationError as DjangoValidationError
 
     from allapp.outbound.services import validate_pick_task_sale_mini_payment
@@ -65,12 +79,9 @@ def adjust_pick_line_qty(
     task = WmsTask.objects.select_for_update().get(pk=task_scope.pk)
     validate_pick_task_sale_mini_payment(task)
     line = WmsTaskLine.objects.select_for_update().get(id=line_id, task_id=task.id)
-    try:
-        target = _q3(final_qty)
-        if not target.is_finite() or target < 0 or target > line.qty_plan:
-            raise ValidationError("拣货数量必须在零与计划数量之间。")
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ValidationError("拣货数量必须为有效数字。") from exc
+    target = _outbound_quantity(final_qty)
+    if target > line.qty_plan:
+        raise ValidationError("拣货数量必须在零与计划数量之间。")
 
     # A retry is identified by the request, not by a delta that changes after success.
     fp = None
@@ -91,13 +102,13 @@ def adjust_pick_line_qty(
         or line.status == WmsTaskLine.Status.CANCELLED
     ):
         raise ValidationError("任务当前状态不允许调整拣货数。")
-    diff = target - _q3(line.qty_done or 0)
+    diff = target - line.qty_done
     if not diff:
         return {"idempotent": True, "line_id": line.pk, "qty_done": line.qty_done}
     try:
         source = manual_pick_sources(task, [line])[line.pk]
         if selling_task(task):
-            require_sellable_pick_source(task, source)
+            require_sellable_pick_source(task, line, source)
         if source.serial_no and target not in (0, 1):
             raise ValidationError("序列号商品的拣货数量必须为 0 或 1。")
         if not fp:
@@ -276,7 +287,7 @@ def _compute_fp(
         [
             str(task_id),
             barcode or "",
-            f"{_q3(inc_qty):.3f}",
+            pick_quantity_text(inc_qty),
             str(loc_for_fp or ""),
             str(user_id or ""),
             str(client_seq or ""),
@@ -334,7 +345,7 @@ def _replay_pick_scan(task, barcode, qty, location_id, user_id, client_seq):
         TaskScanLog.objects.filter(
             task_id=task.id,
             barcode=barcode,
-            qty_aux=_q3(qty),
+            qty_aux=qty,
             by_user_id=user_id,
             task_line__isnull=False,
         )
@@ -348,7 +359,7 @@ def _replay_pick_scan(task, barcode, qty, location_id, user_id, client_seq):
         scans = scans.filter(location_id=location_id)
     for scan in scans:
         if scan.fp != _compute_fp(
-            task.id, barcode, _q3(scan.qty_base_delta), scan.location_id, user_id, client_seq
+            task.id, barcode, scan.qty_base_delta, scan.location_id, user_id, client_seq
         ):
             continue
         return {
@@ -389,12 +400,24 @@ def scan_task(
     location_id: Optional[int] = None,
     by_user=None,
     client_seq: Optional[str] = None,
+    *,
+    work_fp: str | None = None,
 ) -> Dict[str, Any]:
     user_id = getattr(by_user, "id", None)
 
     # 1) 锁任务并校验状态
     _reject_arrival_legacy_write(task_id)
     task_scope = WmsTask.objects.get(id=task_id)
+    # The same allocation is carried from PICK through PACK and DISPATCH.
+    outbound = task_scope.task_type in (
+        WmsTask.TaskType.PICK,
+        WmsTask.TaskType.PACK,
+        WmsTask.TaskType.DISPATCH,
+    )
+    if outbound:
+        qty = _outbound_quantity(qty)
+        if not qty:
+            raise ValidationError("扫码数量必须大于零。")
     if task_scope.task_type == WmsTask.TaskType.PICK:
         from allapp.outbound.services import validate_pick_task_sale_mini_payment
 
@@ -473,8 +496,11 @@ def scan_task(
     else:
         label_key = raw_label_key
 
-    qty = _q3(qty)
-    inc_qty = _q3(qty * pack_qty)
+    if outbound:
+        inc_qty = _outbound_quantity(qty * pack_qty)
+    else:
+        qty = _q3(qty)
+        inc_qty = _q3(qty * pack_qty)
     resolved_payload = _resolved_scan_payload(
         product_id=product_id,
         product_package_id=product_package_id,
@@ -550,7 +576,7 @@ def scan_task(
     )
     if transfer_line_ids is not None:
         line_qs = line_qs.filter(pk__in=transfer_line_ids)
-    if task.task_type in {WmsTask.TaskType.PICK, WmsTask.TaskType.PACK, WmsTask.TaskType.DISPATCH}:
+    if outbound:
         line_qs = line_qs.filter(qty_done__lt=F("qty_plan")).exclude(
             status__in=[WmsTaskLine.Status.COMPLETED, WmsTaskLine.Status.CANCELLED]
         )
@@ -591,7 +617,7 @@ def scan_task(
 
         try:
             source = manual_pick_sources(task, [line])[line.pk]
-            require_sellable_pick_source(task, source)
+            require_sellable_pick_source(task, line, source)
         except DjangoValidationError as exc:
             raise ValidationError(exc.messages) from exc
         expected = (
@@ -604,6 +630,8 @@ def scan_task(
             if observed and str(observed) != str(reserved):
                 raise ValidationError("扫描的批次、效期或序列号与任务分配库存不一致。")
         lot_no, mfg_date, exp_date, serial_no = expected
+        if serial_no and inc_qty != 1:
+            raise ValidationError("序列号商品每次必须拣货 1 件。")
 
     # 4) 计算增量与 FP
     # 所有商品库存任务都以基础单位记账；qty 表示扫描到的包装数量。
@@ -634,7 +662,9 @@ def scan_task(
         raise ValidationError("无法确定本次扫描的 location_id")
 
     # fp = _compute_fp(task.id, barcode, inc_qty, loc_for_fp, user_id, client_seq)
-    fp = _compute_fp(task.id, barcode, inc_qty, effective_location_id, user_id, client_seq)
+    fp = work_fp or _compute_fp(
+        task.id, barcode, inc_qty, effective_location_id, user_id, client_seq
+    )
 
     # # FP 幂等
     # if TaskScanLog.objects.filter(task_id=task.id, fp=fp).exists():
@@ -756,10 +786,13 @@ def post_scan(*, request, task):
     barcode = (payload.get("barcode") or "").strip()
     if not barcode:
         raise ValidationError("缺少条码。")
+    qty = payload.get("qty", 1)
+    if task.task_type != WmsTask.TaskType.PICK:
+        qty = qty or 1
     return scan_task(
         task_id=task.pk,
         barcode=barcode,
-        qty=payload.get("qty") or 1,
+        qty=qty,
         location_id=payload.get("location_id") or None,
         by_user=request.user,
         client_seq=payload.get("client_seq"),
@@ -991,8 +1024,6 @@ def unassign_task(*, request, task, assignee=None):
         active = active.filter(assignee=assignee)
     ids = list(active.values_list("id", flat=True))
     if ids:
-        from django.db.models.functions import Coalesce
-
         # Older unaccepted assignments still need a valid interval for the existing
         # database constraint. Their recorded creation time is the known lower bound.
         active.update(accepted_at=Coalesce("accepted_at", "created_at"), finished_at=timezone.now())
@@ -1066,9 +1097,9 @@ def task_start(*, request, task, arrival=False):
 
 @transaction.atomic
 def task_complete(*, request, task):
-    _reject_arrival_legacy_write(task.pk)
     """Complete PACK/DISPATCH work and advance the standard outbound chain."""
 
+    _reject_arrival_legacy_write(task.pk)
     locked = WmsTask.objects.select_for_update().get(pk=task.pk)
     if locked.status == WmsTask.Status.COMPLETED:
         return locked
@@ -1086,6 +1117,8 @@ def task_complete(*, request, task):
         raise ValidationError("任务没有有效明细，不能完成。")
     if lines.filter(qty_done__lt=F("qty_plan")).exists():
         raise ValidationError("仍有未完成的任务行。")
+    if lines.filter(Q(qty_plan__lte=0) | Q(qty_done__gt=F("qty_plan"))).exists():
+        raise ValidationError("打包或发运数量与计划不符。")
 
     now = timezone.now()
     actor = _request_actor(request)
@@ -1098,6 +1131,9 @@ def task_complete(*, request, task):
     )
     old_status = locked.status
     locked.status = WmsTask.Status.COMPLETED
+    TaskAssignment.objects.filter(task=locked, finished_at=None).update(
+        accepted_at=Coalesce("accepted_at", "created_at"), finished_at=now
+    )
     locked.review_status = WmsTask.ReviewStatus.APPROVED
     locked.posting_status = WmsTask.PostingStatus.POSTED
     locked.approved_by = actor
@@ -1788,7 +1824,7 @@ def save_receiving_snapshot(task_line_id: int, items, operator, source="WEB"):
             product_id = getattr(product, "pk", None)
             location = it.get("location")
             location_id = getattr(location, "pk", None) if location else None
-            lot_no = it.get("lot_no") or ""
+            lot_no = (it.get("lot_no") or "").strip().upper()
             # 兼容键名：mfg_date / production_date
             mfg_date = it.get("mfg_date")
             if mfg_date is None:
@@ -1798,7 +1834,7 @@ def save_receiving_snapshot(task_line_id: int, items, operator, source="WEB"):
             expiry = it.get("expiry_date")
             if expiry is None:
                 expiry = it.get("exp_date")
-            serial = it.get("serial_no") or ""
+            serial = (it.get("serial_no") or "").strip().upper()
 
             logger.info(
                 "tasking.snapshot.item %s line_id=%s product_id=%s location_id=%s "
@@ -1841,8 +1877,9 @@ def save_receiving_snapshot(task_line_id: int, items, operator, source="WEB"):
                     product=product,
                     location=location,
                     lot_no=(lot_no or None),
+                    mfg_date=mfg_date,
                     exp_date=expiry,
-                    # serial_no=serial,               # 若你已有此列再放开
+                    serial_no=serial or None,
                     # —— 数量与状态 —— #
                     # qty_base_delta=qty,       # 注意字段名对齐模型（qty_ok -> qty_base_delta）
                     **qty_kwargs,  # ★ 就在这里生效
@@ -1879,23 +1916,6 @@ def save_receiving_snapshot(task_line_id: int, items, operator, source="WEB"):
         if new_logs:
             TaskScanLog.objects.bulk_create(new_logs, batch_size=1000)
 
-            mfg_backfilled = 0
-            for log in new_logs:
-                if getattr(log, "mfg_date", None):
-                    mfg_backfilled += TaskScanLog.objects.filter(
-                        fp=log.fp,
-                        mfg_date__isnull=True,
-                    ).update(mfg_date=log.mfg_date)
-            if mfg_backfilled:
-                logger.info(
-                    "tasking.snapshot.mfg_backfilled %s line_id=%s rev=%s rows=%s",
-                    ctx_text,
-                    tl.id,
-                    new_rev,
-                    mfg_backfilled,
-                    extra=ctx,
-                )
-
             logger.info(
                 "tasking.snapshot.save.completed %s line_id=%s rev=%s logs=%s",
                 ctx_text,
@@ -1930,7 +1950,7 @@ def _validate_pick_line_for_write(line):
         from .pick_inventory import manual_pick_sources, require_sellable_pick_source
 
         source = manual_pick_sources(line.task, [line])[line.pk]
-        require_sellable_pick_source(line.task, source)
+        require_sellable_pick_source(line.task, line, source)
 
 
 def _lock_line(line_id: int) -> WmsTaskLine:

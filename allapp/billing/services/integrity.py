@@ -7,7 +7,19 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from allapp.billing.enums import DAILY_CONTRACT_METRICS, AccrualStatus, PricingStatus, SourceQuality
+from allapp.billing.daily_storage import (
+    STORAGE_METHODS,
+    StorageCorrectionBlocked,
+    lock_open_storage_periods,
+    storage_issues,
+)
+from allapp.billing.enums import (
+    DAILY_CONTRACT_METRICS,
+    AccrualStatus,
+    ChargeType,
+    PricingStatus,
+    SourceQuality,
+)
 from allapp.billing.models import (
     BillingAccrual,
     BillingEvent,
@@ -30,7 +42,8 @@ from ._common import (
 class BillingCloseBlocked(ValueError):
     def __init__(self, readiness):
         self.readiness = readiness
-        super().__init__("Billing period is not ready to close or invoice.")
+        details = [item["detail"] for item in readiness.get("blockers", []) if item.get("detail")]
+        super().__init__(" ".join(details) or "账期未通过关账或开票检查。")
 
 
 def _blocker(code, queryset, fields, detail, *, sample_offset=0, sample_limit=10):
@@ -130,6 +143,16 @@ def build_close_readiness(
             "存在历史遗留的无账期 LOCKED 应计。",
         ),
     ]
+    issues = list(storage_issues(event_scope))
+    if issues:
+        blockers.append(
+            {
+                "code": "BILLING_STORAGE_INCONSISTENT",
+                "count": len(issues),
+                "detail": "仓储日费用重复或与指标不一致，请核对后重新计提。",
+                "samples": issues[sample_offset : sample_offset + sample_limit],
+            }
+        )
     contracts = BillingServiceContract.objects.filter(
         owner_id=owner_id,
         warehouse_id=warehouse_id,
@@ -199,10 +222,12 @@ def build_close_readiness(
                         {"service_date": cursor, "metric_type": metric_type}
                     )
             cursor += datetime.timedelta(days=1)
-        no_event = metric_rows.exclude(
-            billing_events__charge_type=contract.charge_type,
-            billing_events__calc_method=contract.calc_method,
-        )
+        matching_events = event_scope.filter(
+            charge_type=contract.charge_type,
+            calc_method=contract.calc_method,
+            metric_id__isnull=False,
+        ).exclude(pricing_status=PricingStatus.SUPERSEDED)
+        no_event = metric_rows.exclude(pk__in=matching_events.values("metric_id"))
         prior_count = missing_metric_count
         missing_metric_count += no_event.count()
         if missing_metric_count > sample_offset and len(missing_metric_samples) < sample_limit:
@@ -223,6 +248,21 @@ def build_close_readiness(
                 "samples": missing_metric_samples,
             }
         )
+    period = BillingPeriod.objects.filter(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        start_date=start_date,
+        end_date=end_date,
+    ).first()
+    if period:
+        blockers.append(
+            blocker(
+                "BILLING_ACCRUAL_CURRENCY_MISMATCH",
+                period.currency_conflicts(),
+                ("id", "service_date", "charge_type", "currency", "amount"),
+                f"有效应计费用的币种与账期币种 {period.currency} 不一致。",
+            )
+        )
     if for_invoice:
         blockers.append(
             blocker(
@@ -232,12 +272,6 @@ def build_close_readiness(
                 "开票范围内仍有未锁定 OPEN 应计。",
             )
         )
-        period = BillingPeriod.objects.filter(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            start_date=start_date,
-            end_date=end_date,
-        ).first()
         if period and period.closed_at:
             blockers.append(
                 blocker(
@@ -270,16 +304,35 @@ def ensure_close_readiness(**kwargs):
 def reprice_unpriced_events(
     *, owner_id, warehouse_id, date_from, date_to, dry_run=True, by_user=None
 ):
-    events = list(
-        BillingEvent.objects.select_for_update()
-        .filter(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            service_date__range=(date_from, date_to),
-            pricing_status__in=[PricingStatus.UNPRICED, PricingStatus.PENDING],
-        )
-        .order_by("service_date", "id")
+    scope = BillingEvent.objects.filter(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        service_date__range=(date_from, date_to),
     )
+    pending = scope.filter(pricing_status__in=[PricingStatus.UNPRICED, PricingStatus.PENDING])
+    # An old unpriced event cannot be priced from a measurement that was
+    # replaced, or after the period closed. Only a full daily recalculation
+    # may resolve ambiguous observations.
+    storage_days = (
+        pending.filter(
+            charge_type=ChargeType.STORAGE,
+            calc_method__in=STORAGE_METHODS,
+        )
+        .order_by("service_date")
+        .values_list("service_date", flat=True)
+        .distinct()
+    )
+    blocked_days = set()
+    for day in storage_days:
+        try:
+            lock_open_storage_periods(owner_id, warehouse_id, day, day)
+        except StorageCorrectionBlocked:
+            blocked_days.add(day)
+    events = list(pending.select_for_update().order_by("service_date", "id"))
+    invalid_storage = {
+        (issue["service_date"], issue["calc_method"])
+        for issue in storage_issues(scope.filter(service_date__in=list(storage_days)))
+    }
     result = {
         "scanned": len(events),
         "repriced": 0,
@@ -288,6 +341,12 @@ def reprice_unpriced_events(
         "errors": [],
     }
     for event in events:
+        if event.charge_type == ChargeType.STORAGE and (
+            event.service_date in blocked_days
+            or (event.service_date, event.calc_method) in invalid_storage
+        ):
+            result["errors"].append({"event": event.id, "code": "STORAGE_RECALCULATION_REQUIRED"})
+            continue
         if not event.calc_method:
             result["errors"].append({"event": event.id, "code": "CALC_METHOD_MISSING"})
             continue

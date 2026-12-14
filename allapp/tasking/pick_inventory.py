@@ -7,6 +7,11 @@ from django.core.exceptions import ValidationError
 from allapp.inventory.models import InventoryDetail
 
 
+def pick_quantity_text(quantity):
+    """Keep legacy three-place display and fingerprints when the fourth digit is zero."""
+    return format(Decimal(str(quantity)), ".4f").removesuffix("0")
+
+
 def manual_pick_sources(task, lines):
     """Batch resolve sources; never infer a layer from product or location alone."""
     from allapp.outbound.ownership import transfer_for_task
@@ -103,12 +108,17 @@ def lines_matching_sale_barcode(
     )
 
 
-def require_sellable_pick_source(task, source):
+def require_sellable_pick_source(task, line, source):
     """Validate the reserved layer and its count lock before recording a physical pick."""
     from allapp.inventory.sale_eligibility import require_sale_layers
     from allapp.tasking.counting import assert_inventory_not_count_locked
 
-    require_sale_layers([source])
+    transfer = source.owner_id != task.owner_id
+    require_sale_layers(
+        [source],
+        target_owner_id=task.owner_id if transfer else None,
+        target_product_id=line.product_id if transfer else None,
+    )
     assert_inventory_not_count_locked(
         owner_id=source.owner_id,
         warehouse_id=source.warehouse_id,

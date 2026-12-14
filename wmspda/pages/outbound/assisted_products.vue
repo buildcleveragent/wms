@@ -577,12 +577,11 @@ function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
-function focusSearchInput(delay = 80) {
+function focusSearchInput() {
+  // 和已选行一起完成更新，避免延迟聚焦把下一笔数量或转货单价输入搜索框。
   searchInputFocused.value = false
   nextTick(() => {
-    setTimeout(() => {
-      searchInputFocused.value = true
-    }, delay)
+    searchInputFocused.value = true
   })
 }
 
@@ -628,6 +627,7 @@ async function waitForStableQuery() {
 async function loadProducts(event = null, options = {}) {
   if (submissionLocked.value) return
   const ownerId = Number(draft.owner?.id)
+  const newOwnerId = draft.newOwner?.id ?? null
   const explicitKeyword = String(options?.keyword || '').trim()
   if (explicitKeyword) {
     query.value = explicitKeyword
@@ -652,8 +652,9 @@ async function loadProducts(event = null, options = {}) {
   products.value = []
   focusedResultId.value = 0
   try {
-    const result = await api.assistedProducts(ownerId, keyword, 1)
-    if (requestSequence !== productRequestSequence || Number(draft.owner?.id) !== ownerId) return
+    const result = await api.assistedProducts(ownerId, keyword, 1, newOwnerId)
+    if (requestSequence !== productRequestSequence || Number(draft.owner?.id) !== ownerId
+      || (draft.newOwner?.id ?? null) !== newOwnerId) return
     products.value = normalizeList(result)
     initializeResultInputs(products.value)
     if (

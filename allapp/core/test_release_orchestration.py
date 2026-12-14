@@ -31,6 +31,15 @@ case "$*" in
   *'migrate --noinput'*)
     if [ "$TEST_SCENARIO" = post-failure-writer ]; then touch "$TEST_ROOT/late-writer"; exit 9; fi
     [ "$TEST_SCENARIO" != migration ] || exit 9 ;;
+  *'up -d web')
+    echo 'order-42 payment-42 inventory-42' > "$TEST_ROOT/database-writes"
+    echo 'attachment-42' > "$TEST_ROOT/media-writes"
+    case "$TEST_SCENARIO" in
+      partial-start) exit 12 ;;
+      signal) kill -TERM "$PPID" ;;
+      live-writer) touch "$TEST_ROOT/late-writer"; exit 13 ;;
+      failed-capture|reused-id) exit 14 ;;
+    esac ;;
   *'up -d scheduler boss-check-worker'*) [ "$TEST_SCENARIO" != startup ] || exit 10 ;;
 esac
 case "$*" in
@@ -86,8 +95,14 @@ if scenario == 'missing-private' and kind == 'media':
 point = os.environ['WMS_BACKUP_SET_ID']
 if scenario == 'mixed-snapshots' and kind == 'media':
     point = 'old-set'
-pathlib.Path(os.environ['WMS_BACKUP_RECEIPT']).write_text(json.dumps(
-    dict(recovery_point=point, snapshot_id='artifact-' + kind, includes=includes)))
+if scenario == 'failed-capture' and os.environ.get('WMS_BACKUP_STAGE') == 'post-failure':
+    raise SystemExit(15)
+artifact = kind if scenario == 'reused-id' else point + '-' + kind
+writes = pathlib.Path(os.environ['TEST_ROOT']) / (kind + '-writes')
+receipt = pathlib.Path(os.environ['WMS_BACKUP_RECEIPT'])
+(receipt.parent / artifact).write_text(writes.read_text() if writes.exists() else '')
+receipt.write_text(json.dumps(
+    dict(recovery_point=point, snapshot_id=artifact, includes=includes)))
 """
     programs = {
         "docker": DOCKER,
@@ -106,6 +121,9 @@ case "$*" in
     if [ "$TEST_SCENARIO" = inactive-timer ]; then echo inactive; else echo active; fi ;;
   'show '*.timer) echo active ;;
   'show '*.service) echo inactive ;;
+  'start wms-sale-mini-reconcile.service')
+    echo 'refund-42' >> "$TEST_ROOT/database-writes"
+    if [ "$TEST_SCENARIO" = payment ]; then exit 16; fi ;;
   'is-active --quiet '*.service) exit 3 ;;
 esac
 """,
@@ -173,6 +191,8 @@ def test_all_writers_stop_before_migration_and_start_the_candidate(tmp_path, sta
         manifest = json.loads(next((tmp_path / "evidence").glob("*/manifest.json")).read_text())
         assert manifest["database"]["recovery_point"] == manifest["media"]["recovery_point"]
         assert manifest["recovery_point"] == manifest["database"]["recovery_point"]
+        assert manifest["stage"] == "pre-migration"
+        assert not (tmp_path / "evidence" / "recovery-required").exists()
         assert find("check_boss_worker") < find("systemctl start")
         assert "systemctl start wms-sale-mini-expire.service" in events
         assert "systemctl start wms-sale-mini-reconcile.service" in events
@@ -202,12 +222,72 @@ def test_release_failure_stops_every_writer(tmp_path, stage, scenario):
         assert result.returncode == 9
         assert not any("up -d" in event for event in events)
         assert not any(event.startswith("systemctl start") for event in events)
-    if not stage:
+    if stage:
+        assert events[-1].endswith(f"stop {SERVICES}")
+    elif scenario == "migration":
         assert "restore the verified database/media backup" in result.stderr
         assert events[-1].endswith("--profile oneshot ps --status running -q")
-        assert any(event.startswith("systemctl stop") for event in events)
+        assert events.count("backup database") == 1
+        assert not (tmp_path / "evidence" / "recovery-required").exists()
     else:
-        assert events[-1].endswith(f"stop {SERVICES}")
+        assert_preserved_after_writes(tmp_path, result, events)
+
+
+def assert_preserved_after_writes(tmp_path, result, events):
+    assert "restore the verified database/media backup" not in result.stderr
+    assert "DO NOT restore" in result.stderr
+    assert "reconcile" in result.stderr
+    assert sum(e.startswith("systemctl stop") for e in events) == 2
+    assert events[-3].endswith("--profile oneshot ps --status running -q")
+    assert events[-2:] == ["backup database", "backup media"]
+    root = tmp_path / "evidence"
+    manifests = {}
+    for path in root.glob("*/manifest.json"):
+        data = json.loads(path.read_text())
+        manifests[data["stage"]] = data
+    before = manifests["pre-migration"]
+    after = manifests["post-failure"]
+    assert (root / "recovery-required").read_text().strip() == str(
+        root / before["recovery_point"] / "manifest.json"
+    )
+    assert after["previous_recovery_point"] == before["recovery_point"]
+    assert before["recovery_point"] != after["recovery_point"]
+    for key in ("database", "media"):
+        old = root / before["recovery_point"] / before[key]["snapshot_id"]
+        new = root / after["recovery_point"] / after[key]["snapshot_id"]
+        assert old.read_text() == ""
+        assert new.read_text() == (tmp_path / f"{key}-writes").read_text() != ""
+
+
+@pytest.mark.parametrize(
+    "scenario, code", [("partial-start", 12), ("signal", 143), ("payment", 16)]
+)
+def test_possible_writes_require_new_recovery_point_before_retry(tmp_path, scenario, code):
+    result, events = release(tmp_path, scenario=scenario)
+    assert result.returncode == code
+    assert_preserved_after_writes(tmp_path, result, events)
+    if scenario == "payment":
+        assert "refund-42" in (tmp_path / "database-writes").read_text()
+    retry, after = release(tmp_path)
+    assert retry.returncode != 0
+    assert "recovery-required" in retry.stderr
+    assert after == events
+
+
+@pytest.mark.parametrize("scenario", ["live-writer", "failed-capture", "reused-id"])
+def test_failed_capture_never_falls_back_to_an_older_backup(tmp_path, scenario):
+    result, events = release(tmp_path, scenario=scenario)
+    assert result.returncode == (13 if scenario == "live-writer" else 14)
+    assert "DO NOT restore" in result.stderr
+    assert "restore the verified database/media backup" not in result.stderr
+    assert (tmp_path / "evidence" / "recovery-required").exists()
+    assert len(list((tmp_path / "evidence").glob("*/manifest.json"))) == 1
+    if scenario == "live-writer":
+        assert events.count("backup database") == 1
+        assert "drain remaining writers" in result.stderr
+    else:
+        assert "capture failed" in result.stderr
+    assert not any(event.startswith("docker start") for event in events)
 
 
 def test_lingering_writer_blocks_restore_after_migration_failure(tmp_path):

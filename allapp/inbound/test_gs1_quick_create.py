@@ -195,6 +195,64 @@ class Gs1QuickCreateApiTests(TestCase):
         self.assertEqual(missing.data["code"], "GS1_CONFIG_MISSING")
         self.assertIn("ApiZero API Key", missing.data["detail"])
 
+    @mock.patch("allapp.products.gs1._provider_request")
+    def test_quick_create_with_no_tracking_settings_does_not_enable_expiry(self, provider):
+        provider.return_value = self.provider_result()
+        lookup = self.client.post(
+            "/api/inbound/gs1-products/lookup/",
+            {"owner_id": self.owner.pk, "barcode": "6921168509256"},
+            format="json",
+        )
+        created = self.client.post(
+            "/api/inbound/gs1-products/quick-create/",
+            {
+                "owner_id": self.owner.pk,
+                "lookup_id": lookup.data["candidate"]["lookup_id"],
+                "category_id": self.category.pk,
+                "base_uom_id": self.uom.pk,
+                "quantity": "1",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        product = Product.objects.get(pk=created.data["product"]["id"])
+        self.assertFalse(product.batch_control)
+        self.assertFalse(product.expiry_control)
+        item = created.data["cart_item"]
+        self.assertEqual((item["lot_no"], item["mfg_date"], item["exp_date"]), ("", None, None))
+
+    @mock.patch("allapp.products.gs1._provider_request")
+    def test_multipart_quick_create_uses_supplied_lot_and_days_when_switches_are_blank(
+        self, provider
+    ):
+        provider.return_value = self.provider_result()
+        lookup = self.client.post(
+            "/api/inbound/gs1-products/lookup/",
+            {"owner_id": self.owner.pk, "barcode": "6921168509256"},
+            format="json",
+        )
+        created = self.client.post(
+            "/api/inbound/gs1-products/quick-create/",
+            {
+                "owner_id": self.owner.pk,
+                "lookup_id": lookup.data["candidate"]["lookup_id"],
+                "category_id": self.category.pk,
+                "base_uom_id": self.uom.pk,
+                "quantity": "1",
+                "batch_control": "",
+                "lot_no": "A-1",
+                "expiry_basis": "INBOUND",
+                "inbound_valid_days": "20",
+                "mfg_date": " ",
+            },
+            format="multipart",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        product = Product.objects.get(pk=created.data["product"]["id"])
+        self.assertTrue(product.batch_control)
+        self.assertTrue(product.requires_expiry_dates)
+        self.assertEqual(product.inbound_valid_days, 20)
+
     def test_quick_create_validates_tracking_fields_and_scope(self):
         cache = Gs1LookupCache.objects.create(
             canonical_gtin="06921168509256",
@@ -220,7 +278,33 @@ class Gs1QuickCreateApiTests(TestCase):
             format="json",
         )
         self.assertEqual(invalid.status_code, 400, invalid.data)
-        self.assertIn("lot_no", invalid.data)
+        self.assertNotIn("lot_no", invalid.data)
+        self.assertIn("shelf_life_days", invalid.data)
+
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        options = self.client.get("/api/inbound/gs1-products/options/", {"owner_id": self.owner.pk})
+        self.assertTrue(options.data["require_batch_traceability"])
+        created = self.client.post(
+            "/api/inbound/gs1-products/quick-create/",
+            {
+                "owner_id": self.owner.pk,
+                "lookup_id": str(cache.pk),
+                "category_id": self.category.pk,
+                "base_uom_id": self.uom.pk,
+                "quantity": "1",
+                "batch_control": True,
+                "expiry_control": False,
+                "mfg_date": "2026-01-01",
+                "exp_date": "2027-01-01",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(created.data["product"]["require_batch_traceability"])
+        self.assertTrue(Product.objects.get(pk=created.data["product"]["id"]).batch_control)
+        self.assertEqual(created.data["cart_item"]["lot_no"], "")
+        self.assertEqual(created.data["cart_item"]["exp_date"], "2027-01-01")
 
         other = Owner.objects.create(code="OTHER", name="其他 GS1 货主")
         denied = self.client.post(

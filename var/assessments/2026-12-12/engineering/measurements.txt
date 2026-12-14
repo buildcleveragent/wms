@@ -1,0 +1,60 @@
+"""Read only the isolated test manifests and synthetic dispatch PDFs."""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+root = Path(sys.argv[1])
+tests = {}
+for phase in ("engineering", "pdf"):
+    manifest = json.loads((root / f"{phase}.json").read_text())
+    tree = ET.parse(root / f"{phase}.xml")
+    suite = tree.find("testsuite")
+    counts = Counter(key.split("::")[0] for key in manifest["tests"])
+    assert len(set(manifest["tests"])) == len(tree.findall(".//testcase")) == manifest["collected"]
+    tests[phase] = {
+        "raw_sha256": hashlib.sha256((root / f"{phase}.xml").read_bytes()).hexdigest(),
+        "outcomes": manifest["main_counts"],
+        "subtests": manifest["subtest_counts"],
+        "collected": manifest["collected"],
+        "junit_counts": {k: int(suite.attrib[k]) for k in ("tests", "errors", "failures", "skipped")},
+        "seconds": float(suite.attrib["time"]),
+        "by_file": dict(counts),
+        "nodeids": list(manifest["tests"]),
+    }
+
+pdf = root / "pdf-local"
+rendering = json.loads((pdf / "measurement.json").read_text())
+for sample in rendering["samples"]:
+    n = sample["rows"]
+    source = pdf / f"dispatch-{n}.pdf"
+    text = subprocess.check_output(
+        ["pdftotext", "-layout", str(source), "-"], text=True, timeout=20
+    )
+    pages = [page for page in text.split("\f") if page.strip()]
+    codes = re.findall(r"ROW-\d{4}", text)
+    log = (pdf / f"dispatch-{n}.log").read_text()
+    sample.update({
+        "file_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "pages": len(pages),
+        "rows_per_page": [len(re.findall(r"ROW-\d{4}", page)) for page in pages],
+        "codes_in_expected_order_exactly_once": codes == [f"ROW-{i:04d}" for i in range(n)],
+        "has_expected_total": f"金额：{19*n}.00" in text,
+        "has_cjk_text": "中文长商品名称" in text,
+        "where_found": {
+            element: [i for i, page in enumerate(pages, 1) if needle in page]
+            for element, needle in (
+                ("document_number", "PDF-ACCEPTANCE"), ("customer", "测试客户"),
+                ("signature", "客户签名"), ("amount_due", f"金额：{19*n}.00"),
+            )
+        },
+        "unsupported_selectors": re.findall(r"Invalid or unsupported selector, '([^']+)'", log),
+    })
+    if n == 100:
+        sample["last_page_text"] = " ".join(pages[-1].split())
+
+print(json.dumps({"tests": tests, "dispatch_pdf": rendering}, indent=2, ensure_ascii=False))

@@ -969,7 +969,7 @@ class SaleMiniApiTests(TestCase):
             {complete_detail.id: Decimal("2.0000")},
         )
 
-    def test_saleable_stock_counts_serial_controlled_inventory_without_serial(self):
+    def _historical_serial_gap(self):
         serial_product = Product.objects.create(
             owner=self.owner,
             code="MP-SERIAL-GAP",
@@ -1008,15 +1008,158 @@ class SaleMiniApiTests(TestCase):
             serial_no="",
             serial_no_norm=None,
         )
+        serial_detail.refresh_from_db()
+        return serial_detail
 
+    def test_mall_accepts_missing_and_partial_dates_and_uses_known_expiry_first(self):
+        Product.objects.filter(pk=self.product.pk).update(batch_control=True, expiry_control=True)
+        stock = InventoryDetail.objects.get(product=self.product)
+        common = dict(
+            owner=self.owner,
+            warehouse=self.warehouse,
+            product=self.product,
+            location=self.location,
+            batch_no="",
+            onhand_qty=2,
+        )
+        today = timezone.now().date()
+        manufactured = InventoryDetail.objects.create(**common, production_date=today)
+        dated = InventoryDetail.objects.create(**common, expiry_date=today + timedelta(days=10))
+        expired = InventoryDetail.objects.create(**common, expiry_date=today - timedelta(days=2))
+        detail = APIClient().get(f"/api/sale-mini/products/{self.product.pk}/")
+        self.assertEqual(detail.data["stock"]["available_qty"], "14.000")
+        self._create_sale_mini_order()
+        dated.refresh_from_db()
+        self.assertEqual(dated.allocated_qty, 2)
+        # Disabling a policy can leave old duration settings in the product archive.
+        Product.objects.filter(pk=self.product.pk).update(expiry_control=False, shelf_life_days=90)
+        payload = self.checkout_payload()
+        payload["lines"][0]["qty"] = "12.000"
+        preview = self.client.post("/api/sale-mini/orders/preview/", payload, format="json")
+        self.assertTrue(preview.data["ok"])
+        self.assertEqual(preview.data["lines"][0]["available_qty"], "12.000")
+        self._create_sale_mini_order(extra=payload)
+        for row, qty in [(stock, 10), (manufactured, 2), (expired, 0)]:
+            row.refresh_from_db()
+            self.assertEqual(row.allocated_qty, qty)
+
+    def test_mall_reserves_earliest_unbatched_layer_only_while_policy_allows(self):
+        self.product.batch_control = True
+        self.product.expiry_control = True
+        self.product.expiry_basis = "MFG"
+        self.product.shelf_life_days = 365
+        self.product.save()
+        today = timezone.now().date()
+        earlier = InventoryDetail.objects.get(product=self.product)
+        earlier.expiry_date = today + timedelta(days=1)
+        earlier.production_date = earlier.expiry_date - timedelta(days=365)
+        earlier.save()
+        later = InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            batch_no="LOT-B",
+            onhand_qty=2,
+            production_date=today - timedelta(days=300),
+            expiry_date=today + timedelta(days=65),
+        )
+        payload = self.checkout_payload()
+        url = "/api/sale-mini/orders/"
+        for required, expected, reserved in [(False, "12.000", earlier), (True, "2.000", later)]:
+            self.owner.require_batch_traceability = required
+            self.owner.save()
+            detail = APIClient().get(f"/api/sale-mini/products/{self.product.pk}/")
+            self.assertEqual(detail.data["stock"]["available_qty"], expected)
+            preview = self.client.post(url + "preview/", payload, format="json")
+            self.assertTrue(preview.data["ok"])
+            self.assertEqual(preview.data["lines"][0]["available_qty"], expected)
+            placed = self.client.post(url, payload, format="json", HTTP_IDEMPOTENCY_KEY=uuid4().hex)
+            self.assertEqual(placed.status_code, 201, placed.data)
+            pick = WmsTaskLine.objects.filter(task__task_type="PICK").latest("pk")
+            self.assertEqual(pick.plan_meta["inventory_detail_id"], reserved.pk)
+        earlier.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual((earlier.allocated_qty, later.allocated_qty), (2, 2))
+
+    def test_mall_rejects_strict_lot_and_invalid_dates_without_creating_order(self):
+        today = timezone.now().date()
+        stock = InventoryDetail.objects.get(product=self.product)
+        for required, produced, expiry in [
+            (True, today, today + timedelta(days=1)),
+            (False, today + timedelta(days=2), today + timedelta(days=1)),
+            (False, None, today - timedelta(days=1)),
+        ]:
+            self.owner.require_batch_traceability = required
+            self.owner.save()
+            InventoryDetail.objects.filter(pk=stock.pk).update(
+                production_date=produced, expiry_date=expiry
+            )
+            detail = APIClient().get(f"/api/sale-mini/products/{self.product.pk}/")
+            self.assertEqual(detail.data["stock"]["available_qty"], "0.000")
+            payload = self.checkout_payload()
+            url = "/api/sale-mini/orders/"
+            preview = self.client.post(url + "preview/", payload, format="json")
+            self.assertFalse(preview.data["ok"])
+            self.assertEqual(preview.data["lines"][0]["available_qty"], "0.000")
+            blocked = self.client.post(
+                url, payload, format="json", HTTP_IDEMPOTENCY_KEY=uuid4().hex
+            )
+            self.assertEqual(blocked.status_code, 400, blocked.data)
+            self.assertFalse(OutboundOrder.objects.exists())
+            self.assertFalse(WmsTaskLine.objects.exists())
+            stock.refresh_from_db()
+            self.assertEqual(stock.allocated_qty, 0)
+
+    def test_saleable_stock_counts_serial_controlled_inventory_without_serial(self):
+        """A historical gap contributes zero available units to either catalog surface."""
+        stock = self._historical_serial_gap()
         response = APIClient().get(
             "/api/sale-mini/products/",
             {"search": "缺序列号", "only_stock": "1"},
         )
-
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data["results"]), 1)
-        self.assertEqual(response.data["results"][0]["stock"]["available_qty"], "1.000")
+        self.assertEqual(response.data["results"], [])
+        detail = APIClient().get(f"/api/sale-mini/products/{stock.product_id}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["stock"]["available_qty"], "0.000")
+
+    def test_serial_gap_blocks_checkout_and_only_valid_unit_can_be_reserved(self):
+        missing = self._historical_serial_gap()
+        payload = self.checkout_payload()
+        payload["lines"][0].update(product_id=missing.product_id, qty="1.000")
+        url = "/api/sale-mini/orders/"
+        preview = self.client.post(url + "preview/", payload, format="json")
+        self.assertFalse(preview.data["ok"])
+        self.assertEqual(preview.data["lines"][0]["available_qty"], "0.000")
+        blocked = self.client.post(url, payload, format="json", HTTP_IDEMPOTENCY_KEY=uuid4().hex)
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("库存不足", str(blocked.data))
+        self.assertFalse(OutboundOrder.objects.exists())
+        self.assertFalse(WmsTaskLine.objects.filter(product_id=missing.product_id).exists())
+        missing.refresh_from_db()
+        self.assertEqual((missing.allocated_qty, missing.available_qty), (0, 1))
+        valid = InventoryDetail.objects.create(
+            owner=self.owner,
+            product=missing.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            serial_no="SN-VALID",
+            onhand_qty=1,
+        )
+        self.assertEqual(
+            APIClient()
+            .get(f"/api/sale-mini/products/{missing.product_id}/")
+            .data["stock"]["available_qty"],
+            "1.000",
+        )
+        placed = self.client.post(url, payload, format="json", HTTP_IDEMPOTENCY_KEY=uuid4().hex)
+        self.assertEqual(placed.status_code, 201)
+        missing.refresh_from_db()
+        valid.refresh_from_db()
+        self.assertEqual((missing.allocated_qty, valid.allocated_qty), (0, 1))
+        pick = WmsTaskLine.objects.get(task__task_type="PICK", product=valid.product)
+        self.assertEqual(pick.plan_meta["inventory_detail_id"], valid.pk)
 
     def test_public_products_return_listed_goods_from_all_owners(self):
         other_owner = Owner.objects.create(code="SMINI2", name="Sale Mini Owner 2")
@@ -2742,6 +2885,69 @@ class SaleMiniApiTests(TestCase):
         detail = InventoryDetail.objects.get(product=self.product)
         self.assertEqual(detail.allocated_qty, Decimal("2.0000"))
         self.assertEqual(detail.available_qty, Decimal("0.0000"))
+
+    @patch("allapp.salesapp.salemini_api.create_jsapi_prepay")
+    def test_prepay_rechecks_exact_reservation_even_if_other_stock_is_eligible(self, prepay):
+        self.buyer.openid = "wx-stock-recheck"
+        self.buyer.save(update_fields=["openid"])
+        order = self._create_sale_mini_order(payment_method="WECHAT").data
+        stock = InventoryDetail.objects.get(product=self.product)
+        InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            batch_no="VALID-OTHER",
+            onhand_qty=10,
+        )
+        self.owner.require_batch_traceability = True
+        self.owner.save()
+        url = "/api/sale-mini/payments/wechat/prepay/"
+        data = {"order_id": order["id"]}
+        refused = self.client.post(url, data, format="json")
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.assertIn("不可售", str(refused.data))
+        self.assertNotIn(self.owner.name, str(refused.data))
+        prepay.assert_not_called()
+        self.assertFalse(SaleMiniPayment.objects.exists())
+        self.owner.require_batch_traceability = False
+        self.owner.save()
+        prepay.return_value = ("prepay-check", {}, {"package": "prepay_id=prepay-check"})
+        allowed = self.client.post(url, data, format="json")
+        self.assertEqual(allowed.status_code, 200, allowed.data)
+        stock.expiry_date = timezone.now().date() - timedelta(days=1)
+        stock.save()
+        with patch("allapp.salesapp.salemini_api.sign_jsapi_pay_params") as sign:
+            refused = self.client.post(url, data, format="json")
+        self.assertEqual(refused.status_code, 400, refused.data)
+        self.assertNotIn("pay_params", refused.data)
+        sign.assert_not_called()
+        prepay.assert_called_once()
+        self.assertEqual(SaleMiniPayment.objects.get().status, SaleMiniPayment.Status.PREPAY)
+        stock.refresh_from_db()
+        self.assertEqual(stock.allocated_qty, Decimal("2"))
+
+    @patch("allapp.salesapp.salemini_api.create_jsapi_prepay")
+    def test_prepay_retains_provider_intent_but_withholds_params_if_policy_changes(self, prepay):
+        self.buyer.openid = "wx-policy-switch"
+        self.buyer.save(update_fields=["openid"])
+        order = self._create_sale_mini_order(payment_method="WECHAT").data
+
+        def change_policy(*args, **kwargs):
+            self.owner.require_batch_traceability = True
+            self.owner.save()
+            return "prepay-switch", {}, {"package": "prepay_id=prepay-switch"}
+
+        prepay.side_effect = change_policy
+        response = self.client.post(
+            "/api/sale-mini/payments/wechat/prepay/", {"order_id": order["id"]}, format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertNotIn("pay_params", response.data)
+        payment = SaleMiniPayment.objects.get()
+        self.assertEqual(payment.prepay_id, "prepay-switch")
+        self.assertEqual(payment.status, SaleMiniPayment.Status.PREPAY)
+        self.assertEqual(payment.mapping.payment_status, SaleMiniOrderMapping.PaymentStatus.UNPAID)
 
     @patch("allapp.salesapp.salemini_api.create_jsapi_prepay")
     def test_wechat_prepay_creates_payment_and_returns_client_params(self, mock_prepay):

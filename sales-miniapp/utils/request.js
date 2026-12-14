@@ -245,7 +245,8 @@ export const api = {
   saleMiniCoupons: (params = {}) => request({ url: `/api/sale-mini/coupons/?${query(params)}` }),
   saleMiniPoints: (params = {}) => request({ url: `/api/sale-mini/points/?${query(params)}` }),
   saleMiniAfterSales: (params = {}) => request({ url: `/api/sale-mini/after-sales/?${query(params)}` }),
-  saleMiniProducts: (params = {}) => request({ url: `/api/sale-mini/products/?${query(params)}` }),
+  saleMiniProducts: (params = {}, { silent = false } = {}) =>
+    request({ url: `/api/sale-mini/products/?${query(params)}`, silent }),
   saleMiniProduct: (id, params = {}) => request({ url: `/api/sale-mini/products/${id}/?${query(params)}` }),
   saleMiniProductReviews: (id, params = {}) => request({ url: `/api/sale-mini/products/${id}/reviews/?${query(params)}` }),
   createSaleMiniReviewDraft: (payload) =>
@@ -315,7 +316,8 @@ export const api = {
       data: payload,
     }),
   saleMiniOrders: (params = {}) => request({ url: `/api/sale-mini/orders/?${query(params)}` }),
-  saleMiniOrder: (id, params = {}) => request({ url: `/api/sale-mini/orders/${id}/?${query(params)}` }),
+  saleMiniOrder: (id, params = {}, { silent = false } = {}) =>
+    request({ url: `/api/sale-mini/orders/${id}/?${query(params)}`, silent }),
   cancelSaleMiniOrder: (id) =>
     request({
       url: `/api/sale-mini/orders/${id}/cancel/`,

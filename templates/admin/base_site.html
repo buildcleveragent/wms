@@ -2,6 +2,8 @@
 {% extends "admin/base.html" %}
 {% load static %}
 
+{% block title %}{% if title %}{{ title }} | {% endif %}WMS{% endblock %}
+
 {% block extrastyle %}{{ block.super }}
    <link rel="stylesheet" href="{% static 'admin/custom/collapse-apps.css' %}">
 <link rel="stylesheet" href="{% static 'admin/custom/topbar-theme.css' %}">

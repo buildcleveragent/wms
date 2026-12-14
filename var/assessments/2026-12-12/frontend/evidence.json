@@ -1,0 +1,1141 @@
+{
+  "baseline": {
+    "commit": "2d8b20e4a92ff29d0388fc1c4067d358ef8654c3",
+    "working_tree_digest": "7bedf49a7730f52cc291c32a5874402a61c0810d9fb4d43184a9e7e248a48ae6",
+    "fingerprint": "../baseline-start.json"
+  },
+  "environment": {
+    "day": "2026-12-12",
+    "timezone": "Asia/Singapore",
+    "node": "22.22.0",
+    "npm": "10.9.4",
+    "framework": "uni-app 4.81 Vue 3",
+    "browser": "Playwright 1.61.1 Chromium headless / Browser plugin not available",
+    "api": "simulated requests only, H5 builds use same origin",
+    "database": false,
+    "existing_node_modules": true
+  },
+  "clients": {
+    "wmspda": {
+      "unit_files": 37,
+      "unit": {
+        "pass": 268,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "unit_exit": 0,
+      "unit_elapsed_s": 155.7,
+      "h5_exit": 0,
+      "h5_elapsed_s": 64.7,
+      "h5_dir": "wmspda/dist/build/h5",
+      "h5_files": 130,
+      "h5_tree_sha256": "cd4c23bab1e808209761b43c2ccf7b4c8cefa1f0fb25f65c75be63a162425ad8",
+      "lock_sha256": "bb6b54b7c4d30dd6bcb2ec18726f47c36016cc74ced4588046435ec782f14dc1",
+      "vite_production_config_checks": {
+        "https://warehouse.example.test": "accepted",
+        "http://warehouse.example.test": "accepted",
+        "https://warehouse.example.test/api": "accepted"
+      },
+      "vue_component_warnings": 0
+    },
+    "wmsandroid": {
+      "unit_files": 13,
+      "unit": {
+        "pass": 73,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "unit_exit": 0,
+      "unit_elapsed_s": 38.6,
+      "h5_exit": 0,
+      "h5_elapsed_s": 54.8,
+      "h5_dir": "wmsandroid/dist/build/h5",
+      "h5_files": 92,
+      "h5_tree_sha256": "d4fa41d9477a16576ec7f56b9146cc2d7468db18bc1f46bc34bb5c4394fecdd6",
+      "lock_sha256": "60c7dc6c30ef55ce02f251cbc73cdc043a862c3a2fc56babed8339cc8ac5c50b",
+      "vite_production_config_checks": {
+        "https://warehouse.example.test": "accepted",
+        "http://warehouse.example.test": "accepted",
+        "https://warehouse.example.test/api": "accepted"
+      },
+      "vue_component_warnings": 0
+    },
+    "wmsownersale": {
+      "unit_files": 39,
+      "unit": {
+        "pass": 317,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "unit_exit": 0,
+      "unit_elapsed_s": 118.9,
+      "h5_exit": 0,
+      "h5_elapsed_s": 69.8,
+      "h5_dir": "wmsownersale/dist/build/h5",
+      "h5_files": 89,
+      "h5_tree_sha256": "41e4e7c749c8fe666ebdcccbaa07c66bb872d86668ead066cf08ac6acf0a61e0",
+      "lock_sha256": "7d20471d3b0cb9e5b486cc4fb8b91b49e226007de9e6088bf0f11338cc3bd03c",
+      "vite_production_config_checks": {
+        "https://warehouse.example.test": "accepted",
+        "http://warehouse.example.test": "rejected",
+        "https://warehouse.example.test/api": "rejected"
+      },
+      "vue_component_warnings": 126
+    },
+    "wmsbossbilling": {
+      "unit_files": 13,
+      "unit": {
+        "pass": 90,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "unit_exit": 0,
+      "unit_elapsed_s": 39.0,
+      "h5_exit": 0,
+      "h5_elapsed_s": 84.4,
+      "h5_dir": "wmsbossbilling/dist/build/h5",
+      "h5_files": 54,
+      "h5_tree_sha256": "b42d5f34100f6fcac1ccfe0b6fb1855f28bcb9b592bc492291038a7a7ec4441f",
+      "lock_sha256": "564e8747d37eb6bc9c606a672efbfbe3a99e529b332dece40f9de644fd862ad7",
+      "vite_production_config_checks": {
+        "https://warehouse.example.test": "accepted",
+        "http://warehouse.example.test": "rejected",
+        "https://warehouse.example.test/api": "rejected"
+      },
+      "vue_component_warnings": 0
+    },
+    "sales-miniapp": {
+      "unit_files": 4,
+      "unit": {
+        "pass": 21,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "unit_exit": 0,
+      "unit_elapsed_s": 2.6,
+      "h5_exit": 0,
+      "h5_elapsed_s": 71.3,
+      "h5_dir": "sales-miniapp/dist/build/h5",
+      "h5_files": 78,
+      "h5_tree_sha256": "35bad0b7657a0715ac14768c8c322a5a604b93c908b00ac1d49380af0a43ef0c",
+      "lock_sha256": "f7b44398dc3d821a2538544fcb36c77994d081092e7152a3316f002a2f80a8eb",
+      "vite_production_config_checks": {
+        "https://warehouse.example.test": "accepted",
+        "http://warehouse.example.test": "rejected",
+        "https://warehouse.example.test/api": "accepted"
+      },
+      "vue_component_warnings": 0
+    }
+  },
+  "scripted_browser": {
+    "wmspda": {
+      "stats": {
+        "startTime": "2026-12-12T13:24:52.149Z",
+        "duration": 202314.349,
+        "expected": 16,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "tests": [
+        {
+          "file": "count-history.spec.js",
+          "title": "仓管查询覆盖率并追溯盘亏单据",
+          "line": 7,
+          "result": "passed",
+          "console": []
+        },
+        {
+          "file": "count-history.spec.js",
+          "title": "操作员查询自己经手的盲盘",
+          "line": 7,
+          "result": "passed",
+          "console": []
+        },
+        {
+          "file": "count-result-import.spec.js",
+          "title": "实盘表冲突后重传、扫码补盘并提交 · 390px",
+          "line": 13,
+          "result": "passed",
+          "console": [
+            "Failed to load resource: the server responded with a status of 409 (Conflict)"
+          ]
+        },
+        {
+          "file": "count-result-import.spec.js",
+          "title": "实盘表冲突后重传、扫码补盘并提交 · 1280px",
+          "line": 13,
+          "result": "passed",
+          "console": [
+            "Failed to load resource: the server responded with a status of 409 (Conflict)"
+          ]
+        },
+        {
+          "file": "home-todos.spec.js",
+          "title": "home reminders and navigation at 390px",
+          "line": 6,
+          "result": "passed"
+        },
+        {
+          "file": "home-todos.spec.js",
+          "title": "home reminders and navigation at 1280px",
+          "line": 6,
+          "result": "passed"
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "print failure preserves the committed receipt and rotates the checkout key",
+          "line": 49,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "a cashier can scan and sell from picking and storage in the same sale",
+          "line": 67,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "a cashier can recover a pre-upgrade pick-only receipt after the shift closes",
+          "line": 97,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "cashier confirms unit pricing on a half-kilogram sale",
+          "line": 129,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "cashier confirms onsite pricing on a half-kilogram sale",
+          "line": 129,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "cashier confirms amount pricing on a half-kilogram sale",
+          "line": 129,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "pos-stock-zones.spec.js",
+          "title": "cashier confirms gift pricing on a half-kilogram sale",
+          "line": 129,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "product-search-keyboard-scanner.spec.js",
+          "title": "fast keyboard scans submit the complete confirmed barcode",
+          "line": 54,
+          "result": "passed"
+        },
+        {
+          "file": "product-search-keyboard-scanner.spec.js",
+          "title": "a scan during the initial empty search is not discarded or overwritten",
+          "line": 88,
+          "result": "passed"
+        },
+        {
+          "file": "product-search-keyboard-scanner.spec.js",
+          "title": "rapid consecutive scans keep only the newest response",
+          "line": 126,
+          "result": "passed"
+        }
+      ]
+    },
+    "wmsownersale": {
+      "stats": {
+        "startTime": "2026-12-12T13:28:20.530Z",
+        "duration": 38278.874,
+        "expected": 4,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "tests": [
+        {
+          "file": "inventory.spec.js",
+          "title": "inventory scroll, exact quantities and pagination at 390px",
+          "line": 6,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "inventory.spec.js",
+          "title": "inventory scroll, exact quantities and pagination at 1280px",
+          "line": 6,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "owner-finance.spec.js",
+          "title": "finance reads all owner records without write controls at 390px",
+          "line": 4,
+          "result": "passed"
+        },
+        {
+          "file": "owner-finance.spec.js",
+          "title": "finance reads all owner records without write controls at 1280px",
+          "line": 4,
+          "result": "passed"
+        }
+      ]
+    },
+    "wmsbossbilling": {
+      "stats": {
+        "startTime": "2026-12-12T13:29:04.323Z",
+        "duration": 43359.851,
+        "expected": 7,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "tests": [
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "an authenticated cold start opens the dashboard",
+          "line": 28,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "an unauthenticated cold start opens login",
+          "line": 35,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "bill_detail loads its initial scope once",
+          "line": 49,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "bill_detail offers a working manual retry while automatic refresh is off",
+          "line": 58,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": [
+              503
+            ]
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "accrual_detail loads its initial scope once",
+          "line": 49,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": []
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "accrual_detail offers a working manual retry while automatic refresh is off",
+          "line": 58,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": [
+              503
+            ]
+          }
+        },
+        {
+          "file": "entry-and-recovery.spec.js",
+          "title": "transient detail failure keeps the last result but revoked access clears it",
+          "line": 77,
+          "result": "passed",
+          "diagnostics": {
+            "unexpected": 0,
+            "http_status": [
+              503,
+              403
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "exploratory": {
+    "primary": [
+      {
+        "app": "wmspda",
+        "width": 390,
+        "errors": [
+          "Object",
+          "Object"
+        ],
+        "warnings": 0,
+        "external": 0,
+        "api": [
+          "POST /api/pda/token/",
+          "GET /api/auth/profile/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/home-todos/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 177,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-home.png",
+            "capture_sha256": "90c5cb9421653787aa5632f7da1a81cf96dd3e83a1ca538ca2d0e1cca88478d9"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-pack-immediate.png",
+            "capture_sha256": "2e0f688b6094367925be80f2a1719a4527a98733dc4f839f5a70926c900fb52e"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-pack-after.png",
+            "capture_sha256": "5ac8fecd8c9223a20135a316b00c38bbd6e02efda23afdfe955834f97e408463"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-shipping-immediate.png",
+            "capture_sha256": "c0a30618925dab6399d887c9c2b3f3e83725050b956f9e2dfa005f3fcf01931f"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-shipping-after.png",
+            "capture_sha256": "707054a0a980da4363e82d92fab7a9ad92deb0c8297810257ed14681810f6a1a"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 12,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-stocktake-immediate.png",
+            "capture_sha256": "25bac89ba2df144ffb82d82d272d471c976f4a663cb06bbb1f280075912ccded"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 45,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-390-stocktake-after.png",
+            "capture_sha256": "f43482bc73c88c770630b3b7446797e4e8e30ffe3749e857a2865e04d662b9c8"
+          }
+        ],
+        "actions": [
+          {
+            "key": "pack",
+            "label": "打包",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "shipping",
+            "label": "发运",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "stocktake",
+            "label": "盘点",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "requests": [
+              "GET /api/auth/profile/",
+              "GET /api/pda/count-tasks/"
+            ],
+            "errors": 0,
+            "changed": true
+          }
+        ]
+      },
+      {
+        "app": "wmspda",
+        "width": 1280,
+        "errors": [
+          "Object",
+          "Object"
+        ],
+        "warnings": 0,
+        "external": 0,
+        "api": [
+          "POST /api/pda/token/",
+          "GET /api/auth/profile/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/home-todos/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 177,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-home.png",
+            "capture_sha256": "5d10e739d335ccbc83c1766201963894f9c2b5336d697011298d8b4361fd7342"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-pack-immediate.png",
+            "capture_sha256": "5b48515feeea356361e5d515de5ea3103607e9eb760bc2e50dbae56eef94d1bb"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-pack-after.png",
+            "capture_sha256": "0c4625ea3336a754b241e69c796b040d505e7f817ecdc153194cb2ba0584b79f"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-shipping-immediate.png",
+            "capture_sha256": "62a7129671d171f0942e546656f3a9dd54603a1f9c160aa572ba5e8167fc3370"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-shipping-after.png",
+            "capture_sha256": "ac2bed5618f39256d490c554abc18bb7904d401f3c77e700964ccff4816d3f54"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 31,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-stocktake-immediate.png",
+            "capture_sha256": "63641186ea8f35798aed93b6709d0d232ebd4c0b9ef68b30359597d83166ea4a"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 45,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmspda-1280-stocktake-after.png",
+            "capture_sha256": "f9bf565e678dd57c9679c9cb1912bec4d767c8d32cffd68c1f44a4a51dd3dca6"
+          }
+        ],
+        "actions": [
+          {
+            "key": "pack",
+            "label": "打包",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "shipping",
+            "label": "发运",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "stocktake",
+            "label": "盘点",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "requests": [
+              "GET /api/auth/profile/",
+              "GET /api/pda/count-tasks/"
+            ],
+            "errors": 0,
+            "changed": true
+          }
+        ]
+      },
+      {
+        "app": "wmsandroid",
+        "width": 390,
+        "errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ],
+        "warnings": 0,
+        "external": 1,
+        "api": [
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-390-work.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-390-work-fresh.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 20,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-390-work-late.png",
+            "capture_sha256": "ec3a50a263483b6f1358f22c9d3ef8d28d4fa3106898bc4855a9fe579c72b0b7"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-390-work-retry.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          }
+        ],
+        "late": {
+          "active": "盘点任务",
+          "workShown": false,
+          "empty": true
+        },
+        "recovered": true,
+        "sequence": [
+          "GET work",
+          "GET status=COMPLETED held",
+          "GET work first",
+          "release status=COMPLETED",
+          "GET work retry"
+        ]
+      },
+      {
+        "app": "wmsandroid",
+        "width": 412,
+        "errors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ],
+        "warnings": 0,
+        "external": 1,
+        "api": [
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-412-work.png",
+            "capture_sha256": "6d856ac567ea4031624ecd39ff2c1ec3939045d1ee536a81bd7b995f6e3a72fe"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-412-work-fresh.png",
+            "capture_sha256": "6d856ac567ea4031624ecd39ff2c1ec3939045d1ee536a81bd7b995f6e3a72fe"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 20,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-412-work-late.png",
+            "capture_sha256": "beb1a6aa1c05fff2a8edfd40122fe66c0c57f77823ca3f5ac6325fa72eca26d4"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/wmsandroid-412-work-retry.png",
+            "capture_sha256": "6d856ac567ea4031624ecd39ff2c1ec3939045d1ee536a81bd7b995f6e3a72fe"
+          }
+        ],
+        "late": {
+          "active": "盘点任务",
+          "workShown": false,
+          "empty": true
+        },
+        "recovered": true,
+        "sequence": [
+          "GET work",
+          "GET status=COMPLETED held",
+          "GET work first",
+          "release status=COMPLETED",
+          "GET work retry"
+        ]
+      }
+    ],
+    "recheck": [
+      {
+        "app": "wmspda",
+        "width": 390,
+        "decorations": [],
+        "details": [],
+        "errors": [
+          "Object",
+          "Object"
+        ],
+        "warnings": 0,
+        "external": 0,
+        "api": [
+          "POST /api/pda/token/",
+          "GET /api/auth/profile/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/home-todos/",
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 177,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-home.png",
+            "capture_sha256": "eb6f7662ff0377d05398bcd3dc31c03b619409637bcad5b778ab04c07f4eba04"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-pack-immediate.png",
+            "capture_sha256": "77ef57c817d9ce48b556708801655dcc4e0da42a088ed2fb22ed6d8a53b9a68b"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-pack-after.png",
+            "capture_sha256": "3d54ab1bdcd04a7e31641102615f33903b6e7fe25ca00ea9f26133c48f5fff6a"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 179,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-shipping-immediate.png",
+            "capture_sha256": "c0cdf8f17fb6a7bf717401ce15f5f51f0277ff7e32c1212ed9277234cce1a66e"
+          },
+          {
+            "url": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "overlay": false,
+            "textLength": 171,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-shipping-after.png",
+            "capture_sha256": "8c9a516158e2ff8a62070d20448b502ce3571bcab12da59afd531b125e24c939"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 31,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-stocktake-immediate.png",
+            "capture_sha256": "b7d553f0a280613049ba255cd4f1ce407354538f30e9db7dc959597e75e768d2"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 45,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmspda-390-stocktake-after.png",
+            "capture_sha256": "f43482bc73c88c770630b3b7446797e4e8e30ffe3749e857a2865e04d662b9c8"
+          }
+        ],
+        "actions": [
+          {
+            "key": "pack",
+            "label": "打包",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "shipping",
+            "label": "发运",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/index/index",
+            "title": "金桥融通仓库作业平台",
+            "requests": [],
+            "errors": 1,
+            "changed": false
+          },
+          {
+            "key": "stocktake",
+            "label": "盘点",
+            "shown": true,
+            "toast": true,
+            "from": "#/pages/index/index",
+            "to": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "requests": [
+              "GET /api/auth/profile/",
+              "GET /api/pda/count-tasks/"
+            ],
+            "errors": 0,
+            "changed": true
+          }
+        ]
+      },
+      {
+        "app": "wmsandroid",
+        "width": 390,
+        "decorations": [
+          "/img/shadow-grey.png"
+        ],
+        "details": [],
+        "errors": [],
+        "warnings": 0,
+        "external": 1,
+        "api": [
+          "GET /api/auth/profile/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/",
+          "GET /api/pda/count-tasks/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmsandroid-390-work.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmsandroid-390-work-fresh.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 20,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmsandroid-390-work-late.png",
+            "capture_sha256": "ec3a50a263483b6f1358f22c9d3ef8d28d4fa3106898bc4855a9fe579c72b0b7"
+          },
+          {
+            "url": "#/pages/inventory/stocktake/index",
+            "title": "盘点任务",
+            "overlay": false,
+            "textLength": 51,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/wmsandroid-390-work-retry.png",
+            "capture_sha256": "2b63b91db049d0bcd1362d409213356a55eb98a3a1ba08ff4a71c17b091bef68"
+          }
+        ],
+        "late": {
+          "active": "盘点任务",
+          "workShown": false,
+          "empty": true
+        },
+        "recovered": true,
+        "sequence": [
+          "GET work",
+          "GET status=COMPLETED held",
+          "GET work first",
+          "release status=COMPLETED",
+          "GET work retry"
+        ]
+      },
+      {
+        "app": "sales-miniapp",
+        "width": 390,
+        "decorations": [
+          "/img/shadow-grey.png"
+        ],
+        "details": [],
+        "errors": [],
+        "warnings": 0,
+        "external": 1,
+        "api": [
+          "POST /api/auth/login/",
+          "GET /api/sale-mini/me/",
+          "GET /api/sale-mini/home/",
+          "GET /api/sale-mini/home/",
+          "GET /api/sale-mini/products/"
+        ],
+        "evidence": [
+          {
+            "url": "#/pages/login/login",
+            "title": "登录",
+            "overlay": false,
+            "textLength": 48,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/sales-miniapp-390-login.png",
+            "capture_sha256": "c53e7c16bf3b7c4e8a40f9d9c4f71f025b4d4131790dcb71b7587dc88ccc7b79"
+          },
+          {
+            "url": "#/pages/login/login",
+            "title": "登录",
+            "overlay": false,
+            "textLength": 56,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/sales-miniapp-390-wechat.png",
+            "capture_sha256": "8514d65b85d23e2100066df0693317dad195eb14a4797a3ae5c724856c1ca5ca"
+          },
+          {
+            "url": "#/",
+            "title": "金桥融通商城",
+            "overlay": false,
+            "textLength": 77,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/recheck/sales-miniapp-390-home.png",
+            "capture_sha256": "cb922ed822d15a120a75a3f816e9c127bfb8fe093df7f85414d840a51b0c1565"
+          }
+        ],
+        "validation": true,
+        "wechatHint": [
+          "微信登录失败"
+        ],
+        "loggedIn": true
+      }
+    ],
+    "mall_contrast": [
+      {
+        "app": "sales-miniapp",
+        "width": 390,
+        "decorations": [],
+        "details": [],
+        "errors": [],
+        "warnings": 0,
+        "external": 0,
+        "api": [],
+        "evidence": [
+          {
+            "url": "#/pages/login/login",
+            "title": "登录",
+            "overlay": false,
+            "textLength": 48,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/contrast/sales-miniapp-390-login.png",
+            "capture_sha256": "c53e7c16bf3b7c4e8a40f9d9c4f71f025b4d4131790dcb71b7587dc88ccc7b79"
+          }
+        ],
+        "buttons": [
+          {
+            "button": "微信登录",
+            "foreground": "rgb(255, 255, 255)",
+            "background": "rgb(15, 118, 110)",
+            "fontSize": "15.6px",
+            "ratio": 5.47
+          },
+          {
+            "button": "账号登录",
+            "foreground": "rgb(17, 94, 89)",
+            "background": "rgb(51, 65, 85)",
+            "fontSize": "15.6px",
+            "ratio": 1.37
+          }
+        ]
+      },
+      {
+        "app": "sales-miniapp",
+        "width": 1280,
+        "decorations": [],
+        "details": [],
+        "errors": [],
+        "warnings": 0,
+        "external": 0,
+        "api": [],
+        "evidence": [
+          {
+            "url": "#/pages/login/login",
+            "title": "登录",
+            "overlay": false,
+            "textLength": 48,
+            "horizontalOverflow": false,
+            "capture": "/tmp/wms-frontend-20261212-tg6HLb/contrast/sales-miniapp-1280-login.png",
+            "capture_sha256": "85e34845543b3ee4a393d1a3942d47b98794212995c0f08bb50bdf3fe4596931"
+          }
+        ],
+        "buttons": [
+          {
+            "button": "微信登录",
+            "foreground": "rgb(255, 255, 255)",
+            "background": "rgb(15, 118, 110)",
+            "fontSize": "15px",
+            "ratio": 5.47
+          },
+          {
+            "button": "账号登录",
+            "foreground": "rgb(17, 94, 89)",
+            "background": "rgb(51, 65, 85)",
+            "fontSize": "15px",
+            "ratio": 1.37
+          }
+        ]
+      }
+    ]
+  },
+  "totals": {
+    "unit": {
+      "pass": 769,
+      "fail": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "builds": 5,
+    "scripted_browser": {
+      "expected": 27,
+      "unexpected": 0,
+      "skipped": 0,
+      "flaky": 0
+    }
+  }
+}

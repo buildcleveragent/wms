@@ -27,6 +27,7 @@
 			<text v-if="it.gtin" class="meta">条码: {{ it.gtin }}</text>
             <text v-if="it.aux_uom_name" class="meta">规格: {{ it.aux_uom_name }} &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; 换算数量: {{ it.aux_qty_in_base }}</text>
 			<text v-if="it.lot_no || it.batch_number" class="meta">批次: {{ it.lot_no || it.batch_number }}</text>
+            <text v-else-if="it.require_batch_traceability" class="lot-warning">该货主要求批次追溯。未填批次号可收货，补录后才能销售。</text>
 			<text v-if="it.mfg_date || it.production_date" class="meta">生产日期: {{ it.mfg_date || it.production_date }}</text>
 			<text v-if="it.exp_date || it.expiry_date" class="meta">有效截止: {{ it.exp_date || it.expiry_date }}</text>
 		  </view>
@@ -486,6 +487,13 @@ async function submitOrder(){
   font-size: 20rpx;
   color: #666;
   line-height: 1.4;
+}
+
+.lot-warning {
+  color: #92400e;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: normal;
 }
 
 /* 价格和数量区域 */

@@ -1,9 +1,27 @@
 import { getBaseUrl, getToken } from '../utils/request'
 import { orderService } from './order'
 
+// Keep only the last single-order summary in memory, independently of the retry key.
+let lastSummary = null
+
 function storageKey() {
   const user = uni.getStorageSync('sales_user')
   return user?.id && getToken() ? `sale_mini_checkout:${getBaseUrl()}:${user.id}` : null
+}
+
+export function orderAmount(order) {
+  const value = order?.payable_amount ?? order?.total_amount
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(\.\d+)?$/.test(value.trim()))) {
+    return null
+  }
+  return Number.isFinite(Number(value)) && Number(value) >= 0 ? value : null
+}
+
+export function checkoutSummary(orderId) {
+  if (!lastSummary || lastSummary.scope !== storageKey() || String(lastSummary.order.id) !== String(orderId)) {
+    return null
+  }
+  return { ...lastSummary.order }
 }
 
 export function pendingCheckout() {
@@ -69,5 +87,14 @@ export async function submitCheckout(prepare) {
   }
   const receipt = { order, requestKey: intent.requestKey, scope: key, recovering }
   if (!checkoutIsCurrent(receipt)) throw new Error('请切回原账号确认上次提交。')
+  lastSummary = order.orders?.length > 1 ? null : {
+    scope: key,
+    order: {
+      id: order.id,
+      order_no: order.order_no,
+      payable_amount: orderAmount(order),
+      delivery_method_name: order.delivery_method_name,
+    },
+  }
   return receipt
 }

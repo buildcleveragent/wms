@@ -1,0 +1,1806 @@
+{
+  "schema_version": 1,
+  "run_id": "68b408b2571340c4aea8d6a7c8627c42",
+  "status": "PASS",
+  "exit_code": 0,
+  "collected": 125,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/trade.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 125
+  },
+  "subtest_counts": {
+    "passed": 38
+  },
+  "tests": {
+    "allapp/accounts/tests.py::AccessScopeTests::test_conflicting_explicit_rows_fail_closed_even_if_validation_was_bypassed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_conflicting_legacy_roles_fail_closed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_explicit_owner_role_filters_owner_and_ignores_legacy_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_explicit_role_is_not_changed_by_other_role_permission_markers": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_explicit_warehouse_role_filters_to_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_legacy_binding_is_denied_by_default_without_explicit_scope": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_legacy_owner_role_never_expands_to_bound_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_matching_role_group_is_valid_but_conflicting_group_fails_closed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_profile_capability_can_change_without_expanding_explicit_role": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_profile_compatibility_ids_are_derived_from_explicit_scope": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_superuser_is_global": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_unbound_user_fails_closed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::AccessScopeTests::test_warehouse_boss_filters_to_all_explicit_warehouses": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_health_endpoints_are_public_and_ready_checks_database": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_inactive_user_cannot_use_pda_access_or_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_logout_blacklists_pda_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_logout_blacklists_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_password_change_revokes_existing_access_and_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_password_change_revokes_pda_access_and_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_pda_access_lasts_24_hours_without_changing_shared_tokens": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_pda_refresh_accepts_legacy_refresh_and_rotates_to_24_hour_access": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/tests.py::JwtSessionLifecycleTests::test_refresh_rotates_and_blacklists_the_old_refresh": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_authentication_password_and_print_ticket_remain_available": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_group_sync_preserves_existing_manager_customizations": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_jwt_business_writes_denied_even_with_direct_grants": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_manager_can_still_write_and_finance_can_read_the_result": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_reads_match_manager_and_include_colleagues": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_role_template_scope_profile_and_constraints": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_service_commands_reject_finance_before_any_business_work": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_session_write_barrier_and_role_changes": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/accounts/test_owner_finance.py::OwnerFinanceTests::test_statistics_details_and_exports_are_full_owner_and_read_only": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/tests.py::BillingMetricGenerationTests::test_full_scheduler_completes_partial_day_and_matches_forced_control": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_p1_receivables.py::PaymentReceiptServiceTests::test_partial_and_multi_bill_allocation_then_reversal": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_p1_receivables.py::PaymentReceiptServiceTests::test_post_rejects_over_allocation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[False-date0-11.07]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[False-date1-10.69]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[False-date2-10.33]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[False-date3-10.00]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[True-date0-11.07]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[True-date1-10.69]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[True-date2-10.33]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_monthly_repricing_matches_daily_accrual[True-date3-10.00]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields0-True-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields0-True-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields1-False-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields1-False-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields2-True-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields2-True-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields3-False-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[owner-fields3-False-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields4-True-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields4-True-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields5-True-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields5-True-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields6-False-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields6-False-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields7-False-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[warehouse-fields7-False-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[superuser-fields8-True-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[superuser-fields8-True-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[legacy-fields9-False-put]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_update_validates_final_scope[legacy-fields9-False-patch]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_invalid_reversal_date_is_atomic_400[2026-02-30]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_invalid_reversal_date_is_atomic_400[2026-02-29]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_invalid_reversal_date_is_atomic_400[2026-13-01]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_invalid_reversal_date_is_atomic_400[not-a-date]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_valid_reversal_dates_and_duplicate_rejection[None]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_valid_reversal_dates_and_duplicate_rejection[2024-02-29]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[append-POSTED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[append-REVERSED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[append_reversal-POSTED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[append_reversal-REVERSED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[edit-POSTED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[edit-REVERSED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[move_in-POSTED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[move_in-REVERSED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[move_out-POSTED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_non_draft_allocations_reject_cached_state[move_out-REVERSED]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_admin_inline_allows_only_draft_additions": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_failures_roll_back_money_and_status[post]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_receipt_failures_roll_back_money_and_status[reverse]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_closing_period_keeps_existing_case_until_evidenced_or_manually_closed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_failed_scan_keeps_cursor_and_open_case": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_first_scan_backlog_and_previously_open_cases_outside_lookback": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_grace_can_cross_midnight": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_legacy_unsupported_approximate_and_unrelated_retries_are_distinct": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_missing_job_partial_coverage_zero_manual_and_reopen_share_one_case": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/test_daily_billing_alerts.py::DailyBillingAlertTests::test_no_obligation_dates_and_closed_periods_are_excluded": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_generate_data_accuracy_workpack_command_creates_prefilled_files": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_generate_data_accuracy_workpack_command_rejects_period_scope_mismatch": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_cleanup_command_applies_safe_fixes": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_cleanup_command_skips_summary_rebuild_for_warehouse_scope": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_command_detects_batch_serial_expiry_issues": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_command_detects_bill_header_mismatch": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_command_detects_inventory_summary_mismatch": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_command_detects_inventory_transaction_replay_mismatch": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/core/tests.py::DataAccuracyCommandTests::test_reconcile_data_accuracy_command_reports_pass_for_consistent_data": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_missing_pos_price_needs_positive_onsite_price_and_audits_it": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_pos_price_mode_and_explicit_gift_are_audited_separately": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_negotiated_amount_partial_returns_absorb_rounding_remainder": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_payment_failure_rolls_back_already_posted_pos_pick": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_catalog_and_serializer_share_default_and_explicit_scopes": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_checkout_splits_by_fefo_and_returns_to_original_layers": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_earlier_storage_expiry_is_picked_first_and_void_restores_both_layers": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_excluded_zones_cannot_be_selected_for_new_sales": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_expiry_day_and_frozen_location_apply_to_catalog_and_checkout": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_historical_single_zone_sale_can_replay_and_void": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/test_sale_zone_scope.py::PosSaleZoneScopeTests::test_legacy_request_key_cannot_be_replayed_by_another_cashier_or_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_multi_owner_checkout_splits_orders_and_keeps_inventory_accurate": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_legacy_multi_package_order_list_and_detail_preserve_amount_and_buyer_scope": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_checkout_replay_conflict_repurchase_and_account_isolation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_multi_owner_checkout_retry_after_rollback_and_binding_revocation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_late_payment_queues_one_refund_without_restoring_inventory": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_signed_encrypted_payment_callback_runs_full_crypto_and_business_flow": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_wechat_payment_callback_marks_paid_idempotently": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_refund_network_failures_follow_backoff_then_require_manual_action": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniApiTests::test_payment_callback_rolls_back_all_business_state_on_failure": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/tests.py::BillingSettlementConcurrencyTests::test_generate_invoice_allows_only_one_success_under_concurrency": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/tests.py::BillingSettlementConcurrencyTests::test_lock_period_allows_only_one_success_under_concurrency": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_append_waits_for_concurrent_post_and_rechecks_status": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_billing_regressions.py::test_post_waits_for_draft_allocation_edit": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniPaymentConcurrencyTests::test_concurrent_checkout_creates_one_order_and_reservation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniPaymentConcurrencyTests::test_concurrent_full_refund_creates_one_idempotent_record": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniPaymentConcurrencyTests::test_concurrent_payment_success_and_cancel_preserve_order_stock_invariants": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/salesapp/tests.py::SaleMiniPaymentConcurrencyTests::test_concurrent_prepay_creates_one_effective_payment_intent": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

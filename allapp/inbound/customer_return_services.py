@@ -8,7 +8,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
@@ -29,7 +28,11 @@ from allapp.outbound.authz import strict_order_queryset
 from allapp.outbound.models import OutboundOrder
 from allapp.outbound.progress import LINE_NAMES, TASK_LINE_NAMES, _tasks_for_order
 from allapp.pos.models import PosSaleLine, PosSaleOrder
-from allapp.tasking.counting import assert_inventory_not_count_locked
+from allapp.tasking.counting import (
+    CountScopeFrozen,
+    CountStockKey,
+    assert_inventory_scopes_not_count_locked,
+)
 from allapp.tasking.models import WmsTaskLine
 
 from .customer_return_models import (
@@ -429,7 +432,7 @@ def update_status(order):
 
 def missing_receipt_dates(row):
     product = row.line.product
-    if not product.expiry_control or not (row.qty_ok or row.qty_damage):
+    if not product.requires_expiry_dates or not (row.qty_ok or row.qty_damage):
         return []
     required = ["expiry_date"]
     if product.expiry_basis == "MFG":
@@ -476,16 +479,19 @@ def receipt_hold_reason(order, rows):
             or loc.is_frozen
         ):
             return f"库位 {loc.code} 当前不可入账，请仓管核实后重试。"
-        try:
-            assert_inventory_not_count_locked(
-                owner_id=order.owner_id,
-                warehouse_id=order.warehouse_id,
-                location_id=loc.pk,
-                product_id=row.line.product_id,
-                batch_no=row.batch_no,
+    try:
+        assert_inventory_scopes_not_count_locked(
+            CountStockKey(
+                order.owner_id,
+                order.warehouse_id,
+                row.location_id,
+                row.line.product_id,
+                row.batch_no,
             )
-        except DjangoValidationError as exc:
-            return exc.messages[0]
+            for row in stock_rows
+        )
+    except CountScopeFrozen as exc:
+        return exc.messages[0]
     return ""
 
 
@@ -521,8 +527,6 @@ def receive(order, user, data):
         previous = sum((r.qty_ok + r.qty_damage + r.qty_reject for r in line.receipts.all()), ZERO)
         if total <= 0 or previous + pending[line.pk] > line.qty:
             raise ValidationError("累计验收数量不能超过申请量，且本次数量必须大于零。")
-        if line.product.batch_control and not item.get("batch_no"):
-            raise ValidationError("批次商品必须录入批次。")
         if (
             item.get("expiry_date")
             and item.get("production_date")
@@ -577,7 +581,7 @@ def receive(order, user, data):
             receipt=receipt,
             line=line,
             location=location,
-            batch_no=item.get("batch_no", ""),
+            batch_no=(item.get("batch_no") or "").strip().upper(),
             production_date=item.get("production_date"),
             expiry_date=item.get("expiry_date"),
             serial_no=serial,
@@ -804,6 +808,10 @@ def post_receipt(user, receipt_id):
                         .first()
                     )
                     if detail is not None:
+                        # Reusing an empty serial row can remove it from a different count scope.
+                        assert_inventory_scopes_not_count_locked(
+                            [CountStockKey.from_detail(detail)]
+                        )
                         for field, value in dimensions.items():
                             setattr(detail, field, value)
                         detail.subwarehouse_id = row.location.subwarehouse_id
@@ -874,6 +882,11 @@ def post_receipt(user, receipt_id):
 
     try:
         return run_inventory_write_with_retry(operation, operation_name="customer_return.post")
+    except CountScopeFrozen as exc:
+        CustomerReturnReceipt.objects.filter(pk=receipt_id, posted_at__isnull=True).update(
+            posting_error=False, posting_hold_reason=exc.messages[0][:240]
+        )
+        return False
     except Exception:  # Atomic posting rolled back; expose only a business failure.
         logging.getLogger(__name__).exception(
             "Customer return posting failed: receipt=%s", receipt_id

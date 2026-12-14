@@ -340,7 +340,7 @@ def _product_values(product):
         "序列号管理": _yes_no(product.serial_control),
         "批次管理": _yes_no(product.batch_control),
         "启用": _yes_no(product.is_active),
-        "保质期管理": _yes_no(product.expiry_control),
+        "保质期管理": _yes_no(product.requires_expiry_dates),
         "效期基准": product.expiry_basis,
         "保质期天数": product.shelf_life_days,
         "入库有效天数": product.inbound_valid_days,

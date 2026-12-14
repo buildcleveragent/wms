@@ -235,6 +235,37 @@ class ReviewFlowTests(TestCase):
         self.assertEqual((self.close.revision, self.close.review_state), (0, "WAREHOUSE"))
         self.assertFalse(self.close.reviews.exists())
 
+    def test_opening_allows_empty_tracking_values_but_cannot_omit_a_known_expiry(self):
+        from allapp.inventory.daily_close_opening import checked_opening_rows
+
+        uom = ProductUom.objects.create(code="DC-UNIT", name="件")
+        product = Product.objects.create(
+            owner=self.close.owner, code="DC-UNTRACKED", name="普通商品", base_uom=uom
+        )
+        stock = stock_for_owner_order(product, self.close.warehouse, quantity="10")
+
+        def submit_blank_tracking():
+            rows = opening_candidate(self.close, allow_unknown_holds=True)
+            rows[0].update(
+                batch_no=None,
+                serial_no=None,
+                production_date=" ",
+                expiry_date="",
+                allocated_qty="0",
+                locked_qty="0",
+                damaged_qty="0",
+            )
+            return checked_opening_rows(self.close, rows, ARCHIVE, has_files=True)
+
+        (row,) = submit_blank_tracking()
+        self.assertEqual(
+            (row["batch_no"], row["production_date"], row["expiry_date"]), ("", None, None)
+        )
+        stock.expiry_date = self.close.business_date
+        stock.save()
+        with self.assertRaisesMessage(ValidationError, "维度不一致"):
+            submit_blank_tracking()
+
     def test_signed_opening_reconstructs_unknown_holds_with_evidence(self):
         close = self.close
         uom = ProductUom.objects.create(code="DCPCS", name="件")
@@ -349,6 +380,10 @@ class ReviewFlowTests(TestCase):
                 submit(partial)
             scans = TaskScanLog.objects.filter(task=full)
             scans.update(posted_at=None)
+            with self.assertRaises(ValidationError):
+                submit(full)
+            # A dated scan cannot override a conflicting task, even if both precede close.
+            scans.update(posted_at=measured - timedelta(days=1))
             with self.assertRaises(ValidationError):
                 submit(full)
             scans.update(posted_at=measured)

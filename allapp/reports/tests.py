@@ -1,6 +1,7 @@
 import datetime
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -219,7 +220,7 @@ class ReportsWarehouseScopeTests(TestCase):
         self.assertNotIn("999.00", snapshot.html)
         self.assertNotIn("12.50", snapshot.html)
 
-    def test_snapshot_is_v2_and_does_not_modify_v1(self):
+    def test_dispatch_layout_version_preserves_existing_snapshots_and_payload(self):
         task = self._create_dispatch_task()
         v1 = ReportSnapshot.objects.create(
             owner=self.owner,
@@ -235,15 +236,28 @@ class ReportsWarehouseScopeTests(TestCase):
             created_by=self.staff_user,
         )
 
-        v2 = snapshot_dispatch_note(task, self.staff_user, finalize=True)
+        with (
+            patch("allapp.reports.services.DISPATCH_TEMPLATE_VERSION", "v2"),
+            patch("allapp.reports.services.render_to_string", return_value="旧版打印件"),
+        ):
+            v2 = snapshot_dispatch_note(task, self.staff_user, finalize=True)
+        current = snapshot_dispatch_note(task, self.staff_user, finalize=True)
+        repeated = snapshot_dispatch_note(task, self.staff_user, finalize=True)
 
         v1.refresh_from_db()
+        v2.refresh_from_db()
         self.assertEqual(v1.tpl_ver, "v1")
         self.assertEqual(v1.amount_total, Decimal("0"))
         self.assertEqual(v2.tpl_ver, "v2")
-        self.assertTrue(v2.is_final)
-        self.assertEqual(v2.payload["snapshot_version"], "v2")
-        self.assertEqual(v2.amount_total, Decimal("25.00"))
+        self.assertEqual(v2.html, "旧版打印件")
+        self.assertNotEqual(current.pk, v2.pk)
+        self.assertEqual(current.pk, repeated.pk)
+        self.assertEqual(current.tpl_ver, "v3")
+        self.assertIn('class="page-identity"', current.html)
+        self.assertTrue(current.is_final)
+        self.assertEqual(current.payload, v2.payload)
+        self.assertEqual(current.payload["snapshot_version"], "v2")
+        self.assertEqual(current.amount_total, Decimal("25.00"))
 
     def test_invalid_dispatch_source_returns_conflict_instead_of_zero_document(self):
         task = self._create_dispatch_task()

@@ -840,6 +840,8 @@ class InboundTaskViewSet(viewsets.ReadOnlyModelViewSet):
             raise ValidationError("任务未处于可上架状态。")
         if line.to_location_id and line.to_location_id != location.pk:
             raise ValidationError("该任务行已选择其他目标库位，不支持跨库位混合上架。")
+        if line.product.serial_control and (payload["qty"] != 1 or line.qty_plan != 1):
+            raise ValidationError("序列号商品必须逐件上架。")
         current = Decimal(line.qty_done or 0)
         # Shared task lines store four places for counts; putaway still uses three.
         total = (current + payload["qty"]).quantize(Decimal("0.001"))

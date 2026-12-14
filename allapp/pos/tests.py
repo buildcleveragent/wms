@@ -3661,7 +3661,152 @@ class PosApiTests(TestCase):
             Decimal("10.0000"),
         )
 
-    def test_checkout_does_not_combine_sub_millith_inventory_tails(self):
+    def test_serial_sales_and_returns_preserve_one_unit_per_serial(self):
+        self.product.serial_control = True
+        self.product.save()
+        stock = InventoryDetail.objects.get(product=self.product)
+        stock.onhand_qty = 1
+        stock.serial_no = "SN-1"
+        stock.save()
+
+        def buy(number, *quantities):
+            return self.client.post(
+                "/api/pos/checkout/",
+                {
+                    "src_bill_no": number,
+                    "payment": self.payment(sum(map(Decimal, quantities)) * 10),
+                    "items": [
+                        {"product_id": self.product.pk, "qty": qty, "price": "10.0000"}
+                        for qty in quantities
+                    ],
+                },
+                format="json",
+            )
+
+        for i, quantities in enumerate([("0.5",), ("0.5",), ("0.5", "0.5")]):
+            response = buy(f"POS-INVALID-SN-{i}", *quantities)
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertIn("序列号", str(response.data))
+        stock.refresh_from_db()
+        self.assertEqual((stock.onhand_qty, stock.available_qty), (1, 1))
+        self.assertFalse(PosSale.objects.exists())
+        ledger = InventoryTransaction.objects.filter(product=self.product)
+        self.assertFalse(ledger.exists())
+
+        InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            serial_no="SN-2",
+            onhand_qty=1,
+        )
+        sale = buy("POS-WHOLE-SN", "2")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        line = PosSaleLine.objects.get()
+        self.assertCountEqual(
+            ledger.values_list("serial_no", "qty_delta"), [("SN-1", -1), ("SN-2", -1)]
+        )
+        for qty, amount, expected in [("0.5", "5.00", 400), ("1", "10.00", 201)]:
+            response = self.client.post(
+                "/api/pos/returns/",
+                {
+                    "sale_id": line.sale_id,
+                    "reason": "序列号商品退货",
+                    "lines": [{"sale_line_id": line.pk, "qty": qty}],
+                    "refunds": [{"method": "CASH", "amount": amount}],
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, expected, response.data)
+            if expected == 400:
+                self.assertIn("序列号", str(response.data))
+                self.assertFalse(PosReturn.objects.exists())
+                self.assertEqual(ledger.count(), 2)
+        restored = ledger.get(qty_delta=1)
+        self.assertEqual(
+            InventoryDetail.objects.get(product=self.product, available_qty=1).serial_no,
+            restored.serial_no,
+        )
+
+    def test_checkout_respects_whole_packages_in_base_units(self):
+        self.product.break_box_allowed = False
+        self.product.save()
+        package = self.product.packages.get()
+        package.qty_in_base = 6
+        package.save()
+        for qty, expected in [(9, 400), (6, 201)]:
+            response = self.client.post(
+                "/api/pos/checkout/",
+                {
+                    "src_bill_no": f"POS-PACK-{qty}",
+                    "payment": self.payment(qty * 10),
+                    "items": [{"product_id": self.product.pk, "qty": qty, "price": "10"}],
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, expected, response.data)
+        self.assertEqual(InventoryDetail.objects.get(product=self.product).available_qty, 4)
+
+    def test_checkout_and_return_preserve_four_place_batches(self):
+        first = InventoryDetail.objects.get(product=self.product)
+        first.batch_no = "LOT-A"
+        first.onhand_qty = Decimal("0.5005")
+        first.save()
+        second = InventoryDetail.objects.create(
+            owner=self.owner,
+            product=self.product,
+            warehouse=self.warehouse,
+            location=self.location,
+            batch_no="LOT-B",
+            onhand_qty=Decimal("0.4995"),
+            base_unit=self.uom.code,
+        )
+        catalog = self.client.get("/api/pos/products/", {"barcode": self.product.unit_barcode})
+        self.assertEqual(Decimal(catalog.data["results"][0]["available_qty"]), 1)
+        payload = {
+            "src_bill_no": "POS-SPLIT-LOTS",
+            "payment": self.payment("10.00"),
+            "items": [{"product_id": self.product.pk, "qty": "1.000", "price": "10.0000"}],
+        }
+        response = self.client.post("/api/pos/checkout/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        sale_line = PosSaleLine.objects.get(product=self.product)
+        task = WmsTask.objects.get(source_app="pos", ref_no=sale_line.sale.sale_no)
+        self.assertEqual(task.posting_status, "POSTED")
+        for detail in (first, second):
+            line = task.lines.get(plan_meta__source_inventory_detail_id=detail.pk)
+            self.assertEqual(line.qty_plan, detail.onhand_qty)
+            self.assertEqual(line.qty_done, detail.onhand_qty)
+            self.assertEqual(line.scan_logs.get().qty_base_delta, detail.onhand_qty)
+            issue = InventoryTransaction.objects.get(
+                src_id=task.pk, src_line_id=line.pk, tx_type=InvTxType.ISSUE
+            )
+            self.assertEqual(issue.qty_delta, -detail.onhand_qty)
+        self.assertFalse(
+            InventoryDetail.objects.filter(product=self.product)
+            .exclude(onhand_qty=0, allocated_qty=0, available_qty=0)
+            .exists()
+        )
+        self.assertEqual(InventorySummary.objects.get(product=self.product).available_qty, 0)
+
+        returned = self.client.post(
+            "/api/pos/returns/",
+            {
+                "sale_id": sale_line.sale_id,
+                "reason": "整单退回原批次",
+                "lines": [{"sale_line_id": sale_line.pk, "qty": "1.000"}],
+                "refunds": [{"method": "CASH", "amount": "10.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(returned.status_code, 201, returned.data)
+        for detail in (first, second):
+            self.assertEqual(
+                InventoryDetail.objects.get(pk=detail.pk).available_qty, detail.onhand_qty
+            )
+
+    def test_checkout_consumes_exact_sub_millith_tails_without_rounding_up(self):
         tail_product = Product.objects.create(
             owner=self.owner,
             code="POS-TAIL-SKU",
@@ -3678,37 +3823,27 @@ class PosApiTests(TestCase):
             code="SWPOS-01-01-02",
             name="POS Tail Location",
         )
-        for location in (self.location, second_location):
+        for location, available in ((self.location, "0.0006"), (second_location, "0.0003")):
             InventoryDetail.objects.create(
                 owner=self.owner,
                 product=tail_product,
                 warehouse=self.warehouse,
                 location=location,
-                onhand_qty=Decimal("0.0006"),
+                onhand_qty=Decimal(available),
                 allocated_qty=Decimal("0.0000"),
                 locked_qty=Decimal("0.0000"),
                 damaged_qty=Decimal("0.0000"),
                 base_unit=self.uom.code,
             )
 
-        response = self.client.post(
-            "/api/pos/checkout/",
-            {
-                "src_bill_no": "POS-SUB-MILLITH-TAILS",
-                "payment": self.payment("1.00"),
-                "items": [
-                    {
-                        "product_id": tail_product.id,
-                        "qty": "0.001",
-                        "price": "1000.0000",
-                    }
-                ],
-            },
-            format="json",
-        )
-
+        payload = {
+            "src_bill_no": "POS-SUB-MILLITH-TAILS",
+            "payment": self.payment("1.00"),
+            "items": [{"product_id": tail_product.id, "qty": "0.001", "price": "1000.0000"}],
+        }
+        response = self.client.post("/api/pos/checkout/", payload, format="json")
         self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("缺口", response.data["items"][0])
+        self.assertIn("可售 0.0009", response.data["items"][0])
         self.assertFalse(PosSale.objects.filter(src_bill_no="POS-SUB-MILLITH-TAILS").exists())
         self.assertFalse(WmsTask.objects.filter(source_app="pos").exists())
         self.assertFalse(InventoryTransaction.objects.filter(product=tail_product).exists())
@@ -3718,7 +3853,28 @@ class PosApiTests(TestCase):
                 .order_by("id")
                 .values_list("available_qty", flat=True)
             ),
-            [Decimal("0.0006"), Decimal("0.0006")],
+            [Decimal("0.0006"), Decimal("0.0003")],
+        )
+        second = InventoryDetail.objects.get(product=tail_product, location=second_location)
+        second.onhand_qty = Decimal("0.0006")
+        second.save()
+        response = self.client.post("/api/pos/checkout/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            list(
+                InventoryDetail.objects.filter(product=tail_product)
+                .order_by("id")
+                .values_list("available_qty", flat=True)
+            ),
+            [Decimal("0"), Decimal("0.0002")],
+        )
+        self.assertEqual(
+            list(
+                InventoryTransaction.objects.filter(product=tail_product)
+                .order_by("qty_delta")
+                .values_list("qty_delta", flat=True)
+            ),
+            [Decimal("-0.0006"), Decimal("-0.0004")],
         )
 
     def test_checkout_rejects_qty_above_available_stock(self):
@@ -3847,6 +4003,7 @@ class PosApiTests(TestCase):
             min_price=Decimal("1.00"),
             batch_control=False,
             expiry_control=True,
+            shelf_life_days=365,
         )
         expiring_detail = InventoryDetail.objects.create(
             owner=self.owner,
@@ -3906,6 +4063,22 @@ class PosApiTests(TestCase):
             tx_type=InvTxType.ISSUE,
         )
         self.assertEqual(issue_tx.expiry_date, expiring_detail.expiry_date)
+
+        denied = self.client.post(
+            "/api/pos/checkout/",
+            {
+                "src_bill_no": "POS-RECEIPT-FEFO-SHORT",
+                "payment": self.payment("12.00"),
+                "items": [{"product_id": fefo_product.id, "qty": "2.000", "price": "6.0000"}],
+            },
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 400, denied.data)
+        self.assertFalse(PosSale.objects.filter(src_bill_no="POS-RECEIPT-FEFO-SHORT").exists())
+        expiring_detail.refresh_from_db()
+        no_expiry_detail.refresh_from_db()
+        self.assertEqual(expiring_detail.available_qty, Decimal("1.0000"))
+        self.assertEqual(no_expiry_detail.available_qty, Decimal("2.0000"))
 
     def test_sales_list_filters_by_user_warehouse_and_search(self):
         response = self.client.post(

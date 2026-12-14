@@ -5,6 +5,7 @@
 执行层面的按天步骤见：
 
 - [docs/data-accuracy-runbook.md](/wms/docs/data-accuracy-runbook.md)
+- [批次记录、追溯与库存可售规则](inventory-batch-policy.md)
 - [docs/data-accuracy-role-checklist.md](/wms/docs/data-accuracy-role-checklist.md)
 - [docs/data-accuracy-daily-record-template.md](/wms/docs/data-accuracy-daily-record-template.md)
 - [docs/data-accuracy-daily-record-template.csv](/wms/docs/data-accuracy-daily-record-template.csv)
@@ -60,16 +61,16 @@ python manage.py apply_inventory_tracking_repairs /tmp/inventory_tracking_repair
 - `InventorySummary` 是 `owner + product` 粒度，不是仓库粒度；传 `--warehouse` 时，`inventory_summary_vs_detail` 会自动跳过。
 - `--fail-on-issues` 适合挂到 CI、定时任务或月结前阻断。
 - `reconcile_data_accuracy_cleanup --apply-safe-fixes` 只修“安全项”：
-  `InventoryDetail.available_qty` 回算、
+  `InventoryDetail.available_qty` 回算（跳过盘点冻结范围并单列 `frozen` 数量）、
   `InventorySummary` 从明细重建（仅 owner 级，不支持 warehouse 级重建）、
   `Bill` 头金额按 `BillLine` 重算。
   其余差异仍需人工核因后再处理。
-- `export_inventory_tracking_repair_template` 会导出当前仍未通过的批次/效期缺失行，包含 `new_batch_no / new_production_date / new_expiry_date` 空列供人工填写。
+- `export_inventory_tracking_repair_template` 导出强制追溯缺批次、必需日期缺失、日期倒置及序列号缺失的记录。使用 `--preview-batch-requirement` 可额外预览所有商品的可选批次缺口。
 - `export_inventory_tracking_business_reply_sheet` 会把技术修复模板聚合成业务确认表，按 `owner + product + warehouse + location` 分组，便于业务回填真实值。
 - `merge_inventory_tracking_business_reply` 会把业务确认表自动合并回技术修复模板；默认输出一个新的 `.merged.csv` 文件，也可用 `--in-place` 直接覆盖原模板。
 - `apply_inventory_tracking_repairs` 会逐行读取 CSV 并按模型校验后回填到 `InventoryDetail / InventoryTransaction`。
-  命令会整批事务执行，并校验 CSV 里的 `current_*` 字段必须仍和数据库一致；
-  如果期间有人手工改过库存追踪字段，必须先重新导出模板，避免旧模板覆盖新数据。
+  命令按整批事务执行，校验货主、仓库、商品、库位和 `current_*` 字段。未填新值的行跳过。
+  如果范围或追踪字段已变更，请重新导出模板。修改前后的批次均受盘点冻结限制。
 
 ## 命令当前覆盖的检查
 
@@ -84,9 +85,12 @@ python manage.py apply_inventory_tracking_repairs /tmp/inventory_tracking_repair
 - `inventory_transaction_replay_onhand`
   回放全部已过账 `InventoryTransaction.qty_delta`，校验每个库存维度上的 `InventoryDetail.onhand_qty`
 - `inventory_batch_tracking_integrity`
-  校验启用批次管理的商品在 `InventoryDetail / InventoryTransaction` 上是否缺失 `batch_no`
+  按货主当前的强制批次追溯设置检查明细和已过账流水。仅启用商品批次管理时，缺批次记入
+  `inventory.warnings` 的 `optional_batch_no_missing`，不阻断对账或关账
 - `inventory_expiry_tracking_integrity`
-  校验启用效期管理的商品在 `InventoryDetail / InventoryTransaction` 上是否缺失必需效期字段，以及是否存在 `expiry_date < production_date`
+  检查已配置并启用保质期管理商品的必需日期，同时对所有商品检查 `expiry_date < production_date`。
+  旧版默认勾选但未配置任何天数的生产日期基准商品允许缺日期，详见[批次与可售规则](inventory-batch-policy.md)。
+  自然到期的真实库存仍应保留，销售时排除过期库存
 - `inventory_serial_tracking_integrity`
   校验启用序列号管理的商品在 `InventoryDetail / InventoryTransaction` 上是否缺失 `serial_no`、是否存在明细数量超 1、以及事务流水 `abs(qty_delta) != 1`
 

@@ -40,7 +40,7 @@ from allapp.tasking.plugins.handlers import get_posting_handler
 
 from . import services  # 放着 save_receiving_snapshot
 from .admin_scope import TaskChildAdminScopeMixin
-from .counting import create_count_task
+from .counting import assert_count_recordable, create_count_task, lock_count_for_record
 from .models import (
     AdjustLineExtra,
     AdjustTaskExtra,
@@ -448,13 +448,10 @@ def make_extra_inline(entry):
     _ExtraInline.model = extra_model
     _ExtraInline.fk_name = fk
     _ExtraInline.rel_attr_name = entry.rel_attr  # 例如 'reviewlineextra'
+    _ExtraInline.exclude = exclude_cfg
 
     if fields_cfg is not None:
         _ExtraInline.fields = fields_cfg
-        if hasattr(_ExtraInline, "exclude"):
-            delattr(_ExtraInline, "exclude")
-    else:
-        _ExtraInline.exclude = exclude_cfg
     if readonly_cfg:
         _ExtraInline.readonly_fields = readonly_cfg
 
@@ -1814,6 +1811,10 @@ class TaskScanLogInline(admin.TabularInline):
         return formset
 
 
+class _CountSaveError(Exception):
+    """Abort the entire admin change transaction before showing an error."""
+
+
 # 任务行admin
 # ====== 你的 WmsTaskLineAdmin（在此基础上融合行级 Extra Inline） ======
 @admin.register(WmsTaskLine)
@@ -1828,7 +1829,7 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
         "product",
         "from_location",
         "to_location",
-        "qty_plan",
+        "visible_qty_plan",
         "qty_done",
         "src_model",
         "src_id",
@@ -1863,6 +1864,47 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
 
     class Media:
         js = ("tasking/count_blind.js",)  # ← 改个版本号
+
+    @admin.display(description="计划数量", ordering="qty_plan")
+    def visible_qty_plan(self, obj):
+        return None if _is_blind_count(obj) else obj.qty_plan
+
+    def has_change_permission(self, request, obj=None):
+        if not super().has_change_permission(request, obj):
+            return False
+        if obj and obj.task.task_type == WmsTask.TaskType.COUNT:
+            try:
+                assert_count_recordable(obj.task, request.user)
+            except (PermissionDenied, ValidationError):
+                return False
+        return True
+
+    def has_delete_permission(self, request, obj=None):
+        if not super().has_delete_permission(request, obj):
+            return False
+        if obj and obj.task.task_type == WmsTask.TaskType.COUNT:
+            return self.has_change_permission(request, obj)
+        return True
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except _CountSaveError as exc:
+            self.message_user(request, f"盘点录入失败：{exc}", level=messages.ERROR)
+            return redirect(request.path)
+
+    def save_model(self, request, obj, form, change):
+        if change and obj.task.task_type == WmsTask.TaskType.COUNT:
+            # 与盘点服务保持相同的加锁顺序。仅备注可编辑，不能写回旧的盘点进度。
+            try:
+                task = lock_count_for_record(obj.task_id)
+                assert_count_recordable(task, request.user)
+            except ValidationError as exc:
+                raise _CountSaveError(_err_to_text(exc)) from exc
+            obj.refresh_from_db()
+            obj.task = task
+            obj.remark = form.cleaned_data["remark"]
+        super().save_model(request, obj, form, change)
 
     # 任务行 Admin：按所属任务类型追加“行 Extra” Inline（仅 1 个）
     def get_fields(self, request, obj=None):
@@ -1934,7 +1976,7 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
         qs = (
             super()
             .get_queryset(request)
-            .select_related("task", "product", "from_location", "to_location")
+            .select_related("task__counttaskextra", "product", "from_location", "to_location")
         )
         qs = _select_related_all_extras(qs)
 
@@ -2186,6 +2228,43 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
     #         self.message_user(request, "生成 ScanLog 失败，请联系管理员。", level=messages.ERROR)
     #         return
 
+    def save_formset(self, request, form, formset, change):
+        if formset.model is not CountLineExtra:
+            return super().save_formset(request, form, formset, change)
+
+        from allapp.tasking.counting import record_count, submit_count_task
+
+        # 保留 Django 的变更日志。实盘数、差异和扫描记录由盘点服务一起写入。
+        formset.save(commit=False)
+        if len(formset.initial_forms) != 1:
+            raise _CountSaveError("未找到对应的盘点明细。")
+        extra = formset.initial_forms[0]
+        if extra.add_prefix("qty_counted") not in request.POST:
+            raise _CountSaveError("请填写实盘数。")
+        line = form.instance
+        try:
+            record_count(
+                line.task_id,
+                line_id=line.pk,
+                qty_counted=extra.cleaned_data["qty_counted"],
+                client_seq=f"ADMIN-{line.pk}-{timezone.now().timestamp()}",
+                by_user=request.user,
+                source="WEB",
+            )
+            if not (
+                CountLineExtra.objects.filter(line__task_id=line.task_id)
+                .exclude(count_status="COUNTED")
+                .exists()
+            ):
+                submit_count_task(line.task_id, by_user=request.user)
+        except PermissionDenied:
+            raise
+        except ValidationError as exc:
+            raise _CountSaveError(_err_to_text(exc)) from exc
+        except Exception as exc:
+            logger.exception("admin count recording failed (line=%s)", line.pk)
+            raise _CountSaveError("本次修改已回滚，请重试或联系管理员。") from exc
+
     @transaction.atomic
     def save_related(self, request, form, formsets, change):
         from allapp.tasking.services import FINALIZERS, build_scanlog_items, is_task_locked
@@ -2195,7 +2274,7 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
 
         tl: WmsTaskLine = form.instance
         task = getattr(tl, "task", None)
-        if not getattr(tl, "task_id", None) or not task:
+        if not getattr(tl, "task_id", None) or not task or task.task_type == WmsTask.TaskType.COUNT:
             return
 
         # 头部锁定就跳过（更友好：消息提示而非 500）
@@ -2209,32 +2288,6 @@ class WmsTaskLineAdmin(TaskChildAdminScopeMixin, DecimalPrettyInitialMixin, admi
         # 通用：取对应的 LineExtra（不依赖 formsets 顺序/是否为空）
         extra = get_line_extra_generic(tl)
         if not extra:
-            return
-
-        if task.task_type == WmsTask.TaskType.COUNT and task.status in {
-            WmsTask.Status.RELEASED,
-            WmsTask.Status.IN_PROGRESS,
-        }:
-            from allapp.tasking.counting import record_count, submit_count_task
-
-            try:
-                record_count(
-                    task.id,
-                    line_id=tl.id,
-                    qty_counted=extra.qty_counted,
-                    client_seq=f"ADMIN-{tl.id}-{timezone.now().timestamp()}",
-                    by_user=request.user,
-                    source="WEB",
-                )
-                if (
-                    not CountLineExtra.objects.filter(line__task=task)
-                    .exclude(count_status="COUNTED")
-                    .exists()
-                ):
-                    submit_count_task(task.id, by_user=request.user)
-            except Exception as exc:
-                logger.exception("admin count recording failed (line=%s)", tl.id)
-                self.message_user(request, f"盘点录入失败：{exc}", level=messages.ERROR)
             return
 
         # 通用：拼装 scanlog items（按不同扩展的字段自动兼容）

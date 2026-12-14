@@ -1,0 +1,13 @@
+{
+  "direction": "reverse",
+  "count_book": "14.0000",
+  "guard_refused_same_layer": true,
+  "before": "14.0000",
+  "after": "20.0000",
+  "http": 200,
+  "still_locked": true,
+  "transactions": [
+    "-6.0000",
+    "6.0000"
+  ]
+}

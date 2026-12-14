@@ -200,6 +200,17 @@ class InventoryPostingFailClosedTests(TestCase):
         )
         self.assertFalse(InventorySummary.objects.filter(owner=self.owner).exists())
 
+    def test_two_half_receipt_scans_cannot_be_aggregated_into_one_serial(self):
+        self.product.serial_control = True
+        self.product.save()
+        task = self._task()
+        scans = [self._scan(task, qty_base_delta=Decimal("0.5")) for _ in range(2)]
+        for scan in scans:
+            scan.serial_no = "SN-SPLIT"
+            scan.save(update_fields=["serial_no"])
+        self._assert_rejected_without_effects(task, scans, tracked_scans=scans)
+        self.assertFalse(InventoryDetail.objects.filter(serial_no="SN-SPLIT").exists())
+
     def test_none_and_empty_scan_inputs_are_rejected(self):
         for label, scans in (("none", None), ("empty", [])):
             with self.subTest(scans=label):
@@ -470,6 +481,38 @@ class InventoryPostingFailClosedTests(TestCase):
         self.assertEqual(self.detail.onhand_qty, Decimal("7.0000"))
         self.assertEqual(transaction.tx_type, InvTxType.ADJ_LOSS)
         self.assertEqual(transaction.qty_delta, Decimal("-3.0000"))
+
+    def test_serial_adjustment_moves_one_unit_with_the_given_serial(self):
+        self.product.serial_control = True
+        self.product.save()
+
+        def adjust(qty, serial="SN-ADJUST"):
+            return quick_adjust_via_post_task(
+                QuickAdjustInput(
+                    user=None,
+                    owner=self.owner,
+                    warehouse=self.warehouse,
+                    location=self.location,
+                    product=self.product,
+                    qty_base_delta=Decimal(qty),
+                    serial=serial,
+                )
+            )
+
+        with self.assertRaisesMessage(ValueError, "序列号"):
+            adjust("1", serial=None)
+        with self.assertRaisesMessage(ValueError, "序列号"):
+            adjust("0.5")
+        self.assertFalse(WmsTask.objects.exists())
+        self.assertTrue(adjust("1")["ok"])
+        with self.assertRaisesMessage(ValueError, "序列号"):
+            adjust("-0.5")
+        self.assertTrue(adjust("-1")["ok"])
+        self.assertEqual(InventoryDetail.objects.get(serial_no="SN-ADJUST").onhand_qty, 0)
+        self.assertCountEqual(
+            InventoryTransaction.objects.values_list("serial_no", "qty_delta"),
+            [("SN-ADJUST", 1), ("SN-ADJUST", -1)],
+        )
 
     def test_negative_quick_adjustment_keeps_task_line_quantity_nonnegative(self):
         no_batch_detail = InventoryDetail.objects.create(

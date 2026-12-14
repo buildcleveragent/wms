@@ -1,0 +1,36 @@
+{
+  "rows": 1000,
+  "database": "wms_db_test",
+  "runs": [
+    {
+      "create_seconds": 1.0805345250000755,
+      "release_seconds": 2.1881623269996453,
+      "total_seconds": 3.268696851999721,
+      "create_sql_count": 54,
+      "release_sql_count": 65
+    },
+    {
+      "create_seconds": 1.4723533040000802,
+      "release_seconds": 1.7851195349999216,
+      "total_seconds": 3.257472839000002,
+      "create_sql_count": 51,
+      "release_sql_count": 65
+    },
+    {
+      "create_seconds": 1.3459086820002995,
+      "release_seconds": 2.5102466930002265,
+      "total_seconds": 3.856155375000526,
+      "create_sql_count": 51,
+      "release_sql_count": 65
+    }
+  ],
+  "median_seconds": 3.268696851999721,
+  "limit_seconds": 20,
+  "excludes": [
+    "migrations",
+    "fixtures",
+    "password hashing",
+    "cancellation"
+  ],
+  "status": "PASS"
+}

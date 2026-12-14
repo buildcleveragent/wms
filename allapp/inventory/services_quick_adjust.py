@@ -44,6 +44,12 @@ def quick_adjust_via_post_task(data: QuickAdjustInput) -> dict:
     qty_base_delta = Decimal(data.qty_base_delta)
     if qty_base_delta == 0:
         raise ValueError("数量变动不能为 0")
+    serial = (data.serial or "").strip().upper()
+    if data.product.serial_control:
+        if not serial or qty_base_delta not in (-1, 1):
+            raise ValueError("序列号商品必须指定序列号，每次只能增加或减少 1 件。")
+    elif serial:
+        raise ValueError("非序列号商品不能指定序列号。")
 
     # 解析默认库位和仓库
     location = data.location or Location.objects.get(
@@ -107,6 +113,7 @@ def quick_adjust_via_post_task(data: QuickAdjustInput) -> dict:
         # 确保 fp 唯一：使用 UUID 或其他唯一标识
         fp=f"task-{task.id}-line-{task_line.id}",
         scan_snapshot_rev=1,  # 设置扫描快照版本号
+        serial_no=serial or None,
         qty_base_delta=qty_base_delta,
     )
 

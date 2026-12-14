@@ -46,7 +46,9 @@
           @click="selectBrand(brand.id)"
         >
           <text>{{ brand.name }}</text>
-          <text class="brand-count">{{ brand.product_count }} 件</text>
+          <text v-if="brand.id || allBrandCount !== null" class="brand-count">
+            {{ brand.id ? brand.product_count : allBrandCount }} 件
+          </text>
         </view>
       </view>
     </scroll-view>
@@ -68,7 +70,7 @@
 </template>
 
 <script setup>
-import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app'
+import { onLoad, onPullDownRefresh, onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import CartBar from '../../components/CartBar.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -85,9 +87,12 @@ const brandId = ref('')
 const ordering = ref('sort')
 const onlyStock = ref(false)
 const brands = ref([])
+const allBrandCount = ref(null)
 const searchHistory = ref([])
-const page = ref(1)
-const hasMore = ref(true)
+let requestSeq = 0
+let activeQuery
+let nextPage = 1
+const hasMore = ref(false)
 const loading = ref(false)
 const SEARCH_HISTORY_KEY = 'sale_mini_search_history'
 const hotKeywords = ['生鲜', '粮油', '饮品', '纸品', '日用', '热卖']
@@ -95,28 +100,39 @@ const isPriceOrdering = computed(() => ordering.value === 'price_asc' || orderin
 const priceLabel = computed(() => (ordering.value === 'price_desc' ? '价格↓' : ordering.value === 'price_asc' ? '价格↑' : '价格'))
 
 async function load(reset = true) {
-  if (loading.value) return
-  if (!reset && !hasMore.value) return
+  if (!reset && (loading.value || !hasMore.value)) return
+  const seq = ++requestSeq
   if (reset) {
-    page.value = 1
-    hasMore.value = true
-  }
-  loading.value = true
-  try {
-    const data = await productService.list({
+    // 翻页沿用已提交的条件，避免把输入框里尚未搜索的关键词拼到旧列表里。
+    activeQuery = {
       search: search.value,
       category_id: categoryId.value,
       brand_id: brandId.value,
       ordering: ordering.value,
       only_stock: onlyStock.value ? 1 : '',
-      page: page.value,
-    })
+    }
+    nextPage = 1
+    rows.value = []
+    allBrandCount.value = null
+    hasMore.value = false
+  }
+  loading.value = true
+  try {
+    const data = await productService.list({ ...activeQuery, page: nextPage }, { silent: true })
+    if (seq !== requestSeq) return
     const next = data.results || data || []
     rows.value = reset ? next : rows.value.concat(next)
     hasMore.value = Boolean(data.next)
-    page.value += 1
+    if (!activeQuery.brand_id) {
+      allBrandCount.value = data.count ?? (hasMore.value ? null : rows.value.length)
+    }
+    nextPage += 1
+  } catch (err) {
+    if (seq === requestSeq && err?.statusCode !== 401) {
+      uni.showToast({ title: err?.message || '商品加载失败，请重试', icon: 'none' })
+    }
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
@@ -125,7 +141,7 @@ async function loadBrands() {
     category_id: categoryId.value,
   })
   brands.value = [
-    { id: '', name: '全部品牌', product_count: rows.reduce((sum, item) => sum + Number(item.product_count || 0), 0) },
+    { id: '', name: '全部品牌' },
     ...rows,
   ]
   if (brandId.value && !rows.some((item) => String(item.id) === String(brandId.value))) {
@@ -227,6 +243,7 @@ async function init(query = {}) {
   await loadBrands().catch(() => {
     brands.value = []
   })
+  if (requestSeq) return
   if (search.value) saveSearchKeyword()
   load(true)
 }
@@ -234,6 +251,8 @@ async function init(query = {}) {
 onLoad((query = {}) => {
   init(query)
 })
+
+onUnload(() => { requestSeq += 1 })
 
 onReachBottom(() => load(false))
 

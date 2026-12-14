@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "run_id": "7af7c532d8e240718f5646f7360fa002",
+  "status": "PASS",
+  "exit_code": 0,
+  "collected": 7,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/browser.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 7
+  },
+  "subtest_counts": {},
+  "tests": {
+    "scripts/test_real_browser_acceptance.py::RealBrowserAcceptanceTests::test_owner_mall_and_admin_login_against_real_api": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_real_browser_acceptance.py::MovementBrowserAcceptanceTests::test_pda_and_android_scan_sequence_with_real_lost_response": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_boss_browser_acceptance.py::BossBrowserAcceptanceTests::test_login_dashboard_billing_and_export_with_real_http": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_pos_return_browser_acceptance.py::test_pda_recovers_committed_partial_return_after_restart[mixed]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_count_browser_acceptance.py::test_real_count_browser[closure-390]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_count_browser_acceptance.py::test_real_count_browser[closure-1280]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "scripts/test_count_browser_acceptance.py::test_real_count_browser[android-layers-390]": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

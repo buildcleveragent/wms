@@ -1,9 +1,9 @@
 <template>
-  <text class="price">¥{{ money(value) }}</text>
+  <text class="price">¥{{ price(value) }}</text>
 </template>
 
 <script setup>
-import { money } from '../utils/money'
+import { price } from '../utils/money'
 
 defineProps({
   value: {

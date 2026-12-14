@@ -25,6 +25,9 @@
         <view class="hint">发布时按最新库存重新生成明细，并冻结所选范围。当前草稿未冻结库存。</view>
         <view v-if="truncated || task.scope_truncated" class="error">生成明细已达到范围上限并发生截断。发布时将重新检查，超限将拒绝发布。请取消草稿，缩小范围或提高上限后重建。</view>
       </view>
+      <CountResultImport v-if="canRecord" :key="task.id" :task-id="task.id"
+        :disabled="busy || loading" :has-unsaved="hasUnsaved"
+        @working="importWorking = $event" @imported="reload" />
       <BarcodeLookup v-if="isWorking" ref="lookup" :lines="lines" @scan="quickScan" />
       <view v-for="line in lines" :key="line.id" :class="['line', 'card', `count-line-${line.id}`]">
         <view class="line-title">{{ (line.product_display_name || line.product_name) || line.product_sku }}</view>
@@ -32,10 +35,10 @@
         <view class="meta layer">{{ countLayerLabel(line) }}</view>
         <view v-if="line.qty_book !== undefined" class="meta">账面：{{ line.qty_book }}　差异：{{ line.qty_diff }}</view>
         <view v-if="!isDraft" class="entry">
-          <input type="digit" v-model="line._qty" placeholder="实盘数量（可为0）" :disabled="!canRecord || busy || loading"/>
-          <button v-if="canRecord" size="mini" :disabled="busy || line._qty === ''" @click="saveLine(line)">保存</button>
+          <input type="digit" v-model="line._qty" placeholder="实盘数量（可为0）" :disabled="!canRecord || busy || loading || importWorking"/>
+          <button v-if="canRecord" size="mini" :disabled="importWorking || busy || line._qty === ''" @click="saveLine(line)">保存</button>
         </view>
-        <view v-if="!isDraft" :class="['result', { done: line.count_status === 'COUNTED' }]">{{ line.count_status === 'COUNTED' ? `已盘：${line.qty_counted}` : '未盘' }}</view>
+        <view v-if="!isDraft" :class="['result', { done: line.count_status === 'COUNTED' }]">{{ line.count_status === 'COUNTED' ? `已盘：${line.qty_counted}` : '未盘' }}<text v-if="line.carried_from_round"> · 沿用第 {{ line.carried_from_round }} 轮</text></view>
       </view>
       <view class="card actions">
         <template v-if="isDraft && manager">
@@ -44,7 +47,7 @@
         </template>
         <template v-else-if="isWorking">
           <button v-if="task.can_claim && !task.can_record" :disabled="busy || loading" @click="claim">认领任务</button>
-          <button type="primary" :disabled="!canSubmit" @click="submit">完成并提交</button>
+          <button type="primary" :disabled="!canSubmit || importWorking" @click="submit">完成并提交</button>
           <view v-if="hasUnsaved" class="hint">请先保存修改后的实盘数量。</view>
         </template>
         <template v-else-if="task.review_status === 'PENDING' && manager">
@@ -67,10 +70,11 @@ import { api, createIdempotencyUuid } from '@/utils/request'
 import { useAuth } from '@/store/auth'
 import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
 import { publishedCountByListPage, countScopes, countStatus, useCountSession } from '@/utils/counting'
+import CountResultImport from '@/components/CountResultImport.vue'
 import BarcodeLookup from '../../../../frontend/shared/counting/BarcodeLookup.vue'
 import { countLayerLabel } from '../../../../frontend/shared/counting/lines'
 
-const lookup = ref(null)
+const lookup = ref(null), importWorking = ref(false)
 const auth = useAuth(), taskId = ref(0), truncated = ref(false), localError = ref(''), note = ref('')
 const confirm = content => new Promise(resolve => uni.showModal({ title: '确认操作', content, success: result => resolve(result.confirm), fail: () => resolve(false) }))
 const session = useCountSession({ api, auth, confirm })

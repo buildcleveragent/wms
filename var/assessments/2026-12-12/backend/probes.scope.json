@@ -1,0 +1,26 @@
+{
+  "period_warehouse": 726,
+  "pending_event_warehouse": 727,
+  "before": 0,
+  "after": 1,
+  "explicit_warehouse": 0,
+  "failures": [
+    {
+      "name": "billing_event_pricing_completeness",
+      "ok": false,
+      "issue_count": 1,
+      "samples": [
+        {
+          "event_id": 508,
+          "owner_id": 758,
+          "warehouse_id": 727,
+          "service_date": "2026-04-01",
+          "pricing_status": "PENDING",
+          "problems": "pricing_incomplete"
+        }
+      ],
+      "note": "",
+      "skipped": false
+    }
+  ]
+}

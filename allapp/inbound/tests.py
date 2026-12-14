@@ -177,6 +177,91 @@ class InboundWarehouseScopeTests(TestCase):
         self.assertIn(legacy_pda.id, ids)
         self.assertNotIn(formal_receive.id, ids)
 
+    def test_no_order_admin_totals_match_receipt_lines_after_search_and_sort(self):
+        user = get_user_model().objects.create_superuser(username="receipt-admin", password="x")
+        self.client.force_login(user)
+        url = "/admin/inbound/pdanoorderreceive/"
+
+        def receipt(number):
+            return WmsTask.objects.create(
+                task_type="RECEIVE",
+                task_no=number,
+                owner=self.owner,
+                warehouse=self.warehouse,
+                status="COMPLETED",
+                review_status="APPROVED",
+                posting_status="POSTED",
+                posting_note=PDA_NO_ORDER_RECEIVE_NOTE,
+            )
+
+        def scan(line, lot, **values):
+            TaskScanLog.objects.create(
+                task=line.task,
+                task_line=line,
+                product=line.product,
+                owner=self.owner,
+                warehouse=self.warehouse,
+                lot_no=lot,
+                fp=f"{line.pk}-{lot}",
+                scan_snapshot_rev=1,
+                **values,
+            )
+
+        first = receipt("RK-MULTI")
+        second_product = Product.objects.create(
+            owner=self.owner, code="SECOND-ITEM", name="第二项", base_uom=self.base_uom
+        )
+        first_line = first.lines.create(product=self.product, qty_plan=99, qty_done=0)
+        second_line = first.lines.create(product=second_product, qty_plan=99, qty_done=0)
+        scan(first_line, "FIND-A", qty_base_delta=15)
+        scan(first_line, "FIND-B", qty_base_delta=15)
+        scan(first_line, "OLD", qty_base_delta=100, status="IGNORED")
+        scan(second_line, "VALID", qty_base=50)
+        scan(second_line, "REJECT", qty_base_delta=100, review_status="REJECTED")
+        other = receipt("RK-LEGACY")
+        other.lines.create(product=self.product, qty_plan=99, qty_done=Decimal("31.8"))
+
+        def listing(params):
+            response = self.client.get(url, params)
+            self.assertEqual(response.status_code, 200)
+            return response.context["cl"]
+
+        small = receipt("RK-SMALL")
+        for product, qty in ((self.product, 3), (second_product, 5)):
+            line = small.lines.create(product=product, qty_plan=qty, qty_done=0)
+            scan(line, "RECEIVED", qty_base_delta=qty)
+
+        initial = listing({})
+        ordering_index = initial.list_display.index("received_qty")
+        sorted_tasks = list(listing({"o": str(ordering_index)}).result_list)
+        self.assertEqual(
+            [(t.pk, t._qty_done) for t in sorted_tasks],
+            [(small.pk, 8), (other.pk, Decimal("31.8")), (first.pk, 80)],
+        )
+        for term, expected in (
+            ("SECOND-ITEM", {first.pk: 80, small.pk: 8}),
+            ("FIND", {first.pk: 80}),
+        ):
+            with self.subTest(term=term):
+                result = listing({"q": term})
+                self.assertEqual({t.pk: t._qty_done for t in result.result_list}, expected)
+        detail = self.client.get(f"{url}{first.pk}/change/")
+        self.assertContains(detail, "Inbound Product x 30")
+        self.assertContains(detail, "第二项 x 50")
+        self.assertContains(detail, ">30</div>", html=False)
+        self.assertContains(detail, ">50</div>", html=False)
+        self.assertNotContains(detail, "REJECT /")
+
+        # All lines contribute, including those beyond the three-line summary.
+        first.lines.create(product=self.product, qty_plan=90, qty_done=3)
+        first.lines.create(product=self.product, qty_plan=90, qty_done=5)
+        zero = first.lines.create(product=self.product, qty_plan=90, qty_done=7)
+        scan(zero, "ZERO", qty_base_delta=0, qty_base=12)
+        result = listing({"q": "RK-MULTI"})
+        (task,) = result.result_list
+        self.assertEqual(task._qty_done, 88)
+        self.assertTrue(result.model_admin.items_summary(task).endswith("..."))
+
 
 class InboundAuthorizationAndWorkflowTests(TestCase):
     def setUp(self):
@@ -386,6 +471,40 @@ class InboundAuthorizationAndWorkflowTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(WmsTask.objects.filter(task_type=WmsTask.TaskType.RECEIVE).exists())
+
+    def test_empty_tracking_and_omitted_tracking_post_the_same_receipt_once(self):
+        from allapp.inventory.sale_eligibility import sale_layers
+
+        operator = self.user_model.objects.create_user(username="no-tracking-receive")
+        UserRoleScope.objects.create(
+            user=operator,
+            role=UserRoleScope.Role.WAREHOUSE_OPERATOR,
+            warehouse=self.warehouse,
+        )
+        operator.user_permissions.add(self._permission("accounts", "receive_without_order"))
+        client = APIClient()
+        client.force_authenticate(operator)
+        body = {
+            "request_id": "receive-no-tracking-01",
+            "owner_id": self.owner.pk,
+            "warehouse_id": self.warehouse.pk,
+            "location_id": self.location.pk,
+        }
+        for index, values in enumerate(
+            [
+                {"lot_no": None, "mfg_date": "  ", "exp_date": ""},
+                {"batchNumber": None, "productionDate": "", "expiryDate": None},
+                {},
+            ]
+        ):
+            body["items"] = [{"product_id": self.product.pk, "qty": "2", **values}]
+            result = client.post("/api/inbound/receive_without_order/", body, format="json")
+            self.assertEqual(result.status_code, 200 if index else 201, result.data)
+        detail = sale_layers().get(product=self.product)
+        receipt = InventoryTransaction.objects.get(product=self.product)
+        self.assertEqual((detail.available_qty, receipt.qty_delta), (2, 2))
+        for row in (detail, receipt):
+            self.assertEqual((row.batch_no, row.production_date, row.expiry_date), ("", None, None))
 
     def test_receive_without_order_replays_same_request_and_rejects_changed_payload(
         self,

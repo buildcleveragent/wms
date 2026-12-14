@@ -312,6 +312,8 @@ class ProductViewSetTests(TestCase):
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["owner"], self.owner_a.id)
         self.assertEqual(resp.data["purchase_price"], "8.25")
+        self.assertFalse(resp.data["batch_control"])
+        self.assertFalse(resp.data["expiry_control"])
         self.assertEqual(
             Product.objects.get(code="SKU-NEW").purchase_price,
             Decimal("8.25"),
@@ -324,6 +326,143 @@ class ProductViewSetTests(TestCase):
         resp2 = view_list(req2)
         codes = [i["code"] for i in resp2.data]
         self.assertIn("SKU-NEW", codes)
+
+    def test_create_handles_empty_settings_without_discarding_real_tracking_policies(self):
+        view = ProductViewSet.as_view({"post": "create"})
+        cases = [
+            ({"batch_control": None, "expiry_control": " ", "shelf_life_days": ""}, False, "MFG"),
+            ({"expiry_basis": "", "shelf_life_days": 90}, True, "MFG"),
+            ({"expiry_basis": None, "inbound_valid_days": 30}, True, "INBOUND"),
+            ({"expiry_control": False, "shelf_life_days": 90}, False, "MFG"),
+        ]
+        for number, (settings, required, basis) in enumerate(cases):
+            with self.subTest(settings=settings):
+                payload = {
+                    "code": f"SKU-POLICY-{number}",
+                    "name": f"未填管理选项-{number}",
+                    "base_uom": self.uom.id,
+                    "category": self.category.id,
+                    **settings,
+                }
+                req = self.factory.post("/products/", data=payload, format="json")
+                force_authenticate(req, user=self.user_a)
+                resp = view(req)
+                self.assertEqual(resp.status_code, 201, resp.data)
+                item = Product.objects.get(pk=resp.data["id"])
+                self.assertFalse(item.batch_control)
+                self.assertEqual(item.expiry_control, required)
+                self.assertEqual(item.requires_expiry_dates, required)
+                self.assertEqual(item.expiry_basis, basis)
+
+    def test_blank_tracking_options_on_edit_keep_existing_policy_until_explicitly_disabled(self):
+        view = ProductViewSet.as_view({"patch": "partial_update"})
+        product = self.prod_a
+
+        def edit(**changes):
+            req = self.factory.patch(f"/products/{product.pk}/", data=changes, format="json")
+            force_authenticate(req, user=self.user_a)
+            resp = view(req, pk=product.pk)
+            self.assertEqual(resp.status_code, 200, resp.data)
+            product.refresh_from_db()
+
+        blank = {
+            "batch_control": None,
+            "expiry_control": " ",
+            "expiry_basis": "",
+            "shelf_life_days": " ",
+            "inbound_valid_days": "",
+            "expiry_warning_days": "",
+        }
+        edit(name="普通商品改名", **blank)
+        self.assertEqual(product.name, "普通商品改名")
+        self.assertFalse(product.requires_expiry_dates)
+        for basis, field in (("MFG", "shelf_life_days"), ("INBOUND", "inbound_valid_days")):
+            with self.subTest(basis=basis):
+                edit(
+                    batch_control=True,
+                    expiry_control=True,
+                    expiry_basis=basis,
+                    expiry_warning_days=5,
+                    **{field: 60},
+                )
+                edit(**blank)
+                self.assertTrue(product.batch_control)
+                self.assertTrue(product.requires_expiry_dates)
+                self.assertEqual(product.expiry_warning_days, 5)
+                edit(expiry_basis=None, expiry_warning_days=None, **{field: None})
+                self.assertEqual(product.expiry_basis, basis)
+                self.assertEqual(getattr(product, field), 60)
+                self.assertIsNone(product.expiry_warning_days)
+                edit(batch_control=False, expiry_control=False, expiry_basis=None, **{field: None})
+                self.assertFalse(product.batch_control)
+                self.assertFalse(product.expiry_control)
+                self.assertIsNone(product.expiry_basis)
+                self.assertIsNone(getattr(product, field))
+
+    def test_multipart_product_edit_does_not_disable_tracking_by_omission(self):
+        product = self.prod_a
+        add_product_barcode(
+            product=product,
+            barcode="6921168509256",
+            barcode_type=ProductBarcode.BarcodeType.GTIN,
+            is_primary=True,
+        )
+        Product.objects.filter(pk=product.pk).update(
+            serial_control=True, batch_control=True, expiry_control=True, shelf_life_days=90
+        )
+        request = self.factory.put(
+            f"/products/{product.pk}/",
+            {
+                "name": "更新名称",
+                "code": product.code,
+                "category": self.category.pk,
+                "base_uom": self.uom.pk,
+                "batch_control": "",
+                "expiry_control": " ",
+                "shelf_life_days": "",
+            },
+            format="multipart",
+        )
+        force_authenticate(request, user=self.user_a)
+        response = ProductViewSet.as_view({"put": "update"})(request, pk=product.pk)
+        self.assertEqual(response.status_code, 200, response.data)
+        product.refresh_from_db()
+        self.assertEqual(product.name, "更新名称")
+        self.assertEqual(product.gtin, "6921168509256")
+        self.assertTrue(product.is_active)
+        self.assertTrue(product.fefo_required)
+        self.assertTrue(product.serial_control)
+        self.assertTrue(product.batch_control)
+        self.assertTrue(product.requires_expiry_dates)
+        self.assertEqual(product.shelf_life_days, 90)
+        clear = self.factory.patch(f"/products/{product.pk}/", {"gtin": ""}, format="json")
+        force_authenticate(clear, user=self.user_a)
+        response = ProductViewSet.as_view({"patch": "partial_update"})(clear, pk=product.pk)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("gtin", response.data)
+        product.refresh_from_db()
+        self.assertEqual(product.gtin, "6921168509256")
+
+    def test_legacy_expiry_default_accepts_edits_but_new_opt_in_still_needs_a_duration(self):
+        item = self.prod_a
+        item.category = self.category
+        item.expiry_control = True
+        with self.assertRaises(ValidationError) as error:
+            item.full_clean()
+        self.assertIn("shelf_life_days", error.exception.message_dict)
+        Product.objects.filter(pk=item.pk).update(expiry_control=True)
+        item.description = "补录商品信息"
+        item.full_clean()
+        item.save()
+        self.assertFalse(item.requires_expiry_dates)
+        item.shelf_life_days = 90
+        item.full_clean()
+        item.save()
+        self.assertTrue(item.requires_expiry_dates)
+        item.shelf_life_days = None
+        with self.assertRaises(ValidationError) as error:
+            item.full_clean()
+        self.assertIn("shelf_life_days", error.exception.message_dict)
 
     def test_create_rejects_cross_field_identifier_with_field_error(self):
         add_product_barcode(
@@ -1615,8 +1754,9 @@ class ProductExcelImportApiTests(TestCase):
             ).exists()
         )
 
-    def test_positive_quantity_requires_context_and_rejects_controlled_goods(self):
+    def test_positive_quantity_requires_context_and_rejects_serial_goods(self):
         OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
         missing_warehouse = self._post_rows(
             [self._valid_row("PDA-QTY-NO-WH", **{"基本单位数量": 1})]
         )
@@ -1624,7 +1764,7 @@ class ProductExcelImportApiTests(TestCase):
             [
                 self._valid_row(
                     "PDA-QTY-CONTROLLED",
-                    **{"基本单位数量": 1, "批次管理": "是"},
+                    **{"基本单位数量": 1, "序列号管理": "是"},
                 )
             ],
             warehouse_id=self.warehouse.pk,
@@ -1632,7 +1772,20 @@ class ProductExcelImportApiTests(TestCase):
 
         self.assertEqual(missing_warehouse.status_code, 400, missing_warehouse.data)
         self.assertEqual(controlled.status_code, 400, controlled.data)
+        self.assertIn("序列号或保质期管理", str(controlled.data))
         self.assertFalse(Product.objects.filter(code__startswith="PDA-QTY-").exists())
+
+    def test_product_import_accepts_batch_collection_without_making_up_a_lot(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        response = self._post_rows(
+            [self._valid_row("PDA-BATCH", **{"基本单位数量": 2, "批次管理": "是"})],
+            warehouse_id=self.warehouse.pk,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        stock = InventoryDetail.objects.get(product__code="PDA-BATCH")
+        self.assertTrue(stock.product.batch_control)
+        self.assertEqual((stock.onhand_qty, stock.batch_no), (2, ""))
 
     def test_zero_quantity_needs_no_warehouse_or_receive_permission(self):
         response = self._post_rows([self._valid_row("PDA-QTY-ZERO", **{"基本单位数量": 0})])
@@ -1824,6 +1977,43 @@ class ProductExcelImportApiTests(TestCase):
         self.assertEqual(original.name, "导入商品 IMPORT-STABLE")
         self.assertEqual(self.owner.next_sku_sequence, sequence)
         self.assertEqual(Product.objects.filter(owner=self.owner).count(), 1)
+
+    def test_import_receives_unconfigured_legacy_product_without_rewriting_switches(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        row = self._valid_row("LEGACY-AUTO")
+        created = self._post_rows([row])
+        self.assertEqual(created.status_code, 200, created.data)
+        product = Product.objects.get(owner=self.owner, code="LEGACY-AUTO")
+        Product.objects.filter(pk=product.pk).update(
+            batch_control=True, expiry_control=True, expiry_basis="MFG"
+        )
+        reply = self._post_rows([{**row, "基本单位数量": 2}], warehouse_id=self.warehouse.pk)
+        self.assertEqual(reply.status_code, 200, reply.data)
+        product.refresh_from_db()
+        self.assertTrue(product.batch_control and product.expiry_control)
+        self.assertFalse(product.requires_expiry_dates)
+        stock = InventoryDetail.objects.get(product=product)
+        self.assertEqual((stock.available_qty, stock.batch_no, stock.expiry_date), (2, "", None))
+        exported = self.client.get(f"/api/products/export-excel/?owner_id={self.owner.id}")
+        self.assertEqual(exported.status_code, 200)
+        workbook = load_workbook(io.BytesIO(exported.content))
+        sheet = workbook[IMPORT_SHEET_NAME]
+        self.assertEqual(sheet.cell(2, PRODUCT_HEADERS.index("保质期管理") + 1).value, "否")
+        self.assertIsNone(sheet.cell(2, PRODUCT_HEADERS.index("保质期天数") + 1).value)
+        sheet.cell(2, PRODUCT_HEADERS.index("货主编码") + 1, self.other_owner.code)
+        stream = io.BytesIO()
+        workbook.save(stream)
+        self.client.force_authenticate(self.cross_owner_user)
+        imported = self.client.post(
+            "/api/products/import-excel/",
+            {"file": SimpleUploadedFile("legacy.xlsx", stream.getvalue())},
+            format="multipart",
+        )
+        self.assertEqual(imported.status_code, 200, imported.data)
+        copy = Product.objects.get(owner=self.other_owner, code=product.code)
+        self.assertFalse(copy.requires_expiry_dates)
+        self.assertTrue(copy.batch_control)
 
     def test_import_quantity_after_registration_receives_original_product(self):
         OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
@@ -2071,7 +2261,7 @@ class ProductExcelImportApiTests(TestCase):
         self.user = get_user_model().objects.get(pk=self.user.pk)
         self.client.force_authenticate(self.user)
         original = Product.objects.get(code="RECEIVE-GUARD")
-        for field in ("batch_control", "is_active"):
+        for field in ("serial_control", "is_active"):
             with self.subTest(field=field):
                 setattr(original, field, field != "is_active")
                 original.save(update_fields=[field])
@@ -3305,6 +3495,44 @@ class ProductImportCommandTests(TestCase):
         handle.close()
         workbook.save(handle.name)
         return handle.name
+
+    def test_basis_alone_does_not_enable_tracking_or_replace_existing_shelf_life(self):
+        headers = [
+            "owner",
+            "货主商品编码",
+            "name",
+            "base_uom",
+            "category",
+            "效期基准",
+            "保质期天数",
+        ]
+
+        def entry(code, days=None):
+            return [self.owner.code, code, "命令导入商品", "件", self.category.code, "MFG", days]
+
+        def run(command, *rows):
+            path = self._write_workbook([headers, *rows])
+            self.addCleanup(os.unlink, path)
+            call_command(command, "--file", path, "--sheet", "sheet1", "--update")
+
+        run("import_products_excel", entry("CMD-EMPTY"), entry("CMD-MANAGED", 120))
+        optional = Product.objects.get(owner=self.owner, code="CMD-EMPTY")
+        self.assertFalse(optional.expiry_control)
+        managed = Product.objects.get(owner=self.owner, code="CMD-MANAGED")
+        for command in ["import_products_excel", "import_product_master_sheet"]:
+            with self.subTest(command=command):
+                run(command, entry("CMD-MANAGED"))
+                managed.refresh_from_db()
+                self.assertEqual((managed.expiry_control, managed.shelf_life_days), (True, 120))
+
+        Product.objects.filter(pk=optional.pk).update(expiry_control=True, expiry_basis="MFG")
+        path = self._write_workbook([headers])
+        self.addCleanup(os.unlink, path)
+        call_command("export_products_excel", "--owner", self.owner.code, "--file", path)
+        sheet = load_workbook(path).active
+        rows = list(sheet.values)
+        policies = {row[1]: row[rows[0].index("保质期管理")] for row in rows[1:]}
+        self.assertEqual(policies, {"CMD-EMPTY": "否", "CMD-MANAGED": "是"})
 
     def test_import_product_master_sheet_creates_product_and_uom(self):
         path = self._write_workbook(

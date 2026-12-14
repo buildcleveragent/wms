@@ -24,7 +24,7 @@ async function openProductSearch(page) {
     user: { id: 5, username: 'scanner-operator' },
     perms: [], capabilities: { can_receive_without_order: true },
   } }))
-  await page.route('**/api/pda/home-todos/', route =>
+  await page.route(url => url.pathname === '/api/pda/home-todos/', route =>
     route.fulfill({ json: { scope: 'test-warehouse', items: [] } }))
   const owner = { id: 7, name: '键盘扫描测试货主' }
   await page.route('**/api/catalog/owners?**', route =>

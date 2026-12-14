@@ -2,8 +2,37 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
 
 from allapp.baseinfo.models import CarrierCompany, Customer, Employee, Owner, OwnerCustomerBinding
+
+
+class OwnerTraceabilityTests(TestCase):
+    def test_admin_can_opt_one_owner_in_and_out(self):
+        owner = Owner.objects.create(name="批次追溯货主", code="TRACE")
+        other = Owner.objects.create(name="普通货主", code="NORMAL")
+        self.assertFalse(owner.require_batch_traceability)
+        self.client.force_login(get_user_model().objects.create_superuser(username="trace-admin"))
+        url = reverse("admin:baseinfo_owner_change", args=[owner.pk])
+        page = self.client.get(url)
+        self.assertContains(page, "强制批次追溯")
+        self.assertContains(page, "启用前请核对历史流水")
+        self.assertContains(page, "可能影响关账")
+        data = {
+            "name": owner.name,
+            "code": owner.code,
+            "warehouse_bindings-TOTAL_FORMS": "0",
+            "warehouse_bindings-INITIAL_FORMS": "0",
+            "_save": "保存",
+        }
+        for required in (True, False):
+            payload = dict(data, require_batch_traceability="on") if required else data
+            response = self.client.post(url, payload)
+            self.assertEqual(response.status_code, 302)
+            owner.refresh_from_db()
+            other.refresh_from_db()
+            self.assertEqual(owner.require_batch_traceability, required)
+            self.assertFalse(other.require_batch_traceability)
 
 
 class BaseinfoWarehouseScopeTests(TestCase):

@@ -12,8 +12,10 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings
+from django.utils import timezone
 
 from allapp.accounts.models import UserRoleScope
+from allapp.inventory.models import InventoryDetail
 from allapp.outbound.models import OutboundOrder
 from allapp.salesapp import tests as sales_fixtures
 
@@ -23,7 +25,37 @@ ROOT = Path(__file__).resolve().parents[1]
 @override_settings(ALLOWED_HOSTS=["localhost", "127.0.0.1", "testserver"])
 class RealBrowserAcceptanceTests(StaticLiveServerTestCase):
     def test_owner_mall_and_admin_login_against_real_api(self):
+        self._checkout_through_browser(strict=False)
+
+    def test_mall_order_skips_unbatched_stock_when_owner_requires_traceability(self):
+        self._checkout_through_browser(strict=True)
+
+    def test_mall_order_with_only_untracked_stock_and_no_dates(self):
+        self._checkout_through_browser(strict=False, undated=True)
+
+    def _checkout_through_browser(self, *, strict, undated=False):
         sales_fixtures.SaleMiniApiTests.setUp(self)
+        # Exercise both independent settings and verify the physical allocation.
+        self.owner.require_batch_traceability = strict
+        self.owner.save()
+        self.product.batch_control = not strict and not undated
+        self.product.save()
+        unbatched = InventoryDetail.objects.get(product=self.product)
+        if not undated:
+            today = timezone.now().date()
+            unbatched.production_date = today
+            unbatched.expiry_date = today + datetime.timedelta(days=2)
+            unbatched.save()
+            traced = InventoryDetail.objects.create(
+                owner=self.owner,
+                product=self.product,
+                warehouse=self.warehouse,
+                location=self.location,
+                batch_no="TRACE-0001",
+                production_date=today,
+                expiry_date=today + datetime.timedelta(days=10),
+                onhand_qty=2,
+            )
         owner_user = get_user_model().objects.create_user(
             username="browser-owner", password="browser-test-password", owner=self.owner
         )
@@ -34,6 +66,10 @@ class RealBrowserAcceptanceTests(StaticLiveServerTestCase):
             username="browser-admin", password="browser-test-password"
         )
         artifacts = Path(os.environ["WMS_BROWSER_ARTIFACTS"]).resolve()
+        if strict:
+            artifacts = artifacts / "strict-owner"
+        if undated:
+            artifacts = artifacts / "untracked"
         artifacts.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
             ["node", str(ROOT / "scripts/real-browser-acceptance.mjs")],
@@ -49,6 +85,16 @@ class RealBrowserAcceptanceTests(StaticLiveServerTestCase):
         self.assertEqual(line.product_id, self.product.id)
         self.assertEqual(line.base_qty, Decimal("1"))
         self.assertEqual(line.base_price, Decimal("9.50"))
+        unbatched.refresh_from_db()
+        self.assertFalse(unbatched.batch_no)
+        self.assertEqual(unbatched.allocated_qty, 0 if strict else 1)
+        if undated:
+            self.assertFalse(self.product.expiry_control)
+            self.assertIsNone(unbatched.production_date)
+            self.assertIsNone(unbatched.expiry_date)
+        else:
+            traced.refresh_from_db()
+            self.assertEqual(traced.allocated_qty, 1 if strict else 0)
 
 
 @override_settings(
@@ -60,7 +106,7 @@ class RealBrowserAcceptanceTests(StaticLiveServerTestCase):
 )
 class MovementBrowserAcceptanceTests(StaticLiveServerTestCase):
     def test_pda_and_android_scan_sequence_with_real_lost_response(self):
-        from allapp.inventory.models import InventoryDetail, InventoryTransaction
+        from allapp.inventory.models import InventoryTransaction
         from allapp.tasking import relocation, replenishment, test_relocation, test_replenishment
         from allapp.tasking.models import ReplenishmentRequest, WmsTask
 

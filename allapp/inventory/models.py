@@ -23,6 +23,7 @@ from allapp.inventory.daily_close_models import (  # noqa: F401
     InventoryOpeningVersion,
 )
 from allapp.inventory.operation_time import inventory_now
+from allapp.inventory.tracking import SERIAL_QUANTITY_FIELDS, WHOLE_SERIAL_BALANCES
 
 
 # =========================A. 现存量 =========================
@@ -135,12 +136,22 @@ class InventoryHoldBalance(models.Model):
             .filter(pk__in=ids)
             .select_for_update()
             .order_by("pk")
-            .values("id", "is_active", "is_deleted", *fields)
+            .values(
+                "id",
+                "is_active",
+                "is_deleted",
+                *fields,
+                valid_serial_qty=Q(product_serial_control=False) | WHOLE_SERIAL_BALANCES,
+            )
         )
         balances = []
         for row in rows:
             active = row.pop("is_active")
             deleted = row.pop("is_deleted")
+            # The same locked read covers bulk writes and F() reservations that
+            # bypass model validation. Reject before persisting any hold history.
+            if not row.pop("valid_serial_qty") and active and not deleted and not deleting:
+                raise ValidationError("单个序列号的库存和各项占用数量只能是 0 或 1。")
             if not active or deleted or deleting:
                 row["allocated_qty"] = row["locked_qty"] = row["damaged_qty"] = 0
             balances.append(cls(detail_id=row.pop("id"), balance_date=day, **row))
@@ -202,7 +213,8 @@ class InventoryDetailQuerySet(models.QuerySet):
             "warehouse",
             "location",
             "product",
-            *InventoryHoldBalance.BALANCE_FIELDS,
+            *SERIAL_QUANTITY_FIELDS,
+            "product_serial_control",
             "is_active",
             "is_deleted",
         }
@@ -484,6 +496,9 @@ class InventoryDetail(BaseModel):
             if is_serial:
                 if not s:
                     errors["serial_no"] = "序列号管理商品必须填写序列号。"
+                for field in SERIAL_QUANTITY_FIELDS:
+                    if getattr(self, field) not in (0, 1):
+                        errors[field] = "单个序列号的库存和各项占用数量只能是 0 或 1。"
                 self.serial_no = s
                 self.serial_no_norm = s  # 非空
             else:
@@ -492,28 +507,14 @@ class InventoryDetail(BaseModel):
                 self.serial_no = ""
                 self.serial_no_norm = None  # 允许多行 NULL
 
-            # 批次控制
-            if bool(getattr(p, "batch_control", False)):
-                self.batch_no = (self.batch_no or "").strip().upper()
-            # else:
-            #     # if self.batch_no:
-            #     #     errors["batch_no"] = "该商品未启用批次管理，批次号必须留空。"
-            #     # self.batch_no = ""
-
-            # 效期控制
-            if bool(getattr(p, "expiry_control", False)):
-                # 允许 production/expiry 为 NULL；若有值，可加 exp >= prod 的校验
-                if (
-                    self.production_date
-                    and self.expiry_date
-                    and self.expiry_date < self.production_date
-                ):
-                    errors["expiry_date"] = "有效期不得早于生产日期。"
-            # else:
-            #     if self.production_date or self.expiry_date:
-            #         errors["expiry_date"] = "该商品未启用效期管理，生产/到期日必须留空。"
-            #     self.production_date = None
-            #     self.expiry_date = None
+            # 实物批号与日期独立于商品采集偏好，和库存流水采用同一口径。
+            self.batch_no = (self.batch_no or "").strip().upper()
+            if (
+                self.production_date
+                and self.expiry_date
+                and self.expiry_date < self.production_date
+            ):
+                errors["expiry_date"] = "有效期不得早于生产日期。"
 
         if errors:
             raise ValidationError(errors)
@@ -971,17 +972,15 @@ class InventoryTransaction(BaseModel):
             if getattr(p, "serial_control", False):
                 if not self.serial_no:
                     raise ValidationError({"serial_no": "序列号管理商品必须填写序列号"})
-                # 如需强约束：abs(qty_delta)==1，可在此加校验
-            # else:
-            #     if self.serial_no:
-            #         raise ValidationError({"serial_no": "未启用序列号管1理，序列号必须留空"})
+                if self.qty_delta not in (-1, 1):
+                    raise ValidationError({"qty_delta": "单个序列号每次只能增加或减少 1 件。"})
 
-            # if not getattr(p, "batch_control", False) and self.batch_no:
-            #     raise ValidationError({"batch_no": "未启用批次管理，批次号必须留空"})
-            # if not getattr(p, "expiry_control", False) and (
-            #     self.production_date or self.expiry_date
-            # ):
-            #     raise ValidationError({"expiry_date": "未启用效期管1理，生产/到期日必须留空"})
+            if (
+                self.production_date
+                and self.expiry_date
+                and self.expiry_date < self.production_date
+            ):
+                raise ValidationError({"expiry_date": "有效期不得早于生产日期。"})
 
         # 4) 仓库一致性
         if self.location_id and self.location.warehouse_id != self.warehouse_id:

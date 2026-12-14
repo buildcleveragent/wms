@@ -1,0 +1,190 @@
+"""Run at the repository root with APP_ENV=test and PYTHONPATH=$PWD.
+Only summary data is printed. The repository's release fixture replaces Docker,
+systemctl, clock and backup programs. No database, server or real payment calls.
+"""
+import ast
+import configparser
+import fcntl
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import yaml
+
+from allapp.core.test_external_acceptance import measured_capacity
+from allapp.core.test_release_orchestration import release
+from docker.check_volume_access import RELEASE_VOLUMES
+from scripts.release_readiness import evaluate
+from scripts.validate_external_acceptance import capacity_errors, recovery_errors
+
+
+def read(name):
+    return json.loads(Path(name).read_text())
+
+
+def inspect_capacity(root, profile):
+    """Compare the dedicated validator with just the capacity row of release review."""
+    policy = read("docs/release-gates.json")
+    raw = root / "synthetic.json"
+    candidate = {"candidate_id": "synthetic-no-deployment"}
+    result = {"scope": "unit fixtures only, no capacity test or release decision"}
+    for key in ("summary_only", "null_telemetry", "read_801ms"):
+        data = measured_capacity(profile)
+        if key == "null_telemetry":
+            for run in data["runs"]:
+                run["metrics"] = dict.fromkeys(run["metrics"])
+        if key == "read_801ms":
+            data["runs"][0]["read_p95_ms"] = 801
+        raw.write_text(json.dumps(data))
+        record = dict(
+            candidate,
+            gate_id="capacity",
+            status="PASS",
+            finished_at="2026-01-01T00:00:00Z",
+            artifacts=[{"path": raw.name, "sha256": hashlib.sha256(raw.read_bytes()).hexdigest()}],
+        )
+        review = evaluate(
+            candidate, [record], policy, root, now=datetime(2026, 1, 1, 0, 1, tzinfo=timezone.utc)
+        )
+        row = next(x for x in review["pre_release"]["gates"] if x["gate_id"] == "capacity")
+        response = subprocess.run(
+            [sys.executable, "scripts/validate_external_acceptance.py", "capacity", str(raw)],
+            capture_output=True, check=False, text=True, timeout=20,
+        )
+        verdict = json.loads(response.stdout)
+        result[key] = {
+            "summary_errors": len(capacity_errors(data, profile)),
+            "capacity_row_in_readiness": row["status"],
+            "overall_release_permitted": review["release_permitted"],
+            "dedicated_cli": verdict["status"],
+            "dedicated_exit": response.returncode,
+            "first_error": verdict["errors"][:1],
+        }
+    return result
+
+
+def inspect_release(root):
+    status, events = release(root, scenario="observation")
+    names = (
+        "backup database", "backup media", "migrate --noinput", "up -d web",
+        "up -d scheduler boss-check-worker", "systemctl start wms-sale-mini-reconcile.service",
+    )
+    order = {name: next(i for i, event in enumerate(events) if name in event) for name in names}
+    order["last_stop"] = max(i for i, event in enumerate(events) if "stop web scheduler" in event)
+    return {
+        "scope": "mocked Docker, systemd, backups, clock and sleep. Injected heartbeat failure",
+        "event_indexes_zero_based": order,
+        "exit_code": status.returncode,
+        "backup_restore_instructions": "restore the verified database/media backup" in status.stderr,
+        "mount_checks": list(RELEASE_VOLUMES),
+    }
+
+
+def inspect_timers(root):
+    """Use only a temporary lock and the local true binary. Never run the systemd jobs."""
+    commands, calendars = {}, {}
+    for name in ("expire", "reconcile"):
+        config = configparser.ConfigParser(interpolation=None)
+        for suffix in ("timer", "service"):
+            with open(f"deploy/systemd/wms-sale-mini-{name}.{suffix}") as fp:
+                config.read_file(fp)
+        calendars[name] = config["Timer"]["OnCalendar"]
+        commands[name] = shlex.split(config["Service"]["ExecStart"])
+    prefix = [command[:3] for command in commands.values()]
+    assert prefix[0] == prefix[1] and prefix[0][:2] == ["/usr/bin/flock", "-n"]
+    lock = root / "demo.lock"
+    cmd = ["/usr/bin/flock", "-n", str(lock), "/usr/bin/true"]
+    with lock.open("w") as fp:
+        fcntl.flock(fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        concurrent = subprocess.run(cmd, check=False, timeout=5).returncode
+    free = subprocess.run(cmd, check=False, timeout=5).returncode
+    return {
+        "scope": "local lock only, timer behavior in production not measured",
+        "calendar": calendars,
+        "shared_nonblocking_lock": True,
+        "contended_exit": concurrent,
+        "uncontended_exit": free,
+    }
+
+
+def inspect_architecture():
+    """Count source lines and explicit absolute imports, excluding tests and migrations."""
+    listing = subprocess.check_output(
+        ["git", "ls-files", "-c", "-o", "--exclude-standard", "-z", "--", "allapp"]
+    ).decode().split("\0")
+    sizes, imports = {}, Counter()
+    for name in sorted(set(listing)):
+        p = Path(name)
+        if not (p.is_file() and p.suffix == ".py" and len(p.parts) >= 3):
+            continue
+        if "migrations" in p.parts or "tests" in p.parts or p.name == "tests.py":
+            continue
+        if p.name.startswith("test_") or p.name.endswith("_tests.py"):
+            continue
+        source = p.read_text(encoding="utf-8-sig")
+        sizes[name] = len(source.splitlines())
+        origin, targets = p.parts[1], set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                if module.startswith("allapp."):
+                    targets.add(module.split(".")[1])
+        for target in targets - {origin}:
+            imports[(origin, target)] += 1
+    pairs = {
+        f"{a} <-> {b}": [n, imports[(b, a)]]
+        for (a, b), n in sorted(imports.items())
+        if a < b and (b, a) in imports
+    }
+    return {
+        "scope": "allapp Python source by path. Import counts are distinct source files per direction",
+        "file_count": len(sizes),
+        "physical_lines_including_comments_blank": sum(sizes.values()),
+        "files_at_least_1000_lines": sum(n >= 1000 for n in sizes.values()),
+        "largest": dict(Counter(sizes).most_common(8)),
+        "two_way_import_pairs": pairs,
+    }
+
+
+def main():
+    assert os.environ.get("APP_ENV") == "test"
+    profile = read("docs/external-acceptance-profile.json")
+    past = read("var/assessments/2026-11-18/isolated-recovery.json")
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        result = {
+            "head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "capacity": inspect_capacity(root, profile),
+            "release": inspect_release(root),
+            "timer_overlap": inspect_timers(root),
+            "historical_recovery_only": {
+                "errors_under_current_rules": recovery_errors(past, profile),
+                "rpo_seconds": past["rpo_seconds"],
+                "rto_seconds": past["rto_seconds"],
+                "document_pairs": past["committed_document_pairs"],
+            },
+            "ci_yaml": {
+                "build_permissions": jobs["build"]["permissions"],
+                "automated_gate_dependencies": jobs["release-gate"]["needs"],
+                "staging_requires": jobs["deploy-staging"]["needs"],
+            },
+            "architecture": inspect_architecture(),
+        }
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

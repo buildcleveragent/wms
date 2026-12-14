@@ -50,6 +50,7 @@
           <button :disabled="busy || loading" @click="submitReceipt(pendingReceipt)">核对本次验收结果</button>
         </view>
         <template v-else-if="data.allowed_actions.includes('receive')">
+          <text v-if="data.require_batch_traceability" class="warning">该货主要求批次追溯。缺少批次号可退货入库，补录后才能销售。</text>
           <text class="section">登记本次到货</text><text class="hint">本次已验收＝合格＋残次＋拒收。盘点冻结或缺少必要日期时先保存实收，整批待入账。</text>
           <view v-for="(row, index) in receiptForm" :key="row.key" class="card">
             <picker :range="receiptChoices" range-key="choice_label" :value="row.lineIndex" @change="row.lineIndex = Number($event.detail.value); selectReceiptPhotos(row)"><view class="select">{{ receiptChoices[row.lineIndex]?.choice_label }} ▾</view></picker>

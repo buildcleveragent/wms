@@ -1,0 +1,33 @@
+{
+  "posted_tasks": [
+    [
+      "PUTAWAY",
+      "2026-12-12 21:35:15.891487"
+    ],
+    [
+      "RECEIVE",
+      "2026-12-12 21:35:14.439744"
+    ]
+  ],
+  "scans": 0,
+  "movements": [
+    [
+      "RECEIVE",
+      "5.0000"
+    ],
+    [
+      "MOVE_OUT",
+      "-5.0000"
+    ],
+    [
+      "MOVE_IN",
+      "5.0000"
+    ]
+  ],
+  "task_events": 0,
+  "accrual_count": 0,
+  "ready": false,
+  "blockers": {
+    "BILLING_CONTRACT_EVENT_MISSING": 2
+  }
+}

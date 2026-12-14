@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections import defaultdict
 from datetime import date
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 from django.apps import apps
@@ -26,17 +26,24 @@ from allapp.inventory.models import (
     InventoryTransaction,
 )
 from allapp.inventory.operation_time import inventory_now, inventory_operation
-from allapp.inventory.sale_eligibility import locked_sale_layer_ids, sale_layers
+from allapp.inventory.sale_eligibility import locked_sale_layer_ids, sale_layers, sale_shortage_hint
 from allapp.inventory.services import lock_active_inventory_details_for_update
 from allapp.outbound.enums import PricingStatus
 from allapp.outbound.models import OutboundOrder, OutboundOrderLine
 from allapp.products.models import Product
 from allapp.products.pricing import InvalidSalePriceRule, minimum_sale_price
+from allapp.products.quantities import sale_quantity_error, sale_quantity_rules
+from allapp.tasking.counting import (
+    CountStockKey,
+    assert_inventory_not_count_locked,
+    assert_inventory_scopes_not_count_locked,
+)
 from allapp.tasking.models import TaskScanLog, TaskStatusLog, WmsTask, WmsTaskLine
+from allapp.tasking.pick_inventory import pick_quantity_text
 from allapp.tasking.posting_exec import execute_posting_handler
 
 from .access import pos_warehouse_allowed
-from .inventory_trace import resolve_sale_issue_layers
+from .inventory_trace import resolve_sale_issue_layers, restore_sale_cost_layers
 from .models import (
     PosAuditLog,
     PosCustomer,
@@ -307,6 +314,9 @@ def _validate_prices_and_shape(items, products):
     qty_by_product = defaultdict(lambda: ZERO)
     for raw in items:
         product = products[raw["product_id"]]
+        error = sale_quantity_error(_decimal(raw["qty"]), **sale_quantity_rules(product))
+        if error:
+            _error("items", f"{product.code} {error}")
         qty = _q3(raw["qty"])
         price = _price(raw["price"])
         if qty <= 0:
@@ -412,9 +422,15 @@ def _validate_stock(qty_by_product, products, warehouse_id, *, zone_types):
             zone_types=zone_types,
         )
         if available < required_qty:
+            hint = sale_shortage_hint(
+                owner_id=product.owner_id,
+                warehouse_id=warehouse_id,
+                product_id=product_id,
+                zone_types=zone_types,
+            )
             _error(
                 "items",
-                f"{product.code} 可售库存不足，可售 {available}，需要 {required_qty}。",
+                f"{product.code} 可售库存不足，可售 {available}，需要 {required_qty}。{hint}",
             )
 
 
@@ -614,6 +630,7 @@ def _insert_inventory_tx(*, tx_type, detail, qty_delta, sale_line, sale_no, memo
         warehouse_id=detail.warehouse_id,
         location_id=detail.location_id,
         subwarehouse_id=detail.subwarehouse_id,
+        container_id=detail.container_id,
         zone_type=detail.zone_type,
         batch_no=detail.batch_no or "",
         production_date=detail.production_date,
@@ -670,12 +687,8 @@ def _deduct_stock_for_line(sale_line, warehouse_id, sale_no, now, *, zone_type=N
     _refresh_summaries(touched)
 
 
-def _floor_task_qty(value):
-    return _decimal(value).quantize(QTY3, rounding=ROUND_DOWN)
-
-
 def _pos_pick_scan_fp(*, sale_id, sale_line_id, detail_id, qty):
-    normalized_qty = format(_q3(qty), "f")
+    normalized_qty = pick_quantity_text(qty)
     raw = f"POS_SALE|{sale_id}|{sale_line_id}|{detail_id}|{normalized_qty}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -749,7 +762,8 @@ def _create_pos_pick_tasks_and_post(
         order_line = binding["order_line"]
         order = binding["order"]
         task = tasks_by_order[order.id]
-        remaining = _q3(sale_line.qty)
+        # Sales lines use three places. Each physical batch and the remainder use four.
+        remaining = _q4(sale_line.qty)
         candidates = sorted(
             details_by_pair[(sale_line.owner_id, sale_line.product_id)],
             key=lambda detail: (
@@ -763,14 +777,9 @@ def _create_pos_pick_tasks_and_post(
         for detail in candidates:
             if remaining <= 0:
                 break
-            allocatable = _floor_task_qty(min(_q4(detail.available_qty), _q4(detail.onhand_qty)))
-            if allocatable <= 0:
-                continue
-            take = _floor_task_qty(min(allocatable, remaining))
+            take = min(detail.available_qty, detail.onhand_qty, remaining)
             if take <= 0:
                 continue
-
-            from allapp.tasking.counting import assert_inventory_not_count_locked
 
             assert_inventory_not_count_locked(
                 owner_id=detail.owner_id,
@@ -804,14 +813,15 @@ def _create_pos_pick_tasks_and_post(
                     "outbound_order_line_id": order_line.id,
                     "source_inventory_detail_id": detail.id,
                     "subwarehouse_id": detail.subwarehouse_id,
+                    "container_id": detail.container_id,
                     "zone_type": detail.zone_type,
                     "serial_no": detail.serial_no or "",
-                    "reserved_qty": format(take, "f"),
+                    "reserved_qty": pick_quantity_text(take),
                 },
                 created_by=actor,
             )
             task_splits.append((task, task_line, sale_line, detail, take))
-            remaining = _q3(remaining - take)
+            remaining -= take
 
         if remaining > 0:
             _error(
@@ -950,6 +960,9 @@ def _restore_stock_from_sale(sale, user, reason):
         )
     )
 
+    assert_inventory_scopes_not_count_locked(
+        CountStockKey.from_detail(detail) for detail in details.values()
+    )
     touched = set()
     for sale_line, layer in entries:
         detail = details[layer.inventory_detail_id]
@@ -959,13 +972,14 @@ def _restore_stock_from_sale(sale, user, reason):
             detail.onhand_qty - detail.allocated_qty - detail.locked_qty - detail.damaged_qty
         )
         detail.save()
-        InventoryTransaction.objects.create(
+        receipt = InventoryTransaction.objects.create(
             tx_type=InvTxType.RECEIVE,
             owner_id=detail.owner_id,
             product_id=detail.product_id,
             warehouse_id=detail.warehouse_id,
             location_id=detail.location_id,
             subwarehouse_id=detail.subwarehouse_id,
+            container_id=detail.container_id,
             zone_type=detail.zone_type,
             batch_no=detail.batch_no or "",
             production_date=detail.production_date,
@@ -979,6 +993,9 @@ def _restore_stock_from_sale(sale, user, reason):
             memo=(reason or "POS_VOID")[:255],
             posted_at=now,
             posting_batch=batch_no[:40],
+        )
+        restore_sale_cost_layers(
+            receipt=receipt, detail=detail, issues=[layer], already_returned=ZERO, user=user
         )
         touched.add((detail.owner_id, detail.product_id))
     _refresh_summaries(touched)
@@ -1016,7 +1033,7 @@ def _allocated_return_amount(*, sale_qty, sale_amount, returned_qty, returned_am
     return _money(cumulative_amount - returned_amount)
 
 
-def _restore_stock_for_return_lines(return_lines, return_no, now):
+def _restore_stock_for_return_lines(return_lines, return_no, now, user):
     return_lines = list(return_lines)
     if not return_lines:
         return
@@ -1085,6 +1102,7 @@ def _restore_stock_for_return_lines(return_lines, return_no, now):
                     first_issue_id[detail_id],
                     return_line,
                     take,
+                    already_restored,
                 )
             )
             restored[(sale_line.id, detail_id)] = _q4(already_restored + take)
@@ -1096,8 +1114,12 @@ def _restore_stock_for_return_lines(return_lines, return_no, now):
                 f"{sale_line.product.code} 原扣减库存不足，无法回补 {remaining}。",
             )
 
+    # Partial returns may restore only a subset of the original issue layers.
+    assert_inventory_scopes_not_count_locked(
+        CountStockKey.from_detail(details[detail_id]) for _, _, detail_id, *_ in planned
+    )
     touched = set()
-    for owner_id, product_id, detail_id, _issue_id, return_line, qty in sorted(
+    for owner_id, product_id, detail_id, _issue_id, return_line, qty, previous in sorted(
         planned,
         key=lambda item: (item[0], item[1], item[2], item[3], item[4].id),
     ):
@@ -1107,13 +1129,14 @@ def _restore_stock_for_return_lines(return_lines, return_no, now):
             detail.onhand_qty - detail.allocated_qty - detail.locked_qty - detail.damaged_qty
         )
         detail.save()
-        InventoryTransaction.objects.create(
+        receipt = InventoryTransaction.objects.create(
             tx_type=InvTxType.RECEIVE,
             owner_id=detail.owner_id,
             product_id=detail.product_id,
             warehouse_id=detail.warehouse_id,
             location_id=detail.location_id,
             subwarehouse_id=detail.subwarehouse_id,
+            container_id=detail.container_id,
             zone_type=detail.zone_type,
             batch_no=detail.batch_no or "",
             production_date=detail.production_date,
@@ -1127,6 +1150,17 @@ def _restore_stock_for_return_lines(return_lines, return_no, now):
             memo="POS_RETURN",
             posted_at=now,
             posting_batch=return_no[:40],
+        )
+        restore_sale_cost_layers(
+            receipt=receipt,
+            detail=detail,
+            issues=[
+                item
+                for item in resolved[return_line.sale_line_id]
+                if item.inventory_detail_id == detail_id
+            ],
+            already_returned=previous,
+            user=user,
         )
         touched.add((owner_id, product_id))
     _refresh_summaries(touched)
@@ -1802,6 +1836,8 @@ def _create_pos_return_once(
     amount_by_line = defaultdict(lambda: ZERO)
     for raw in lines:
         sale_line = sale_lines[int(raw["sale_line_id"])]
+        if sale_line.product.serial_control and _decimal(raw["qty"]) % 1:
+            _error("items", f"{sale_line.product.code} 序列号商品必须按整件退货。")
         qty = _q3(raw["qty"])
         if qty <= 0:
             _error("items", "退货数量必须大于 0。")
@@ -1878,6 +1914,7 @@ def _create_pos_return_once(
         created_return_lines,
         return_order.return_no,
         now,
+        user,
     )
 
     for refund in refund_lines:

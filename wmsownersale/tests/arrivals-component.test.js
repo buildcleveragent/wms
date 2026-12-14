@@ -8,6 +8,50 @@ function render(props={}){const w=mount(Workspace,{props:{transport:{request},vi
 beforeEach(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});request=vi.fn().mockResolvedValue(record());global.uni={showModal:vi.fn(o=>o.success({confirm:true,content:'确认原因'}))}})
 afterEach(()=>{wrappers.splice(0).forEach(w=>w.unmount());vi.useRealTimers()})
 describe('到货预报与PDA共同页面',()=>{
+ it('提示盘点冻结，解冻后重试原批次并清除提示',async()=>{
+  const held=record()
+  Object.assign(held.batches[0],{
+   stage:'APPROVED',posting_error:true,posting_hold_reason:'盘点冻结，本批收货未入账。验收记录已保留，请仓管在解冻后重试入账。',
+   allowed_actions:['retry-posting']
+  })
+  request.mockResolvedValueOnce(held)
+  const w=render({warehouse:true,manager:true})
+  await flushPromises()
+  expect(w.text()).toContain('盘点冻结')
+  const posted=record()
+  Object.assign(posted.batches[0],{stage:'POSTED',allowed_actions:[]})
+  request.mockResolvedValueOnce(posted)
+  await button(w,'重试入账').trigger('click')
+  await flushPromises()
+  expect(request.mock.lastCall[0].url).toContain('/batches/2/actions/retry-posting/')
+  expect(w.text()).not.toContain('盘点冻结')
+  expect(w.text()).toContain('收货已入账')
+  expect(button(w,'重试入账')).toBeUndefined()
+ })
+ it('上架冻结时区分已入账的收货和未入账的上架',async()=>{
+  const held=record()
+  Object.assign(held.batches[0],{
+   stage:'POSTED',posting_error:true,putaway_task_id:4,putaway_status:'FAILED',
+   posting_hold_reason:'盘点冻结，上架未入账。账面库存仍在收货库位，请仓管在解冻后重试入账。',
+   allowed_actions:['retry-posting']
+  })
+  request.mockResolvedValueOnce(held)
+  const w=render({warehouse:true,manager:true})
+  await flushPromises()
+  expect(w.text()).toContain('收货已入账')
+  expect(w.text()).toContain('上架未入账')
+  expect(w.text()).toContain('仍在收货库位')
+  expect(w.text()).toContain('上架：审核通过，待重试入账')
+  expect(w.text()).not.toContain('待作业／审核入账')
+ })
+ it('其他入账失败仍提示仓管核对',async()=>{
+  const failed=record()
+  failed.batches[0].posting_error=true
+  request.mockResolvedValueOnce(failed)
+  const w=render()
+  await flushPromises()
+  expect(w.text()).toContain('验收记录已保留，请仓管核对后重试')
+ })
  it('采购参考价预填，无参考价留空仍可保存草稿',async()=>{
   request.mockResolvedValueOnce({
    suppliers:[{id:1,name:'供应商'}],warehouses:[{id:2,name:'仓库'}],

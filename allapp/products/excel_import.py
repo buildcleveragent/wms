@@ -438,6 +438,7 @@ def _write_instruction_sheet(sheet) -> None:
             _joined_text(
                 "基本单位数量留空或填 0 时仅建档；填写正数时，上传页必须选择仓库，",
                 "系统使用该仓库的默认收货库位立即完成无订单收货。",
+                "自动收货不记录批次号。强制批次追溯货主需补录批次号后才能销售。",
                 "已有商品补填数量时沿用原编号和 SKU，不修改档案。",
                 "编码与标准贸易条码都为空时，按同货主下名称、品牌、型号、规格完整匹配；品牌或型号缺失且已有同名商品时须填写商品编码；",
                 "有多个候选或资料不一致时，请填写已有货主商品编码并核对资料。",
@@ -1390,11 +1391,11 @@ class ProductExcelImporter:
         if receipt_qty > 0:
             if not product.is_active:
                 self._error(row_number, "基本单位数量", "自动收货的商品必须启用。")
-            if product.serial_control or product.batch_control or product.expiry_control:
+            if product.serial_control or product.requires_expiry_dates:
                 self._error(
                     row_number,
                     "基本单位数量",
-                    "序列号、批次或保质期管理商品不能在商品导入中自动收货，请使用专用收货流程。",
+                    "序列号或保质期管理商品不能在商品导入中自动收货，请使用专用收货流程。",
                 )
 
         package_qty_value = values.get("包装换算数量")

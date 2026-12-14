@@ -1,8 +1,9 @@
 <template>
   <view class="lookup">
     <view class="scan">
-      <input v-model="code" placeholder="扫描或输入商品条码" @input="clearSelection" @confirm="locate(code)" />
-      <button size="mini" @click="$emit('scan')">扫码</button>
+      <input class="scan-code" :value="code" placeholder="扫描或输入商品条码"
+        @input="edit($event.detail.value)" @confirm="locate($event.detail.value)" />
+      <button class="scan-trigger" size="mini" @click="$emit('scan')">扫码</button>
     </view>
     <view v-if="candidates.length" class="matches">
       <view>匹配到多条盘点明细，请选择实际库位和货品。</view>
@@ -28,6 +29,13 @@ const selectedId = ref(null)
 function clearSelection() {
   selectedId.value = null
   candidates.value = []
+}
+function edit(value) {
+  // uni-app may deliver the last input after Enter. Keep the matching lot choices.
+  const raw = String(value ?? '')
+  if (raw.trim().toUpperCase() === code.value) return
+  clearSelection()
+  code.value = raw
 }
 function reset() {
   clearSelection()
@@ -60,8 +68,11 @@ defineExpose({ locate, reset, barcodeFor })
 <style scoped>
 .lookup { background: white; border-radius: 16rpx; padding: 22rpx; margin-bottom: 18rpx; }
 .scan { display: flex; align-items: center; gap: 16rpx; }
-.scan input { flex: 1; min-width: 0; border: 1rpx solid #cbd5e1; border-radius: 10rpx; padding: 16rpx; }
-.scan button { margin: 0; }
+.scan .scan-code {
+  flex: 1; min-width: 0; height: 44px; box-sizing: border-box;
+  border: 1rpx solid #cbd5e1; border-radius: 10rpx; padding: 0 10px;
+}
+.scan .scan-trigger { margin: 0; min-height: 44px; line-height: 44px; }
 .matches { margin-top: 16rpx; }
 .choices { max-height: 36vh; }
 .count-candidate { margin: 10rpx 0; text-align: left; font-size: 26rpx; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }

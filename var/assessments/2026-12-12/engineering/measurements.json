@@ -1,0 +1,371 @@
+{
+  "tests": {
+    "engineering": {
+      "raw_sha256": "ae9eac216e6887629947d9d274aebc07d5b8a67d0501e856990639ab1a3be0d5",
+      "outcomes": {
+        "PASS": 117
+      },
+      "subtests": {},
+      "collected": 117,
+      "junit_counts": {
+        "tests": 117,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "seconds": 52.339,
+      "by_file": {
+        "allapp/core/test_coverage_gate.py": 8,
+        "allapp/core/test_external_acceptance.py": 25,
+        "allapp/core/test_wms_capacity.py": 20,
+        "allapp/core/test_release_readiness.py": 16,
+        "allapp/core/test_release_configuration.py": 11,
+        "allapp/core/test_release_orchestration.py": 37
+      },
+      "nodeids": [
+        "allapp/core/test_coverage_gate.py::test_coverage_thresholds_do_not_round_up_or_accept_missing_business_entries",
+        "allapp/core/test_coverage_gate.py::test_combine_reports_coverage_from_both_named_artifacts",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[missing-functional]",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[missing-migrations]",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[corrupt-functional]",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[corrupt-migrations]",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[empty-functional]",
+        "allapp/core/test_coverage_gate.py::test_combine_fails_on_invalid_required_shard[empty-migrations]",
+        "allapp/core/test_external_acceptance.py::test_complete_measured_capacity_contract",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[None]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[0]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[False]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[-1]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[inf]",
+        "allapp/core/test_external_acceptance.py::test_capacity_telemetry_requires_recorded_finite_nonnegative_numbers[nan]",
+        "allapp/core/test_external_acceptance.py::test_capacity_reports_every_metric_missing_from_a_run",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[started_requests-0]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[unsent_requests-1]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[timeout_requests-20]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[measured_seconds-10]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[read_samples-0]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[read_p95_ms-801]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[write_p95_ms-1501]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[inventory_errors-1]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[financial_errors-1]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[active_roles-value9]",
+        "allapp/core/test_external_acceptance.py::test_partial_or_incorrect_capacity_never_passes[metrics-value10]",
+        "allapp/core/test_external_acceptance.py::test_empty_capacity_cannot_be_reported_as_zero_error_success",
+        "allapp/core/test_external_acceptance.py::test_recovery_requires_measured_consistent_database_media_and_business_checks",
+        "allapp/core/test_external_acceptance.py::test_photos_match_restored_documents_in_both_directions",
+        "allapp/core/test_external_acceptance.py::test_logical_dump_only_tolerates_unique_index_display_order",
+        "allapp/core/test_external_acceptance.py::test_manual_summary_count_cannot_replace_individual_signed_results",
+        "allapp/core/test_wms_capacity.py::test_roster_requires_unique_accounts_and_balances_every_phase",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[pda-False-/api/inbound/pda/tasks/2/-response0]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[pda-True-/api/inbound/pda/tasks/2/record-putaway/-response1]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[pos-True-/api/pos/checkout/-response2]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[pos-False-/api/pos/shifts/current/-response3]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[owner-False-/api/inbound/orders/2/-response4]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[mall-False-/api/sale-mini/cart/?owner_id=2-response5]",
+        "allapp/core/test_wms_capacity.py::test_business_calls_require_a_real_scoped_response[reports-False-/api/reports/boss/inventory/?warehouse=1-response6]",
+        "allapp/core/test_wms_capacity.py::test_counters_separate_timeouts_failed_and_unsent",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[240.000-None-3-None-240-True]",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[30.000-None-3-5-30-True]",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[239.999-None-3-None-240-False]",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[240-arrival3-3-None-240-False]",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[240-None-5-None-240-False]",
+        "allapp/core/test_wms_capacity.py::test_pda_preflight_checks_the_planned_writes[240-None-3-4-240-False]",
+        "allapp/core/test_wms_capacity.py::test_report_requires_visible_inventory[0-COMPLETE]",
+        "allapp/core/test_wms_capacity.py::test_report_requires_visible_inventory[2-UNAVAILABLE]",
+        "allapp/core/test_wms_capacity.py::test_telemetry_fails_closed_on_missing_provider_or_counter_reset",
+        "allapp/core/test_wms_capacity.py::test_four_window_assembly_uses_raw_slots_server_samples_and_native_reconciliation",
+        "allapp/core/test_wms_capacity.py::test_global_or_out_of_scope_account_cannot_fill_an_owner_slot",
+        "allapp/core/test_release_readiness.py::test_pre_release_can_pass_before_any_production_observation",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[FAIL]",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[RUNNING]",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[ABORTED]",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[SKIPPED]",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[BLOCKED]",
+        "allapp/core/test_release_readiness.py::test_security_gate_never_passes_via_later_observation[NOT_RUN]",
+        "allapp/core/test_release_readiness.py::test_open_pdf_resource_risk_blocks_release_but_not_completed_local_work",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[candidate]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[digest]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[missing]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[stale]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[duplicate]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[short-observation]",
+        "allapp/core/test_release_readiness.py::test_incomplete_or_mismatched_evidence_is_not_accepted[image]",
+        "allapp/core/test_release_readiness.py::test_same_image_fresh_scan_updates_conclusion_without_rebuild",
+        "allapp/core/test_release_configuration.py::test_health_probe_stays_http_but_business_routes_redirect",
+        "allapp/core/test_release_configuration.py::test_volume_probe_preserves_existing_files_and_cleans_up",
+        "allapp/core/test_release_configuration.py::test_private_storage_overrides_must_use_the_backed_up_mount",
+        "allapp/core/test_release_configuration.py::test_lint_excludes_only_historical_evidence_not_executable_source",
+        "allapp/core/test_release_configuration.py::test_volume_probe_rejects_unwritable_existing_entries",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/staticfiles]",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/media]",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/private_arrivals]",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/private_returns]",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/private_exports]",
+        "allapp/core/test_release_configuration.py::test_release_probe_rejects_io_failure_on_each_mounted_volume[/app/private_close]",
+        "allapp/core/test_release_orchestration.py::test_all_writers_stop_before_migration_and_start_the_candidate[success-production]",
+        "allapp/core/test_release_orchestration.py::test_all_writers_stop_before_migration_and_start_the_candidate[success-staging]",
+        "allapp/core/test_release_orchestration.py::test_all_writers_stop_before_migration_and_start_the_candidate[warming-up-production]",
+        "allapp/core/test_release_orchestration.py::test_all_writers_stop_before_migration_and_start_the_candidate[warming-up-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[migration-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[migration-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[startup-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[startup-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[missing-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[missing-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[duplicate-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[duplicate-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[old-image-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[old-image-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[stopped-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[stopped-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[stale-heartbeat-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[stale-heartbeat-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[old-heartbeat-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[old-heartbeat-staging]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[observation-production]",
+        "allapp/core/test_release_orchestration.py::test_release_failure_stops_every_writer[observation-staging]",
+        "allapp/core/test_release_orchestration.py::test_lingering_writer_blocks_restore_after_migration_failure",
+        "allapp/core/test_release_orchestration.py::test_failed_preflight_preserves_running_services[production]",
+        "allapp/core/test_release_orchestration.py::test_failed_preflight_preserves_running_services[staging]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[backup-database]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[backup-media]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[missing-receipt]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[missing-private]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[mixed-snapshots]",
+        "allapp/core/test_release_orchestration.py::test_backup_failure_resumes_only_previous_writers_before_migration[lingering-writer]",
+        "allapp/core/test_release_orchestration.py::test_failed_old_container_restart_keeps_timers_off",
+        "allapp/core/test_release_orchestration.py::test_backup_abort_preserves_previously_inactive_timer",
+        "allapp/core/test_release_orchestration.py::test_activating_payment_job_drains_before_backup",
+        "allapp/core/test_release_orchestration.py::test_active_unscheduled_writer_prevents_freeze[legacy]",
+        "allapp/core/test_release_orchestration.py::test_active_unscheduled_writer_prevents_freeze[oneoff]",
+        "allapp/core/test_release_orchestration.py::test_ci_calls_the_shared_staging_entrypoint"
+      ]
+    },
+    "pdf": {
+      "raw_sha256": "312ef2b861b40008d7fd1b0595a9cfa5ce52357a2fdce5a6a71c041c52532f60",
+      "outcomes": {
+        "PASS": 6
+      },
+      "subtests": {},
+      "collected": 6,
+      "junit_counts": {
+        "tests": 6,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "seconds": 28.872,
+      "by_file": {
+        "allapp/reports/test_pdf_resource_limits.py": 6
+      },
+      "nodeids": [
+        "allapp/reports/test_pdf_resource_limits.py::test_real_isolated_pdf_retains_chinese_and_releases_slot",
+        "allapp/reports/test_pdf_resource_limits.py::test_active_render_rejects_another_process_without_queueing",
+        "allapp/reports/test_pdf_resource_limits.py::test_timeout_kills_and_reaps_child_before_releasing_slot",
+        "allapp/reports/test_pdf_resource_limits.py::test_memory_limit_fails_safely_and_releases_slot",
+        "allapp/reports/test_pdf_resource_limits.py::test_large_input_is_rejected_before_starting_a_renderer",
+        "allapp/reports/test_pdf_resource_limits.py::test_output_file_limit_is_enforced_by_worker"
+      ]
+    }
+  },
+  "dispatch_pdf": {
+    "risk": "R-PDF-RESOURCE",
+    "risk_status": "REVIEW_REQUIRED",
+    "production_limits_implemented": true,
+    "scope": "synthetic local measurement; not a production capacity or DoS guarantee",
+    "samples": [
+      {
+        "rows": 1,
+        "input_html_bytes": 3634,
+        "pdf_bytes": 299042,
+        "elapsed_seconds": 7.604,
+        "peak_rss_kib": 166564,
+        "web_process_peak_rss_kib": 166692,
+        "renderer_memory_bytes": 1073741824,
+        "renderer_cpu_seconds": 120,
+        "renderer_timeout_seconds": 150,
+        "renderer_concurrency_per_container": 1,
+        "weasyprint": "70.0",
+        "python": "3.12.3",
+        "status": "MEASURED",
+        "file_sha256": "02b517f33eacabab7ef1e0413a3b8aceec18362a489f52607ccbcd8600d214b8",
+        "pages": 1,
+        "rows_per_page": [
+          1
+        ],
+        "codes_in_expected_order_exactly_once": true,
+        "has_expected_total": true,
+        "has_cjk_text": true,
+        "where_found": {
+          "document_number": [
+            1
+          ],
+          "customer": [
+            1
+          ],
+          "signature": [
+            1
+          ],
+          "amount_due": [
+            1
+          ]
+        },
+        "unsupported_selectors": [
+          "::note-call ",
+          "::note-marker ",
+          "::note-callback "
+        ]
+      },
+      {
+        "rows": 100,
+        "input_html_bytes": 36506,
+        "pdf_bytes": 324332,
+        "elapsed_seconds": 23.901,
+        "peak_rss_kib": 166912,
+        "web_process_peak_rss_kib": 167296,
+        "renderer_memory_bytes": 1073741824,
+        "renderer_cpu_seconds": 120,
+        "renderer_timeout_seconds": 150,
+        "renderer_concurrency_per_container": 1,
+        "weasyprint": "70.0",
+        "python": "3.12.3",
+        "status": "MEASURED",
+        "file_sha256": "85716e1e7711cb2580490cbb552838b7486b140ecef7496dff1390305be81053",
+        "pages": 7,
+        "rows_per_page": [
+          15,
+          17,
+          17,
+          17,
+          17,
+          17,
+          0
+        ],
+        "codes_in_expected_order_exactly_once": true,
+        "has_expected_total": true,
+        "has_cjk_text": true,
+        "where_found": {
+          "document_number": [
+            1
+          ],
+          "customer": [
+            1
+          ],
+          "signature": [
+            7
+          ],
+          "amount_due": [
+            7
+          ]
+        },
+        "unsupported_selectors": [
+          "::note-call ",
+          "::note-marker ",
+          "::note-callback "
+        ],
+        "last_page_text": "金额：1900.00 （￥ 合成金额） 共 100 行 拣货员： 复核员： 配送员： 装车检核： 客户签名："
+      },
+      {
+        "rows": 1000,
+        "input_html_bytes": 335308,
+        "pdf_bytes": 556480,
+        "elapsed_seconds": 115.715,
+        "peak_rss_kib": 276568,
+        "web_process_peak_rss_kib": 170236,
+        "renderer_memory_bytes": 1073741824,
+        "renderer_cpu_seconds": 120,
+        "renderer_timeout_seconds": 150,
+        "renderer_concurrency_per_container": 1,
+        "weasyprint": "70.0",
+        "python": "3.12.3",
+        "status": "MEASURED",
+        "file_sha256": "90c54c8187899897a7e8f5ed79c7a936c0d0252785e56fe6194d36fec43698d8",
+        "pages": 59,
+        "rows_per_page": [
+          15,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          16
+        ],
+        "codes_in_expected_order_exactly_once": true,
+        "has_expected_total": true,
+        "has_cjk_text": true,
+        "where_found": {
+          "document_number": [
+            1
+          ],
+          "customer": [
+            1
+          ],
+          "signature": [
+            59
+          ],
+          "amount_due": [
+            59
+          ]
+        },
+        "unsupported_selectors": [
+          "::note-call ",
+          "::note-marker ",
+          "::note-callback "
+        ]
+      }
+    ]
+  }
+}

@@ -14,6 +14,8 @@ from allapp.core.choices import ZoneType
 from allapp.core.models import DocSequence
 from allapp.inventory.locking import lock_warehouses_for_inventory_write
 from allapp.inventory.models import InventoryDetail
+from allapp.inventory.sale_eligibility import sale_layers
+from allapp.tasking.counting import inventory_count_frozen
 from allapp.tasking.models import (
     ReplenishLineExtra,
     ReplenishmentPolicy,
@@ -64,41 +66,48 @@ def _round_down_multiple(qty: Decimal, multiple: Decimal) -> Decimal:
     return q3((qty / multiple).to_integral_value(rounding=ROUND_FLOOR) * multiple)
 
 
-def target_available(policy: ReplenishmentPolicy) -> Decimal:
-    value = (
-        InventoryDetail.objects.filter(
-            owner_id=policy.owner_id,
-            warehouse_id=policy.warehouse_id,
-            product_id=policy.product_id,
-            location_id=policy.target_location_id,
-            is_active=True,
-        ).aggregate(total=Sum("available_qty"))["total"]
-        or 0
+def target_available(policy: ReplenishmentPolicy, *, for_sale=False) -> Decimal:
+    layers = InventoryDetail.objects.filter(
+        owner_id=policy.owner_id,
+        warehouse_id=policy.warehouse_id,
+        product_id=policy.product_id,
+        location_id=policy.target_location_id,
+        is_active=True,
     )
-    return q3(value)
+    if for_sale:
+        layers = sale_layers(layers)
+    return q3(layers.aggregate(total=Sum("available_qty"))["total"] or 0)
 
 
-def in_transit_qty(policy: ReplenishmentPolicy) -> Decimal:
+def _in_transit_lines(policy: ReplenishmentPolicy, *, for_sale=False):
+    lines = WmsTaskLine.objects.filter(
+        task__task_type=WmsTask.TaskType.REPLEN,
+        task__status__in=ACTIVE_TASK_STATUSES,
+        task__owner_id=policy.owner_id,
+        task__warehouse_id=policy.warehouse_id,
+        product_id=policy.product_id,
+        to_location_id=policy.target_location_id,
+    ).exclude(status=WmsTaskLine.Status.CANCELLED)
+    if for_sale:
+        lines = lines.filter(
+            src_model="InventoryDetail",
+            src_id__in=_source_details(policy, for_sale=True).order_by().values("pk"),
+        )
+    return lines
+
+
+def in_transit_qty(policy: ReplenishmentPolicy, *, for_sale=False) -> Decimal:
     remaining = ExpressionWrapper(
         F("qty_plan") - F("qty_done"),
         output_field=DecimalField(max_digits=18, decimal_places=3),
     )
-    value = (
-        WmsTaskLine.objects.filter(
-            task__task_type=WmsTask.TaskType.REPLEN,
-            task__status__in=ACTIVE_TASK_STATUSES,
-            product_id=policy.product_id,
-            to_location_id=policy.target_location_id,
-        )
-        .exclude(status=WmsTaskLine.Status.CANCELLED)
-        .aggregate(total=Sum(remaining))["total"]
-        or 0
-    )
-    return q3(value)
+    lines = _in_transit_lines(policy, for_sale=for_sale)
+    return q3(lines.aggregate(total=Sum(remaining))["total"] or 0)
 
 
-def _source_details(policy: ReplenishmentPolicy, *, lock: bool = False):
+def _source_details(policy: ReplenishmentPolicy, *, lock: bool = False, for_sale=False):
     qs = InventoryDetail.objects.filter(
+        ~inventory_count_frozen(location_id=policy.target_location_id),
         owner_id=policy.owner_id,
         warehouse_id=policy.warehouse_id,
         product_id=policy.product_id,
@@ -113,13 +122,14 @@ def _source_details(policy: ReplenishmentPolicy, *, lock: bool = False):
         available_qty__gt=0,
         is_active=True,
     ).select_related("location", "product")
+    qs = sale_layers(qs) if for_sale else qs.filter(~inventory_count_frozen())
     if lock:
         qs = qs.select_for_update()
     return qs.order_by(F("expiry_date").asc(nulls_last=True), "batch_no", "location__code", "id")
 
 
-def _source_candidates(policy: ReplenishmentPolicy, *, lock: bool = False):
-    details = list(_source_details(policy, lock=lock))
+def _source_candidates(policy: ReplenishmentPolicy, *, lock: bool = False, for_sale=False):
+    details = list(_source_details(policy, lock=lock, for_sale=for_sale))
     if not details:
         return []
     remaining = ExpressionWrapper(
@@ -192,10 +202,11 @@ def _create_task(
     source_pk: str | int | None = None,
     ref_no: str = "",
     auto_release: bool = False,
+    for_sale: bool = False,
 ) -> WmsTask:
     multiple = _package_multiple(policy)
     requested = _round_up_multiple(qty, multiple)
-    candidates = _source_candidates(policy, lock=True)
+    candidates = _source_candidates(policy, lock=True, for_sale=for_sale)
     available = q3(sum((effective for _detail, effective in candidates), Decimal("0")))
     executable = _round_down_multiple(min(requested, available), multiple)
     if policy.product.serial_control:
@@ -369,6 +380,7 @@ def create_demand_tasks(order, shortages: list[dict], *, by_user=None) -> list[W
     """Create or release tasks that cover an outbound pick-face shortage."""
 
     lock_warehouses_for_inventory_write(order.warehouse_id)
+    for_sale = order.outbound_type == "SALES"
     tasks: list[WmsTask] = []
     for shortage in shortages:
         policy = (
@@ -387,15 +399,10 @@ def create_demand_tasks(order, shortages: list[dict], *, by_user=None) -> list[W
         if policy is None:
             continue
 
+        transit = _in_transit_lines(policy, for_sale=for_sale)
         active = list(
             WmsTask.objects.select_for_update()
-            .filter(
-                task_type=WmsTask.TaskType.REPLEN,
-                status__in=ACTIVE_TASK_STATUSES,
-                lines__product_id=policy.product_id,
-                lines__to_location_id=policy.target_location_id,
-            )
-            .distinct()
+            .filter(pk__in=transit.order_by().values("task_id"))
             .order_by("id")
         )
         for task in active:
@@ -407,11 +414,11 @@ def create_demand_tasks(order, shortages: list[dict], *, by_user=None) -> list[W
                 _release_task(task, by_user=by_user)
             tasks.append(task)
 
-        current_target = target_available(policy)
+        current_target = target_available(policy, for_sale=for_sale)
         needed_for_target = max(
             Decimal(shortage["shortage"]), Decimal(policy.target_qty) - current_target
         )
-        uncovered = q3(needed_for_target - in_transit_qty(policy))
+        uncovered = q3(needed_for_target - in_transit_qty(policy, for_sale=for_sale))
         if uncovered <= 0:
             continue
         try:
@@ -419,6 +426,7 @@ def create_demand_tasks(order, shortages: list[dict], *, by_user=None) -> list[W
                 policy=policy,
                 qty=uncovered,
                 trigger="DEMAND",
+                for_sale=for_sale,
                 by_user=by_user,
                 source_model="OutboundOrder",
                 source_pk=order.pk,

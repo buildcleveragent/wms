@@ -9,7 +9,7 @@ from django.db.models import Count, Sum
 
 from allapp.locations.models import Location
 from allapp.products.models import Product
-from allapp.tasking.count_inventory import SNAPSHOT_KEY, count_quantity
+from allapp.tasking.count_inventory import SNAPSHOT_KEY, count_quantity, with_count_posting_time
 from allapp.tasking.models import CountLineExtra, TaskScanLog, WmsTask
 
 from .daily_close import HELD, opening_candidate
@@ -19,7 +19,9 @@ from .snapshot_audit import DIMENSIONS
 
 def _dimension(row):
     if not isinstance(row, dict) or not all(field in row for field in DIMENSIONS):
-        raise ValidationError("每行必须完整标明商品、库位、批次、生产日期、效期及序列号。")
+        raise ValidationError(
+            "每行须保留商品、库位、批次、生产日期、效期和序列号字段。没有记录的追溯值可留空。"
+        )
     key = []
     for field in DIMENSIONS:
         value = row[field]
@@ -29,8 +31,12 @@ def _dimension(row):
         elif field in ("production_date", "expiry_date"):
             if isinstance(value, date):
                 value = value.isoformat()
+            elif isinstance(value, str) and not value.strip():
+                value = None
             if value is not None and not isinstance(value, str):
                 raise ValidationError("生产日期或效期格式无效。")
+        elif value is None:
+            value = ""
         elif not isinstance(value, str):
             raise ValidationError("批次及序列号需要文本值。")
         else:
@@ -80,7 +86,7 @@ def _count_matches(task, close, onhand):
     if marks and (len(marks) != 1 or marks[0]["lines"] != lines or marks[0]["scans"] != lines):
         return False
     posted_at = marks[0]["posted_at"] if marks else task.posted_at
-    if not posted_at or posted_at.date() > close.business_date:
+    if not posted_at or posted_at != task.post_time or posted_at.date() > close.business_date:
         return False
     for record in records.iterator():
         row = (record["line__plan_meta"] or {}).get(SNAPSHOT_KEY)
@@ -94,7 +100,7 @@ def _count_matches(task, close, onhand):
         warehouse_id=close.warehouse_id,
         posted_at__gte=posted_at,
         posted_at__date__lte=close.business_date,
-    ).exclude(src_model="WmsTask", src_id=task.pk)
+    ).exclude(src_model__in=("WmsTask", "tasking.WmsTask"), src_id=task.pk)
     # Independent postings with the same timestamp cannot be ordered against the count.
     if after_count.filter(posted_at=posted_at).exists():
         return False
@@ -156,7 +162,7 @@ def checked_opening_rows(close, rows, refs, *, has_files):
             counttaskextra__scope="ALL",
             counttaskextra__parent_task__isnull=True,
         ).select_related("counttaskextra")
-        if not any(_count_matches(task, close, onhand) for task in counts):
+        if not any(_count_matches(task, close, onhand) for task in with_count_posting_time(counts)):
             raise ValidationError(
                 "需能核对到日终的已过账全范围盘点单，或签署的完整结存原件及归档号。"
             )

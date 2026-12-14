@@ -60,7 +60,7 @@
             另有 {{ unreadyWarehouseCount }} 个仓库尚未配置可用的默认收货库位。
           </view>
         </template>
-        <view v-else class="tips">当前账号没有无订单收货权限，只能导入数量为空或 0 的商品。</view>
+        <view v-else class="tips">当前账号不能在商品导入时自动收货，请将基本单位数量留空或填 0。</view>
       </view>
 
       <view
@@ -168,7 +168,8 @@ let hasSelectedWarehouse = false
 
 const profileReady = computed(() => auth.profileLoaded)
 const canImport = computed(() => auth.canImportProducts)
-const canReceive = computed(() => auth.canReceiveWithoutOrder)
+const canReceive = computed(() => canImport.value &&
+  (auth.profile?.capabilities?.can_receive_product_import ?? auth.canReceiveWithoutOrder) === true)
 const busy = computed(() => downloading.value || selecting.value || uploading.value)
 const readyWarehouses = computed(() => warehouses.value.filter((item) => item.receipt_ready))
 const warehouseLabels = computed(() => [

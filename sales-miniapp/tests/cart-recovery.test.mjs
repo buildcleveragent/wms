@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import test from 'node:test'
 
 const source = (await fs.readFile(new URL('../stores/cart.js', import.meta.url), 'utf8'))
+  .replace("'../utils/money'", JSON.stringify(new URL('../utils/money.js', import.meta.url).href))
   .replace("import { reactive } from 'vue'", 'const reactive = value => value')
   .replace("import { cartService } from '../services/cart'", 'const cartService = globalThis.syntheticCartService')
   .replace("import { checkoutIsCurrent, submitCheckout } from '../services/checkout'", 'const { checkoutIsCurrent, submitCheckout } = globalThis')

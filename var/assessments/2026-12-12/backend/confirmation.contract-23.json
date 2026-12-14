@@ -1,0 +1,28 @@
+{
+  "source": "DAILY_METRIC",
+  "input_cbm": [
+    2,
+    3
+  ],
+  "before_metric": {
+    "BILLING_CONTRACT_METRIC_EVENT_MISSING": 1
+  },
+  "after_accrual": {},
+  "ready": true,
+  "final_cbm": "3.0000",
+  "unit_price": 2,
+  "lines": [
+    {
+      "quantity": "2.0000",
+      "amount": "4.00"
+    },
+    {
+      "quantity": "3.0000",
+      "amount": "6.00"
+    }
+  ],
+  "expected": "6.0000",
+  "invoiced": "10.00",
+  "difference": "4.0000",
+  "audit_issues": 0
+}

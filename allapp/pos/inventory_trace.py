@@ -5,10 +5,16 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Iterable, List
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from allapp.core.choices import InvTxType
-from allapp.inventory.models import InventoryTransaction
+from allapp.inventory.fifo import create_receipt_layer
+from allapp.inventory.models import (
+    InventoryLayerMovement,
+    InventoryLayerPosition,
+    InventoryTransaction,
+)
 from allapp.tasking.models import WmsTask, WmsTaskLine
 
 from .models import PosSaleLine
@@ -45,9 +51,7 @@ def resolve_sale_issue_layers(
         return {}
     line_by_id = {line.id: line for line in lines}
     outbound_line_to_sale_line = {
-        line.outbound_order_line_id: line
-        for line in lines
-        if line.outbound_order_line_id
+        line.outbound_order_line_id: line for line in lines if line.outbound_order_line_id
     }
     if len(outbound_line_to_sale_line) != len(lines):
         raise ValidationError("POS 销售明细缺少出库单行，无法解析原销售库存层")
@@ -100,9 +104,7 @@ def resolve_sale_issue_layers(
     tasks = list(task_qs)
     tasks_by_id = {task.id: task for task in tasks}
 
-    task_line_qs = WmsTaskLine.all_objects.filter(task_id__in=tasks_by_id).order_by(
-        "id"
-    )
+    task_line_qs = WmsTaskLine.all_objects.filter(task_id__in=tasks_by_id).order_by("id")
     if for_update:
         task_line_qs = task_line_qs.select_for_update()
     task_lines = {line.id: line for line in task_line_qs}
@@ -130,9 +132,7 @@ def resolve_sale_issue_layers(
             raise ValidationError("新 POS 销售出库任务来源应用或任务类型无效")
         if not _normalized_model_name(task.source_model).endswith("outboundorder"):
             raise ValidationError("新 POS 销售出库任务来源模型无效")
-        if not _normalized_model_name(task_line.src_model).endswith(
-            "outboundorderline"
-        ):
+        if not _normalized_model_name(task_line.src_model).endswith("outboundorderline"):
             raise ValidationError("新 POS 销售出库任务行来源模型无效")
 
         sale_line = outbound_line_to_sale_line.get(task_line.src_id)
@@ -188,16 +188,103 @@ def resolve_sale_issue_layers(
         legacy = legacy_by_line.get(sale_line.id, [])
         task_posted = task_by_line.get(sale_line.id, [])
         if legacy and task_posted:
-            raise ValidationError(
-                f"销售明细 {sale_line.id} 同时存在新旧出库流水，拒绝回补"
-            )
+            raise ValidationError(f"销售明细 {sale_line.id} 同时存在新旧出库流水，拒绝回补")
         layers = legacy or task_posted
         if not layers:
             raise ValidationError(f"销售明细 {sale_line.id} 缺少可追溯的出库流水")
         issued_qty = _q4(sum((layer.qty for layer in layers), Decimal("0")))
         if issued_qty != _q4(sale_line.qty):
-            raise ValidationError(
-                f"销售明细 {sale_line.id} 出库数量 {issued_qty} 与销售数量不一致"
-            )
+            raise ValidationError(f"销售明细 {sale_line.id} 出库数量 {issued_qty} 与销售数量不一致")
         resolved[sale_line.id] = layers
     return resolved
+
+
+def _original_cost_expiry_matches(move, layer, detail):
+    if layer.expiry_date == detail.expiry_date:
+        return True
+    if layer.expiry_date and detail.expiry_date:
+        return False
+    # The original issue identifies the layer even for sales made before the
+    # missing-date marker existed. A marked issue can outlive a policy change.
+    return move.detail.get("legacy_missing_expiry") or not detail.product.requires_expiry_dates
+
+
+def restore_sale_cost_layers(*, receipt, detail, issues, already_returned, user):
+    """Reverse the exact FIFO splits for this detail inside the POS stock transaction."""
+    issued = {item.issue_tx_id: item.qty for item in issues}
+    moves = list(
+        InventoryLayerMovement.objects.select_for_update()
+        .filter(inventory_transaction_id__in=issued, movement_type="ISSUE")
+        .order_by("inventory_transaction_id", "pk")
+    )
+    if not moves:
+        # Legacy sales may predate FIFO. Never assume a different lot's unit cost.
+        if settings.INVENTORY_FIFO_ENABLED:
+            create_receipt_layer(
+                owner_id=detail.owner_id,
+                warehouse_id=detail.warehouse_id,
+                product_id=detail.product_id,
+                location_id=detail.location_id,
+                container_id=detail.container_id,
+                quantity=receipt.qty_delta,
+                source_type="InventoryTransaction",
+                source_id=receipt.pk,
+                received_date=receipt.posted_at.date(),
+                batch_no=detail.batch_no,
+                serial_no=detail.serial_no,
+                expiry_date=detail.expiry_date,
+                inventory_transaction_id=receipt.pk,
+                by_user=user,
+            )
+        return
+
+    for move in moves:
+        issued[move.inventory_transaction_id] -= move.quantity
+    if any(issued.values()):
+        raise ValidationError("原销售出库的成本层数量与流水不符，请先核对。")
+
+    remaining = receipt.qty_delta
+    for move in moves:
+        # Prior partial returns already restored the first slices of this issue.
+        skipped = min(move.quantity, already_returned)
+        already_returned -= skipped
+        qty = min(move.quantity - skipped, remaining)
+        if not qty:
+            continue
+        position = (
+            InventoryLayerPosition.objects.select_for_update()
+            .select_related("layer")
+            .filter(
+                layer_id=move.layer_id,
+                layer__owner_id=detail.owner_id,
+                layer__warehouse_id=detail.warehouse_id,
+                layer__product_id=detail.product_id,
+                layer__batch_no=detail.batch_no,
+                layer__serial_no=detail.serial_no,
+                location_id=detail.location_id,
+                container_id=detail.container_id,
+            )
+            .first()
+        )
+        if (
+            not position
+            or move.from_location_id != detail.location_id
+            or not _original_cost_expiry_matches(move, position.layer, detail)
+        ):
+            raise ValidationError("原销售成本层的库位、批次、效期或序列号已不匹配，请先核对。")
+        position.remaining_qty += qty
+        position.save(update_fields=["remaining_qty", "updated_at"])
+        InventoryLayerMovement.objects.create(
+            layer_id=move.layer_id,
+            inventory_transaction=receipt,
+            movement_type="RECEIVE",
+            to_location_id=detail.location_id,
+            quantity=qty,
+            occurred_at=receipt.posted_at,
+            detail={"reverses_issue_movement_id": move.pk},
+            created_by=user,
+        )
+        remaining -= qty
+        if not remaining:
+            return
+    raise ValidationError("退回数量超过原销售成本层的可回补数量。")

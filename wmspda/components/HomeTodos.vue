@@ -20,9 +20,14 @@
         <text class="todo-title">您有待办事项</text>
         <text class="todo-muted">以下事项需要关注，可前往对应列表处理</text>
         <scroll-view scroll-y class="todo-dialog-list">
-          <view v-for="item in pending" :key="item.key" class="todo-summary">
-            <text>{{ item.label }}</text><text class="positive">{{ item.count }} {{ item.unit }}</text>
-          </view>
+          <template v-for="item in pending" :key="item.key">
+            <button v-if="item.key === 'count_review'" class="todo-summary todo-review-link" @click="open(item)">
+              <text>{{ item.label }}</text><text class="positive">{{ item.count }} {{ item.unit }} ›</text>
+            </button>
+            <view v-else class="todo-summary">
+              <text>{{ item.label }}</text><text class="positive">{{ item.count }} {{ item.unit }}</text>
+            </view>
+          </template>
         </scroll-view>
         <view class="todo-dialog-actions">
           <button @click="popup = false">稍后处理</button>
@@ -76,6 +81,8 @@ onUnmounted(() => {
 .todo-dialog { box-sizing: border-box; width: 100%; max-width: 480px; max-height: 85vh; padding: 32rpx; border-radius: 24rpx; background: #fff; }
 .todo-dialog-list { max-height: 45vh; margin-top: 20rpx; }
 .todo-summary { display: flex; justify-content: space-between; gap: 16rpx; padding: 16rpx 0; font-size: 28rpx; border-bottom: 1px solid #eef2f7; }
+.todo-review-link { width: 100%; margin: 0; border-radius: 0; background: transparent; color: #2563eb; text-align: left; line-height: inherit; }
+.todo-review-link::after { border: none; }
 .todo-dialog-actions { display: flex; gap: 16rpx; margin-top: 28rpx; }
 .todo-dialog-actions button { flex: 1; margin: 0; font-size: 28rpx; }
 @media (max-width: 380px) { .todo-list { grid-template-columns: 1fr; } }

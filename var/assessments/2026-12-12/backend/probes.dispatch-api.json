@@ -1,0 +1,20 @@
+[
+  {
+    "kind": "PACK",
+    "scan": 200,
+    "completion": 200,
+    "actual_qty": "3.0000",
+    "state_in_database": "COMPLETED",
+    "state_in_response": "RELEASED",
+    "closed": false
+  },
+  {
+    "kind": "DISPATCH",
+    "scan": 200,
+    "completion": 200,
+    "actual_qty": "3.0000",
+    "state_in_database": "COMPLETED",
+    "state_in_response": "RELEASED",
+    "closed": true
+  }
+]

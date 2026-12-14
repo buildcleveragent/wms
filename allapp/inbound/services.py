@@ -27,7 +27,6 @@ from allapp.tasking.models import (
     ReceiveLineExtra,
     ReceiveTaskExtra,
     TaskAssignment,
-    TaskScanLog,
     TaskStatusLog,
     WmsTask,
     WmsTaskLine,
@@ -533,20 +532,6 @@ def receive_goods_without_order(
             operator=by_user,
             source="PDA",
         )
-
-        for snap in snap_items:
-            mfg_date = snap.get("mfg_date")
-            if not mfg_date:
-                continue
-            TaskScanLog.objects.filter(
-                task=task,
-                task_line=line,
-                product_id=product_id,
-                lot_no=(snap.get("lot_no") or None),
-                exp_date=snap.get("exp_date"),
-                mfg_date__isnull=True,
-                posted_at__isnull=True,
-            ).update(mfg_date=mfg_date)
 
     task.status = WmsTask.Status.COMPLETED
     task.review_status = WmsTask.ReviewStatus.APPROVED

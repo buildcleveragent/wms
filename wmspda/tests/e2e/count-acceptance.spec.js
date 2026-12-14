@@ -108,6 +108,32 @@ test('same barcode in two batches warns the operator to select the correct line'
   await healthy(page, state, info)
 })
 
+test('a fast scan keeps the confirmed code and distinguishes unbatched expiry dates', async ({ page }, info) => {
+  const state = await openCount(page, {
+    lines: [countLine({ lot_no: '' }), countLine({ id: 12, lot_no: '', exp_date: '2030-02-02' })],
+  })
+  await openDetail(page)
+  await page.locator('.scan input').evaluate(input => {
+    input.focus()
+    // A keyboard scanner can send Enter before uni-app's trailing input event.
+    for (const value of ['qa', ' qa-code ']) {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    }
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter', code: 'Enter' }))
+  })
+  const choices = page.locator('.count-candidate')
+  await expect(choices).toHaveCount(2)
+  await choices.filter({ hasText: '2030-02-02' }).click()
+  expect(state.records).toEqual([])
+  await page.locator('.count-line-12 .entry input').fill('2')
+  await page.locator('.count-line-12').getByText('保存', { exact: true }).click()
+  await expect(page.locator('.count-line-12 .result')).toHaveText('已盘：2')
+  await expect(page.locator('.count-line-11 .result')).toHaveText('未盘')
+  expect(state.records).toEqual([expect.objectContaining({ line_id: 12, barcode: 'QA-CODE' })])
+  await healthy(page, state, info)
+})
+
 test('same location and batch with different expiry dates remain distinguishable', async ({ page }, info) => {
   const state = await openCount(page, { lines: [countLine(), countLine({ id: 12, exp_date: '2031-01-01' })] })
   await openDetail(page)
@@ -190,5 +216,21 @@ test('changing scope drops a previously selected product before saving the draft
   const payload = state.writes.find(row => row.action === 'create').body
   expect(payload.scope).toBe('ALL')
   expect(payload).not.toHaveProperty('product_id')
+  await healthy(page, state, info)
+})
+
+test('审核页显示小额差异的原盘点轮次', async ({ page }, info) => {
+  const state = await openCount(page, {
+    task: { round_no: 2, status: 'COMPLETED', review_status: 'PENDING', can_record: false },
+    lines: [countLine({ count_status: 'COUNTED', qty_counted: '5', qty_book: '5', qty_diff: '0' }),
+      countLine({ id: 12, location_code: 'A-02', count_status: 'COUNTED', qty_counted: '7',
+        qty_book: '5', qty_diff: '2', carried_from_round: 1 })],
+  })
+  await page.getByText('待审核', { exact: true }).first().click()
+  await openDetail(page)
+  await expect(page.locator('.count-line-12 .result')).toContainText('沿用第 1 轮')
+  await expect(page.locator('.count-line-12')).toContainText('差异：2')
+  await expect(page.locator('.count-line-11')).not.toContainText('沿用')
+  await expect(page.getByText('审核通过', { exact: true })).toBeVisible()
   await healthy(page, state, info)
 })

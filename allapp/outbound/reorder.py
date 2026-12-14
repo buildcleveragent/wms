@@ -21,6 +21,7 @@ from allapp.outbound.warehouse_access import owner_can_use_warehouse
 from allapp.pos.models import PosSaleLine, PosSaleOrder
 from allapp.products.models import Product, ProductPackage
 from allapp.products.pricing import InvalidSalePriceRule
+from allapp.products.quantities import sale_quantity_error, sale_quantity_rules
 
 from .amounts import line_amount
 from .pricing import has_reference_price, match_saved_line, sale_minimum, saved_pricing_lines
@@ -184,6 +185,7 @@ def product_facts(owner_id, warehouse_id, product_ids, *, request=None, lock=Fal
                         "barcode": package.barcode,
                     }
                 )
+        quantity_rules = sale_quantity_rules(p, packages=packages[pk])
         rules = [
             pk,
             p.is_active,
@@ -193,6 +195,7 @@ def product_facts(owner_id, warehouse_id, product_ids, *, request=None, lock=Fal
             decimal_text(p.price),
             decimal_text(p.min_price),
             decimal_text(p.max_discount),
+            quantity_rules,
             options,
         ]
         image = None
@@ -220,6 +223,7 @@ def product_facts(owner_id, warehouse_id, product_ids, *, request=None, lock=Fal
                 json.dumps(rules, ensure_ascii=False, sort_keys=True).encode()
             ).hexdigest(),
             "unitOptions": options,
+            "quantity_rules": quantity_rules,
             "selectedUnitIndex": 0,
             "product_image_url": image,
             "issues": issues,
@@ -256,6 +260,9 @@ def check_items(owner_id, warehouse_id, items, *, request=None, lock=False, save
                     fact["issues"] = [issue for issue in fact["issues"] if "价格规则" not in issue]
         issues = list(fact["issues"]) if fact else ["商品不存在、已删除或不属于当前货主。"]
         if fact:
+            error = sale_quantity_error(Decimal(it["qty"]), **fact["quantity_rules"])
+            if error:
+                issues.append(error)
             if it.get("base_uom_id") and it["base_uom_id"] != fact["base_uom_id"]:
                 issues.append("历史基本单位与当前单位不同，数据待核对，请重新选品。")
             if it.get("unit_unverified"):

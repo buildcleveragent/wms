@@ -61,8 +61,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Q, Value
-from django.db.models.functions import Least
+from django.db.models import Q
 from django.utils import timezone
 
 from allapp.core.utils.log_context import build_log_payload
@@ -680,6 +679,12 @@ def _can_post(task: WmsTask) -> Tuple[bool, str]:
     - posting_status != POSTED（避免重复过账）
     - 若想限制 task.status 的取值范围，可在此追加白名单。
     """
+    if (
+        task.task_type == WmsTask.TaskType.DISPATCH
+        and task.source_app == "outbound"
+        and (task.source_model or "").lower() in {"outboundorder", "outbound.outboundorder"}
+    ):
+        return False, "标准出库已在拣货复核时扣减库存，请在发运任务中确认完成。"
     if getattr(task, "review_status", "") != "APPROVED":
         return False, "未审核(APPROVED)不可过账"
     posting_status = getattr(task, "posting_status", "")
@@ -709,6 +714,10 @@ def _scan_qty_for_type(task_type: str, s: TaskScanLog) -> Decimal:
         if getattr(s, "qty_base_delta", None) is None:
             raise ValidationError(f"{task_type} 需要 qty_base_delta（缺失）")
         q = Decimal(str(s.qty_base_delta))
+        # Two partial scans of one serial must not become a valid unit when
+        # posting aggregates rows by inventory dimension.
+        if getattr(s, "serial_no", None) and q not in (-1, 1):
+            raise ValidationError("单个序列号每次只能增加或减少 1 件。")
         return _q4(q)
 
     elif t in ("COUNT",):
@@ -1027,6 +1036,7 @@ def _group_receive_like(
             if (
                 source_detail.subwarehouse_id != meta_subwarehouse_id
                 or source_detail.zone_type != meta_zone_type
+                or ("container_id" in meta and source_detail.container_id != meta["container_id"])
                 or (source_detail.serial_no or "").upper() != (meta.get("serial_no") or "").upper()
             ):
                 raise ValidationError(f"POS PICK 任务行 {line.id} 的库存层快照不一致")
@@ -1050,6 +1060,7 @@ def _group_receive_like(
             serial_no = source_detail.serial_no
             task_line_id = line.id
             source_detail_id = source_detail.id
+            container_id = source_detail.container_id
         elif s.task_line_id in sale_sources:
             source_detail = sale_sources[s.task_line_id]
             if (
@@ -1365,6 +1376,7 @@ def _apply_receive_like(
                     location_id=key.location_id,
                     quantity=abs(qty),
                     source_type="InventoryTransaction",
+                    container_id=key.container_id,
                     source_id=inventory_tx.id,
                     received_date=received_date,
                     batch_no=key.batch_no or "",
@@ -1382,6 +1394,10 @@ def _apply_receive_like(
                     quantity=abs(qty),
                     batch_no=key.batch_no or "",
                     serial_no=key.serial_no or "",
+                    expiry_date=key.expiry_date,
+                    container_id=key.container_id,
+                    exact_container=True,
+                    for_sale=sale_issue,
                     inventory_transaction_id=inventory_tx.id,
                     occurred_at=now,
                     movement_type=("ADJUST" if key.tx_type == InvTxType.ADJ_LOSS else "ISSUE"),
@@ -1630,6 +1646,9 @@ def _apply_putaway(
                     quantity=qty_pos,
                     batch_no=key_out.batch_no or "",
                     serial_no=key_out.serial_no or "",
+                    expiry_date=key_out.expiry_date,
+                    from_container_id=key_out.container_id,
+                    to_container_id=key_in.container_id,
                     inventory_transaction_id=inventory_tx_in.id,
                     occurred_at=now,
                 )
@@ -1754,6 +1773,9 @@ def _apply_putaway(
                 quantity=qty_pos,
                 batch_no=key_out.batch_no or "",
                 serial_no=key_out.serial_no or "",
+                expiry_date=key_out.expiry_date,
+                from_container_id=key_out.container_id,
+                to_container_id=key_in.container_id,
                 inventory_transaction_id=inventory_tx_in.id,
                 occurred_at=now,
             )
@@ -2011,7 +2033,11 @@ def post_task(
     # 6) 回填任务状态 & 提交 PJ
     try:
         task.posting_status = posted_status
-        task.save(update_fields=["posting_status"])
+        fields = ["posting_status"]
+        if task_type == "COUNT":
+            task.posted_at = now_ts
+            fields.append("posted_at")
+        task.save(update_fields=fields)
     except Exception:
         logger.exception("inventory.post_task.task_status_update_failed %s", pj_text, extra=pj_ctx)
         raise  # 重新抛出异常，让事务回滚
@@ -2033,32 +2059,3 @@ def post_task(
         "batch_no": batch,
         "message": "OK",
     }
-
-
-# allapp/inventory/services.py （在处理 ISSUE 成功写分录并更新 onhand 后，追加 ↓）
-def _release_allocated_after_issue(owner_id, warehouse_id, product_id, location_id, qty_abs):
-    """
-    ISSUE 后释放 allocated：allocated = max(allocated - qty_abs, 0)
-    """
-    # 以条件更新防止负数；如果需要精确对应“分配来源明细”，可以带上批次/效期/序列维度字段一起过滤
-    # InventoryDetail.objects.filter(
-    #     owner_id=owner_id,
-    #     warehouse_id=warehouse_id,
-    #     product_id=product_id,
-    #     location_id=location_id,
-    #     allocated_qty__gt=0,
-    # ).update(allocated_qty=F("allocated_qty") - qty_abs)
-
-    qs = InventoryDetail.objects.filter(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        product_id=product_id,
-        location_id=location_id,
-        allocated_qty__gt=0,
-    )
-
-    used = Least(F("allocated_qty"), Value(qty_abs))
-    qs.update(
-        allocated_qty=F("allocated_qty") - used,
-        available_qty=F("available_qty") + used,
-    )

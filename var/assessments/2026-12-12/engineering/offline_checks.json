@@ -1,0 +1,254 @@
+{
+  "head": "2d8b20e4a92ff29d0388fc1c4067d358ef8654c3",
+  "capacity": {
+    "scope": "unit fixtures only, no capacity test or release decision",
+    "summary_only": {
+      "summary_errors": 0,
+      "capacity_row_in_readiness": "PASS",
+      "overall_release_permitted": false,
+      "dedicated_cli": "BLOCKED",
+      "dedicated_exit": 2,
+      "first_error": [
+        "missing or invalid acceptance evidence: 'sources'"
+      ]
+    },
+    "null_telemetry": {
+      "summary_errors": 48,
+      "capacity_row_in_readiness": "BLOCKED",
+      "overall_release_permitted": false,
+      "dedicated_cli": "BLOCKED",
+      "dedicated_exit": 2,
+      "first_error": [
+        "same-warehouse-hotspot/50: invalid telemetry: p50_ms"
+      ]
+    },
+    "read_801ms": {
+      "summary_errors": 1,
+      "capacity_row_in_readiness": "BLOCKED",
+      "overall_release_permitted": false,
+      "dedicated_cli": "BLOCKED",
+      "dedicated_exit": 2,
+      "first_error": [
+        "latency threshold exceeded"
+      ]
+    }
+  },
+  "release": {
+    "scope": "mocked Docker, systemd, backups, clock and sleep. Injected heartbeat failure",
+    "event_indexes_zero_based": {
+      "backup database": 19,
+      "backup media": 20,
+      "migrate --noinput": 21,
+      "up -d web": 24,
+      "up -d scheduler boss-check-worker": 32,
+      "systemctl start wms-sale-mini-reconcile.service": 51,
+      "last_stop": 71
+    },
+    "exit_code": 1,
+    "backup_restore_instructions": true,
+    "mount_checks": [
+      "/app/staticfiles",
+      "/app/media",
+      "/app/private_arrivals",
+      "/app/private_returns",
+      "/app/private_exports",
+      "/app/private_close"
+    ]
+  },
+  "timer_overlap": {
+    "scope": "local lock only, timer behavior in production not measured",
+    "calendar": {
+      "expire": "*-*-* *:*:00",
+      "reconcile": "*-*-* *:0/5:00"
+    },
+    "shared_nonblocking_lock": true,
+    "contended_exit": 1,
+    "uncontended_exit": 0
+  },
+  "historical_recovery_only": {
+    "errors_under_current_rules": [
+      "not verified: private_close_checksum_verified"
+    ],
+    "rpo_seconds": 26.328012,
+    "rto_seconds": 205.795302,
+    "document_pairs": 5
+  },
+  "ci_yaml": {
+    "build_permissions": {
+      "contents": "read",
+      "id-token": "write",
+      "packages": "write"
+    },
+    "automated_gate_dependencies": [
+      "lint",
+      "test",
+      "migration-tests",
+      "coverage-aggregate",
+      "pda-client",
+      "android-client",
+      "owner-sale-client",
+      "boss-client",
+      "sale-mini-payment-gate",
+      "security"
+    ],
+    "staging_requires": "build"
+  },
+  "architecture": {
+    "scope": "allapp Python source by path. Import counts are distinct source files per direction",
+    "file_count": 457,
+    "physical_lines_including_comments_blank": 134177,
+    "files_at_least_1000_lines": 26,
+    "largest": {
+      "allapp/tasking/models.py": 4159,
+      "allapp/salesapp/salemini_api.py": 3856,
+      "allapp/outbound/views.py": 3189,
+      "allapp/tasking/admin.py": 2633,
+      "allapp/tasking/services.py": 2392,
+      "allapp/products/models.py": 2207,
+      "allapp/products/excel_import.py": 2190,
+      "allapp/billing/services/accrual.py": 2115
+    },
+    "two_way_import_pairs": {
+      "accounts <-> core": [
+        1,
+        6
+      ],
+      "accounts <-> inventory": [
+        1,
+        8
+      ],
+      "accounts <-> outbound": [
+        1,
+        18
+      ],
+      "accounts <-> tasking": [
+        1,
+        12
+      ],
+      "baseinfo <-> billing": [
+        1,
+        5
+      ],
+      "baseinfo <-> core": [
+        2,
+        3
+      ],
+      "baseinfo <-> inbound": [
+        1,
+        8
+      ],
+      "baseinfo <-> inventory": [
+        1,
+        6
+      ],
+      "baseinfo <-> outbound": [
+        1,
+        11
+      ],
+      "baseinfo <-> tasking": [
+        1,
+        8
+      ],
+      "billing <-> core": [
+        1,
+        3
+      ],
+      "billing <-> inventory": [
+        6,
+        1
+      ],
+      "billing <-> outbound": [
+        3,
+        2
+      ],
+      "billing <-> reports": [
+        2,
+        15
+      ],
+      "billing <-> tasking": [
+        4,
+        1
+      ],
+      "core <-> inventory": [
+        3,
+        9
+      ],
+      "core <-> locations": [
+        1,
+        2
+      ],
+      "core <-> products": [
+        2,
+        9
+      ],
+      "core <-> reports": [
+        1,
+        8
+      ],
+      "core <-> tasking": [
+        1,
+        13
+      ],
+      "inbound <-> inventory": [
+        4,
+        3
+      ],
+      "inbound <-> outbound": [
+        2,
+        2
+      ],
+      "inbound <-> products": [
+        11,
+        1
+      ],
+      "inbound <-> tasking": [
+        13,
+        4
+      ],
+      "inventory <-> outbound": [
+        6,
+        9
+      ],
+      "inventory <-> pos": [
+        1,
+        4
+      ],
+      "inventory <-> products": [
+        11,
+        1
+      ],
+      "inventory <-> reports": [
+        1,
+        16
+      ],
+      "inventory <-> tasking": [
+        8,
+        16
+      ],
+      "outbound <-> pos": [
+        3,
+        2
+      ],
+      "outbound <-> products": [
+        12,
+        1
+      ],
+      "outbound <-> salesapp": [
+        1,
+        2
+      ],
+      "outbound <-> tasking": [
+        14,
+        7
+      ],
+      "products <-> tasking": [
+        1,
+        10
+      ],
+      "reports <-> tasking": [
+        19,
+        1
+      ]
+    }
+  }
+}

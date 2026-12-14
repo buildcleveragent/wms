@@ -45,6 +45,7 @@ case = count_case_fixture
         "thousand",
         "admin-wizard",
         "pda-layers-390",
+        "unbatched-layers-390",
         "android-layers-390",
     ],
 )
@@ -83,11 +84,15 @@ def test_real_count_browser(case, live_server, settings, scenario):
         )
     if scenario.endswith("layers-390"):
         settings.COUNT_MAX_TIMES = 1
+        unbatched = scenario == "unbatched-layers-390"
+        if unbatched:
+            case.owner.require_batch_traceability = True
+            case.owner.save(update_fields=["require_batch_traceability"])
         second = detail(case, batch="SAME", qty="9")
         for number, layer in enumerate((case.detail, second), 1):
-            layer.batch_no = "SAME"
+            layer.batch_no = "" if unbatched else "SAME"
             layer.production_date = date(2026, 1, 1)
-            year = 2031 if number == 2 and scenario == "android-layers-390" else 2030
+            year = 2031 if number == 2 and scenario != "pda-layers-390" else 2030
             layer.expiry_date = date(year, 1, 1)
             layer.container = Container.objects.create(
                 owner=case.owner,
@@ -216,6 +221,8 @@ def test_real_count_browser(case, live_server, settings, scenario):
             scanned = task.scan_logs.get(barcode=case.product.code)
             source_id = second.pk if scenario == "android-layers-390" else case.detail.pk
             assert scanned.task_line.src_id == source_id
+            if unbatched:
+                assert not any(task.scan_logs.values_list("lot_no", flat=True))
             assert not InventoryTransaction.objects.exists()
         elif scenario == "excel":
             task = WmsTask.objects.get(task_type="COUNT")

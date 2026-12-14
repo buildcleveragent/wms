@@ -80,10 +80,28 @@ try {
       await page.locator('.inline-address input').nth(1).fill('13800000000')
       await page.locator('.inline-address input').nth(2).fill('合成测试地址 1 号')
       await page.getByText('线下付款', { exact: true }).click()
+      // Keep checkout and the retry live. Only the first detail lookup is unavailable.
+      const detailUrl = /\/api\/sale-mini\/orders\/\d+\/(?:\?.*)?$/
+      await page.route(detailUrl, route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+      const submitted = page.waitForResponse(response =>
+        response.request().method() === 'POST' && response.url().endsWith('/api/sale-mini/orders/'))
       await page.getByText('提交订单', { exact: true }).click()
+      const response = await submitted
+      expect(response.status()).toBe(201)
+      const receipt = await response.json()
+      expect(receipt.payable_amount).toBe('9.50')
       await expect(page).toHaveURL(/pages\/order-result\/order-result.*result=offline/, { timeout: 20000 })
       await expect(page.getByText('订单已提交', { exact: true })).toBeVisible()
-      await expect(page.getByText('¥9.50', { exact: true })).toBeVisible()
+      const retry = page.getByText('重新加载', { exact: true })
+      const amount = page.locator('.result-page .total')
+      await expect(retry).toBeVisible()
+      await expect(page.locator('.result-page')).toContainText(receipt.order_no)
+      await expect(amount).toContainText('¥9.50')
+      const refreshed = page.waitForResponse(detailUrl)
+      await retry.click()
+      expect((await refreshed).status()).toBe(200)
+      await expect(retry).toHaveCount(0)
+      await expect(amount).toContainText('¥9.50')
     }
     await page.screenshot({ path: path.join(config.artifacts, `${app}.png`), fullPage: true })
     expect(errors).toEqual([])

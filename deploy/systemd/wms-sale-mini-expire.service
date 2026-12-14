@@ -9,4 +9,8 @@ User=wms
 Group=wms
 WorkingDirectory=/wms
 EnvironmentFile=-/etc/default/wms
-ExecStart=/usr/bin/flock -n /run/lock/wms-sale-mini-payments.lock /usr/bin/docker compose -f /wms/compose.production.yml --profile oneshot run --rm sale-mini-expire
+StateDirectory=wms-sale-mini
+StateDirectoryMode=0750
+# Queue behind the other job. Timeout is a failed run (75), retried by the next timer tick.
+ExecStart=/usr/bin/flock --verbose --timeout 240 --conflict-exit-code 75 /run/lock/wms-sale-mini-payments.lock /usr/bin/docker compose -f /wms/compose.production.yml --profile oneshot run --rm sale-mini-expire
+ExecStartPost=/usr/bin/touch /var/lib/wms-sale-mini/expire.last-success

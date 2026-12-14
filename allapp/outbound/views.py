@@ -102,6 +102,7 @@ from allapp.products.identifier_lookup import filter_by_product_search
 from allapp.products.pricing import InvalidSalePriceRule
 from allapp.tasking import services as task_services
 from allapp.tasking.models import WmsTask, WmsTaskLine
+from allapp.tasking.serializers import PickQuantityField
 from allapp.tasking.services import _run_posting_handler, adjust_pick_line_qty
 
 from ..products.models import ProductPackage
@@ -145,11 +146,12 @@ def confirm_pricing(self, request, pk=None):
     }
 
     total_amount = Decimal("0.00")
+    sale_mini = hasattr(order, "sale_mini_mapping")
     for item in serializer.validated_data["lines"]:
         line = lines_map[item["line_id"]]
         line.base_price = item["base_price"]
 
-        line_amount = calculate_line_amount(line.base_qty, line.base_price)
+        line_amount = calculate_line_amount(line.base_qty, line.base_price, sale_mini=sale_mini)
         line.final_line_amount = line_amount
         line.save(update_fields=["base_price", "final_line_amount", "updated_at"])
         total_amount += line_amount
@@ -767,11 +769,12 @@ class ReceiveProductViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
 
         qs = (
             Product.objects.filter(owner_id=owner_id)
-            .select_related("base_uom", "replenish_uom", "brand")
+            .select_related("base_uom", "replenish_uom", "brand", "owner")
             .prefetch_related(Prefetch("packages", queryset=pkg_qs))
             .only(
                 "id",
                 "owner_id",
+                "owner__require_batch_traceability",
                 "code",
                 "name",
                 "model",
@@ -898,6 +901,7 @@ class ReceiveProductViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             data.append(
                 {
                     "id": p.id,
+                    "require_batch_traceability": p.owner.require_batch_traceability,
                     "sku": p.sku or p.code or "",
                     "name": p.name or "",
                     "model": p.model,
@@ -1024,6 +1028,15 @@ class AssistedOutboundOrderViewSet(viewsets.GenericViewSet):
             raise ValidationError({"owner_id": "owner_id 参数必填。"})
         owner = self._enabled_owner(owner_id)
         scope = _catalog_scope(request)
+        warehouse_ids = scope.warehouse_ids & owner_warehouse_ids(owner.pk)
+        target_id = _parse_catalog_id(request.query_params.get("new_owner_id"), "new_owner_id")
+        if target_id is not None:
+            target = self._enabled_owner(target_id)
+            if target.pk == owner.pk:
+                raise ValidationError({"new_owner_id": "新货主不能与原货主相同。"})
+            warehouse_ids &= owner_warehouse_ids(target.pk)
+            if not warehouse_ids:
+                raise PermissionDenied("当前授权范围内没有双方共同关联的仓库。")
         search = (request.query_params.get("search") or "").strip()
         if not search:
             return Response([])
@@ -1044,10 +1057,10 @@ class AssistedOutboundOrderViewSet(viewsets.GenericViewSet):
         available = {
             row["product_id"]: row["available"] or Decimal("0")
             for row in (
-                sale_layers()
+                sale_layers(target_owner_id=target_id)
                 .filter(
                     owner=owner,
-                    warehouse_id__in=scope.warehouse_ids,
+                    warehouse_id__in=warehouse_ids,
                     product_id__in=product_ids,
                     is_active=True,
                 )
@@ -2614,8 +2627,8 @@ class PickTaskSerializer(serializers.ModelSerializer):
 
 
 class PickTaskLineSerializer(serializers.ModelSerializer):
-    qty_plan = serializers.DecimalField(max_digits=18, decimal_places=3, read_only=True)
-    qty_done = serializers.DecimalField(max_digits=18, decimal_places=3, read_only=True)
+    qty_plan = PickQuantityField(read_only=True)
+    qty_done = PickQuantityField(read_only=True)
     source_inventory = serializers.SerializerMethodField()
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     product_name = serializers.CharField(source="product.name", read_only=True)
@@ -2903,7 +2916,7 @@ class PickTaskViewSet(viewsets.ReadOnlyModelViewSet):
         self._require_task_action("outbound.pick_tasks.scan")
         payload = request.data or {}
         barcode = (payload.get("barcode") or "").strip()
-        qty = payload.get("qty") or 1
+        qty = payload.get("qty", 1)
         location_id = payload.get("location_id") or None
 
         if not barcode:

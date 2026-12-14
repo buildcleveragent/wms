@@ -1,39 +1,62 @@
-{% extends "admin/base_site.html" %}
-{% block content %}
-<h1>操作员任务</h1>
-
-<form method="get" style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap;">
-  <select name="type">
-    <option value="">全部类型</option>
-    <option value="RECEIVE">收货</option>
-    <option value="PUTAWAY">上架</option>
-    <option value="PICK">拣货</option>
-    <option value="REVIEW">复核</option>
-    <option value="PACK">打包</option>
-    <option value="DISPATCH">发运</option>
-  </select>
-  <input type="text" name="warehouse" placeholder="仓库ID">
-  <input type="text" name="owner" placeholder="货主ID">
-  <button type="submit" class="button">筛选</button>
-</form>
-
-<table class="listing">
-  <thead>
-    <tr><th>ID</th><th>任务号</th><th>类型</th><th>状态</th><th>仓库</th><th></th></tr>
-  </thead>
-  <tbody>
-  {% for t in object_list %}
-    <tr>
-      <td>{{ t.id }}</td>
-      <td>{{ t.task_no }}</td>
-      <td>{{ t.task_type }}</td>
-      <td>{{ t.status }}</td>
-      <td>{{ t.warehouse }}</td>
-      <td><a class="button" href="{% url 'op:task_detail' t.id %}">进入</a></td>
-    </tr>
-  {% empty %}
-    <tr><td colspan="6">暂无任务</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
+{% extends "console/base.html" %}
+{% block title %}操作员任务{% endblock %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .op-list {max-width:1160px; margin:auto}
+  .op-list form,.op-list nav {display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:14px 0}
+  .op-list input,.op-list select {box-sizing:border-box; height:36px; max-width:100%}
+  .op-list table {width:100%}
+  .op-list td {vertical-align:middle; white-space:normal; overflow-wrap:anywhere}
+  .op-list .button {display:inline-block}
+  @media (max-width:800px) {
+    .op-list table,.op-list tbody {display:block}
+    .op-list thead {display:none}
+    .op-list tr {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:10px; border-bottom:1px solid var(--hairline-color)}
+    .op-list td {border:0; padding:6px 0}
+    .op-list td::before {content:attr(data-label); color:var(--body-quiet-color); margin-right:5px}
+  }
+</style>
+{% endblock %}
+{% block console_content %}
+<div class="op-list">
+  <h1>操作员任务</h1>
+  <form method="get">
+    <select name="type" aria-label="任务类型">
+      <option value="">全部类型</option>
+      {% for kind, name in task_types %}
+        <option value="{{ kind }}" {% if request.GET.type == kind %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <input type="number" min="1" name="warehouse" placeholder="仓库ID" value="{{ request.GET.warehouse }}">
+    <input type="number" min="1" name="owner" placeholder="货主ID" value="{{ request.GET.owner }}">
+    <button type="submit" class="button">筛选</button>
+  </form>
+  <table>
+    <thead>
+      <tr><th>任务号</th><th>来源单号</th><th>类型</th><th>状态</th><th>仓库</th><th>货主</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for t in object_list %}
+        <tr>
+          <td data-label="任务">{{ t.task_no }}</td>
+          <td data-label="来源">{{ t.ref_no|default:"—" }}</td>
+          <td data-label="类型">{{ t.get_task_type_display }}</td>
+          <td data-label="状态">{{ t.get_status_display }}</td>
+          <td data-label="仓库">{{ t.warehouse.name }}</td>
+          <td data-label="货主">{{ t.owner.name }}</td>
+          <td><a class="button" href="{% url 'op:task_detail' t.id %}">进入</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7">暂无任务</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if is_paginated %}
+    <nav>
+      {% if page_obj.has_previous %}<a href="{% querystring page=page_obj.previous_page_number %}">上一页</a>{% endif %}
+      <span>第 {{ page_obj.number }} / {{ paginator.num_pages }} 页</span>
+      {% if page_obj.has_next %}<a href="{% querystring page=page_obj.next_page_number %}">下一页</a>{% endif %}
+    </nav>
+  {% endif %}
+</div>
 {% endblock %}

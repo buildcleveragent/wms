@@ -12,6 +12,7 @@ function serviceWith({ prepay, queries = [], requestError = null }) {
     async prepaySaleMiniWechat(payload) {
       calls.prepay += 1
       calls.prepayPayload = payload
+      if (prepay instanceof Error) throw prepay
       return prepay
     },
     async querySaleMiniWechat(payload) {
@@ -38,6 +39,14 @@ function serviceWith({ prepay, queries = [], requestError = null }) {
   }
   return { service: createPaymentService({ api, requestPayment, sleep }), calls }
 }
+
+test('an ineligible reservation stops checkout before the payment prompt', async () => {
+  const { service, calls } = serviceWith({ prepay: new Error('订单中的部分库存已不可售') })
+  await assert.rejects(service.payAndConfirm(8), /已不可售/)
+  assert.equal(calls.request, 0)
+  assert.equal(calls.query, 0)
+  assert.equal(calls.prepay, 1)
+})
 
 test('internal zero settlement never invokes WeChat payment', async () => {
   const { service, calls } = serviceWith({

@@ -808,13 +808,23 @@ export function uploadNoOrderReceiveImportPreview(filePath, ownerId, alreadyRetr
 }
 
 export const api = {
+  downloadCountResultTemplate: (id) => downloadProductArchiveFile(
+    `${BASE_URL}/api/pda/count-tasks/${id}/result-template/`, '盘点实盘表.xlsx', false, '实盘表下载失败',
+  ),
+  previewCountResults: (id, filePath) => uploadAuthenticatedFile({
+    url: `/api/pda/count-tasks/${id}/result-preview/`, filePath, errorMessage: '实盘表预览失败',
+  }),
+  confirmCountResults: (id, filePath, previewToken) => uploadAuthenticatedFile({
+    url: `/api/pda/count-tasks/${id}/result-confirm/`, filePath,
+    formData: { preview_token: previewToken }, errorMessage: '实盘表导入失败',
+  }),
   downloadCountTemplate: (params) => downloadProductArchiveFile(
     `${BASE_URL}/api/pda/count-tasks/excel-template/?${buildQuery(params)}`, '盘点货品清单.xlsx', false, '盘点模板下载失败',
   ),
   previewCountExcel: (filePath, formData) => uploadAuthenticatedFile({
     url: '/api/pda/count-tasks/excel-preview/', filePath, formData, errorMessage: '盘点清单上传失败',
   }),
-  homeTodos: () => request({ url: '/api/pda/home-todos/', silentError: true }),
+  homeTodos: () => request({ url: '/api/pda/home-todos/?include_count_review=1', silentError: true }),
   // Auth
   login: (username, password) =>
     request({
@@ -998,9 +1008,9 @@ export const api = {
       url: `/api/outbound/assisted-orders/customers/?${buildQuery({ owner_id: ownerId, search: q, page })}`,
     }),
 
-  assistedProducts: (ownerId, q = '', page = 1) =>
+  assistedProducts: (ownerId, q = '', page = 1, newOwnerId = null) =>
     request({
-      url: `/api/outbound/assisted-orders/products/?${buildQuery({ owner_id: ownerId, search: q, page })}`,
+      url: `/api/outbound/assisted-orders/products/?${buildQuery({ owner_id: ownerId, new_owner_id: newOwnerId, search: q, page })}`,
     }),
 
   createAssistedOutboundOrder: (payload) =>
@@ -1383,6 +1393,17 @@ export const api = {
       method: 'POST',
     }),
 
+  outboundWorkList: (params) =>
+    request({ url: `/api/tasking/tasks/outbound-work/?${buildQuery(params)}`, silentError: true }),
+  outboundWorkDetail: (id) =>
+    request({ url: `/api/tasking/tasks/${id}/outbound-work/`, silentError: true }),
+  claimOutboundWork: (id) =>
+    request({ url: `/api/tasking/tasks/${id}/claim/`, method: 'POST', silentError: true }),
+  recordOutboundWork: (id, data) =>
+    request({ url: `/api/tasking/tasks/${id}/scan/`, method: 'POST', data, silentError: true }),
+  completeOutboundWork: (id) =>
+    request({ url: `/api/tasking/tasks/${id}/complete/`, method: 'POST', silentError: true }),
+
   reviewPickTasks: (params = {}) =>
     request({
       url: `/api/pda/pick-tasks/?${buildQuery({ ...params, for_review: 1 })}`,
@@ -1468,6 +1489,13 @@ export const api = {
     request({ url: `/api/relocation/pda/tasks/${id}/retry-posting/`, method: 'POST' }),
 
   // PDA 盘点
+  postedCountHistory: (params) =>
+    request({ url: `/api/pda/count-tasks/posted-history/?${buildQuery(params)}`, silentError: true }),
+  postedCountOptions: () =>
+    request({ url: '/api/pda/count-tasks/posted-history/options/', silentError: true }),
+  postedCountDetail: (id, params) =>
+    request({ url: `/api/pda/count-tasks/posted-history/${id}/?${buildQuery(params)}`, silentError: true }),
+
   countOptions: (params = {}) =>
     request({ url: `/api/pda/count-tasks/options/?${buildQuery(params)}`, silentError: true }),
 
@@ -1574,7 +1602,7 @@ export function uploadAuthenticatedFile(opts, retried = false) {
       if(res.statusCode===401) {retryAfterUnauthorized(token,()=>uploadAuthenticatedFile(opts,true),retried,epoch).then(resolve,reject);return}
       let data;try{data=typeof res.data==='string'?JSON.parse(res.data):res.data}catch{reject({message:'上传响应无效'});return}
       if(res.statusCode>=200 && res.statusCode<300) resolve(data)
-      else reject({statusCode:res.statusCode,message:getFriendlyMessage(data, opts.errorMessage || '照片上传失败')})
+      else reject({statusCode:res.statusCode,data,message:getFriendlyMessage(data, opts.errorMessage || '照片上传失败')})
     },fail:()=>reject({message:opts.errorMessage || '照片上传失败，请重试'})
   }))
 }

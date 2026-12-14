@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "run_id": "64364fa0210e4913999986e7bca2a2c8",
+  "status": "PASS",
+  "exit_code": 0,
+  "collected": 12,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/extended.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 12
+  },
+  "subtest_counts": {},
+  "tests": {
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_bootstrap_sums_containers_and_all_quantity_buckets": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_bulk_insert_and_deletion_retain_prior_held_balance": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_midnight_dispatch_uses_posting_day_for_stock_and_reservation_release": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_non_return_damaged_stock_leaves_before_a_reservation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_nonempty_migration_seeds_each_active_layer_on_cutover_day": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_replay_reserve_and_release_without_any_physical_movement": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_snapshot_balances.py::InventorySnapshotBalanceTests::test_rollforward_rejects_hold_without_opening_stock": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/tests.py::BillingApiTests::test_bill_exports_do_not_leak_another_owner": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_checkout_rounds_amounts_consistently_across_sale_order_and_stats": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_checkout_accepts_zero_total_gift_sale_and_posts_stock": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_checkout_rejects_explicit_amount_price_mismatch": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_legacy_pos_zero_amount_fingerprint_replays_without_new_gift_intent": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

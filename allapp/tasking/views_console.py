@@ -32,6 +32,7 @@ from allapp.outbound.authz import (
     strict_pick_queryset,
 )
 from allapp.products.identifier_lookup import product_search_q
+from allapp.tasking import outbound_work
 from allapp.tasking import services as task_services
 
 from .models import TaskAssignment, WmsTask, WmsTaskLine
@@ -607,6 +608,10 @@ class TaskLineWorkView(LoginRequiredMixin, View):
                     messages.error(request, "需要仓库操作权限。")
                     return self._redirect_back()
 
+                if line.task.task_type in outbound_work.TYPES:
+                    return redirect(
+                        f"{reverse('op:task_detail', args=[line.task_id])}?line={line.pk}"
+                    )
                 ok = self._ensure_assignment(line=line, user=request.user)
         except WmsTaskLine.DoesNotExist:
             messages.error(request, "任务行不存在或已被删除。")
@@ -672,6 +677,10 @@ class TaskDetailView(LoginRequiredMixin, DetailView):
             back_url = reverse("tasking_console:task_list")
         ctx["back_url"] = back_url
         ctx["task_type_label"] = self.object.get_task_type_display()
+        ctx["outbound_work"] = self.object.task_type in outbound_work.TYPES
+        ctx["can_work"] = (
+            _is_wh_operator(self.request.user) and self.object.status in outbound_work.ACTIVE
+        )
         return ctx
 
 
@@ -715,6 +724,8 @@ class TaskPostView(LoginRequiredMixin, View, _JsonMixin):
             manager_allowed=True,
         ):
             return self._err("需要仓库操作权限", status=403)
+        if task.task_type in outbound_work.TYPES:
+            return self._err("请从作业页核对并完成打包或发运，不能重复过账。")
         try:
             result = task_services._run_posting_handler(
                 task.id, by_user=request.user, note="控制台过账"
@@ -747,6 +758,9 @@ class TaskClaimView(LoginRequiredMixin, View, _JsonMixin):
         ):
             return self._err("需要仓库操作权限", status=403)
         try:
+            if task.task_type in outbound_work.TYPES:
+                started = outbound_work.begin(request, task)
+                return self._ok({"task_id": started.pk, "status": started.status})
             if hasattr(task_services, "claim_task"):
                 result = task_services.claim_task(
                     task, by_user=request.user, allowed_wh_ids={task.warehouse_id}
@@ -779,6 +793,8 @@ class TaskLineSaveSnapshotView(LoginRequiredMixin, View, _JsonMixin):
             endpoint="tasking.console.task_line_snapshot",
         ):
             return self._err("需要仓库操作权限", status=403)
+        if line.task.task_type in outbound_work.TYPES:
+            return self._err("请从打包或发运作业页录入。")
         try:
             payload = self._json_body(request)
             items = payload.get("items") or []
@@ -828,6 +844,8 @@ class TaskLineFinalizeView(LoginRequiredMixin, View, _JsonMixin):
             manager_allowed=True,
         ):
             return self._err("需要仓库操作权限", status=403)
+        if line.task.task_type in outbound_work.TYPES:
+            return self._err("请从打包或发运作业页确认完成。")
         try:
             if hasattr(task_services, "finalize_task_line"):
                 result = task_services.finalize_task_line(line_id=line.id, by_user=request.user)

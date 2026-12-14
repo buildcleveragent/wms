@@ -14,6 +14,7 @@ from allapp.core.models import BaseModel, DocSequence
 from allapp.core.product_identity import ProductIdentitySnapshotMixin
 from allapp.outbound import services as ob_services
 from allapp.outbound.enums import PricingStatus
+from allapp.products.quantities import sale_quantity_error, sale_quantity_rules
 
 from .amounts import line_amount as calculate_line_amount
 
@@ -381,6 +382,14 @@ class OutboundOrder(BaseModel):
     def get_approval_status_display(self):
         return self.approval_status_label(self.approval_status)
 
+    def frozen_line_total(self):
+        """Sum the posted line prices without repricing. An empty order has no total."""
+        lines = self.lines.filter(is_deleted=False)
+        return lines.aggregate(total=models.Sum("final_line_amount"))["total"]
+
+    def matches_frozen_amount(self, goods_amount):
+        return goods_amount == self.final_order_amount == self.frozen_line_total()
+
     def _calculate_final_order_amount(self):
         """
         用订单行 base_qty * base_price 计算最终订单金额，
@@ -395,6 +404,7 @@ class OutboundOrder(BaseModel):
 
         total = Decimal("0.00")
         allow_zero_price = self.processing_mode == self.ProcessingMode.WAREHOUSE_ASSISTED
+        sale_mini = hasattr(self, "sale_mini_mapping")
         for line in lines:
             qty = Decimal(line.base_qty or 0)
             price = Decimal(line.base_price or 0)
@@ -402,7 +412,11 @@ class OutboundOrder(BaseModel):
             if line.is_priced and (price < 0 or (price == 0 and not allow_zero_price)):
                 raise ValidationError(f"订单行 {line.line_no} 的价格未填写或不合法。")
 
-            line_amount = calculate_line_amount(qty, price) if line.is_priced else Decimal("0.00")
+            line_amount = (
+                calculate_line_amount(qty, price, sale_mini=sale_mini)
+                if line.is_priced
+                else Decimal("0.00")
+            )
             line.final_line_amount = line_amount
             line.save(update_fields=["final_line_amount", "updated_at"])
             total += line_amount
@@ -422,6 +436,7 @@ class OutboundOrder(BaseModel):
         total = Decimal("0.00")
         now_ts = timezone.now()
         allow_zero_price = self.processing_mode == self.ProcessingMode.WAREHOUSE_ASSISTED
+        sale_mini = hasattr(self, "sale_mini_mapping")
 
         for line in lines:
             qty = Decimal(line.base_qty or 0)
@@ -430,7 +445,11 @@ class OutboundOrder(BaseModel):
             if line.is_priced and (price < 0 or (price == 0 and not allow_zero_price)):
                 raise ValidationError(f"订单行 {line.line_no} 的价格未填写或不合法。")
 
-            line_total = calculate_line_amount(qty, price) if line.is_priced else Decimal("0.00")
+            line_total = (
+                calculate_line_amount(qty, price, sale_mini=sale_mini)
+                if line.is_priced
+                else Decimal("0.00")
+            )
 
             if line.final_line_amount != line_total:
                 type(line).objects.filter(pk=line.pk).update(
@@ -612,6 +631,23 @@ class OutboundOrderLine(ProductIdentitySnapshotMixin, BaseModel):
             raise ValidationError({"aux_uom": "包装缺少换算系数"})
         return Decimal(r)
 
+    def validate_physical_quantity(self):
+        """Recheck persisted demand against the current product before reservation."""
+        base = self.base_qty or Decimal("0")
+        if self.order.outbound_type == "SALES":
+            size = self.ratio if self.aux_qty else None
+            if self.aux_qty and self.aux_uom_id and not size:
+                size = self._pkg_ratio()
+            error = sale_quantity_error(
+                base, package_size=size, **sale_quantity_rules(self.product)
+            )
+            if error:
+                raise ValidationError({"base_qty": error})
+            if self.aux_qty and not self.product.break_box_allowed and self.aux_qty % 1:
+                raise ValidationError({"aux_qty": "该商品禁止拆箱，必须按整箱数量出库。"})
+        elif self.product.serial_control and base % 1:
+            raise ValidationError({"base_qty": "序列号商品必须按整件出库。"})
+
     def clean(self):
         errors = {}
 
@@ -659,6 +695,8 @@ class OutboundOrderLine(ProductIdentitySnapshotMixin, BaseModel):
 
         if errors:
             raise ValidationError(errors)
+        if self.product_id and self.order_id:
+            self.validate_physical_quantity()
 
     def _ensure_line_no(self):
         if not self._state.adding or self.line_no:

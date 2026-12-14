@@ -1,4 +1,5 @@
 import io
+from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -208,7 +209,16 @@ class NoOrderReceiveExcelImportTests(TestCase):
             any(error["message"] == "不允许使用公式" for error in response.data["errors"])
         )
 
-    def test_batch_and_expiry_control_require_tracking_fields(self):
+    def test_whitespace_tracking_fields_are_blank_and_known_bad_dates_still_fail(self):
+        row = ["EXSKU1", "Excel Product", "1", "EA", " ", "　", "  "]
+        preview = self._preview([row])
+        self.assertEqual(preview.status_code, 200, preview.data)
+        item = preview.data["items"][0]
+        self.assertEqual((item["lot_no"], item["mfg_date"], item["exp_date"]), ("", None, None))
+        invalid = self._preview([[*row[:-1], "2030-02-31"]])
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+
+    def test_optional_batch_does_not_relax_required_expiry_fields(self):
         self.product.batch_control = True
         self.product.expiry_control = True
         self.product.expiry_basis = Product.ExpiryBasis.MFG
@@ -227,9 +237,54 @@ class NoOrderReceiveExcelImportTests(TestCase):
 
         self.assertEqual(response.status_code, 400, response.data)
         messages = {error["message"] for error in response.data["errors"]}
-        self.assertTrue(any("批次号不能为空" in message for message in messages))
+        self.assertFalse(any("批次号" in message for message in messages))
         self.assertTrue(any("有效截止日期不能为空" in message for message in messages))
         self.assertTrue(any("生产日期不能为空" in message for message in messages))
+
+    def test_unbatched_receipt_preserves_distinct_manufacture_dates_with_the_same_expiry(self):
+        self.product.batch_control = True
+        self.product.save()
+        preview = self._preview(
+            [
+                ["EXSKU1", "Excel Product", "1", "EA", "", "2026-10-01", "2030-10-01"],
+                ["EXSKU1", "Excel Product", "2", "EA", "", "2026-10-02", "2030-10-01"],
+                ["EXSKU1", "Excel Product", "3", "EA", "", "", "2030-10-01"],
+            ]
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        with override_settings(TASKING_DEFAULT_RECEIVE_LOCATION_ID=self.location.pk):
+            created = self.client.post(
+                "/api/inbound/receive_without_order/import_confirm/",
+                {key: preview.data[key] for key in ("preview_token", "request_id", "items")},
+                format="json",
+            )
+        self.assertEqual(created.status_code, 201, created.data)
+        layers = InventoryDetail.objects.filter(
+            product=self.product, batch_no="", expiry_date=date(2030, 10, 1)
+        )
+        self.assertEqual(
+            dict(layers.values_list("production_date", "onhand_qty")),
+            {
+                date(2026, 10, 1): 1,
+                date(2026, 10, 2): 2,
+                None: 3,
+            },
+        )
+
+    def test_lot_and_dates_are_preserved_when_collection_is_disabled(self):
+        preview = self._preview(
+            [["EXSKU1", "Excel Product", "1", "EA", " 00abc ", "2026-10-01", "2030-10-01"]]
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        row = preview.data["items"][0]
+        self.assertEqual(
+            (row["lot_no"], row["mfg_date"], row["exp_date"]), ("00ABC", "2026-10-01", "2030-10-01")
+        )
+        invalid = self._preview(
+            [["EXSKU1", "Excel Product", "1", "EA", "", "2030-10-02", "2030-10-01"]]
+        )
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        self.assertIn("不得早于生产日期", str(invalid.data))
 
     def test_non_xlsx_and_missing_template_column_are_rejected(self):
         wrong_type = SimpleUploadedFile("无订单收货.xls", b"not-an-xlsx")

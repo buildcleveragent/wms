@@ -4,6 +4,7 @@ import datetime
 import io
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q, QuerySet, Sum
 from django.http import HttpResponse
@@ -24,6 +25,7 @@ from allapp.locations.models import Warehouse
 from allapp.reports.boss_contract import build_meta, warning
 from allapp.reports.decimal_response import ExactDecimalResponseMixin
 
+from .daily_storage import StorageCorrectionBlocked
 from .enums import AccrualStatus, BillStatus, PeriodStatus
 from .models import (
     Bill,
@@ -56,9 +58,8 @@ from .serializers import (
 )
 from .services import (
     BillingCloseBlocked,
-    accrue_metrics_for_date,
+    accrue_daily_storage,
     accrue_order_processing_from_posted,
-    accrue_storage_for_date,
     build_close_readiness,
     generate_invoice_for_period,
     generate_metrics_for_date,
@@ -695,8 +696,21 @@ class BillingRuleTierViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ModelVi
         instance.delete()
 
 
+class StorageWriteMixin:
+    def handle_exception(self, exc):
+        # DRF handles the exception after the atomic action has rolled back.
+        if isinstance(exc, StorageCorrectionBlocked):
+            return Response({"code": "STORAGE_CORRECTION_BLOCKED", "detail": str(exc)}, status=409)
+        if isinstance(exc, DjangoValidationError):
+            return Response({"detail": exc.messages}, status=400)
+        return super().handle_exception(exc)
+
+
 class BillingMetricDailyViewSet(
-    OwnerWarehouseScopedQuerysetMixin, OwnerWarehouseSaveMixin, viewsets.ModelViewSet
+    StorageWriteMixin,
+    OwnerWarehouseScopedQuerysetMixin,
+    OwnerWarehouseSaveMixin,
+    viewsets.ModelViewSet,
 ):
     queryset = BillingMetricDaily.objects.select_related("owner", "warehouse").all()
     serializer_class = BillingMetricDailySerializer
@@ -857,7 +871,10 @@ class BillingAccrualViewSet(OwnerWarehouseScopedQuerysetMixin, viewsets.ReadOnly
 
 
 class BillingPeriodViewSet(
-    OwnerWarehouseScopedQuerysetMixin, OwnerWarehouseSaveMixin, viewsets.ModelViewSet
+    StorageWriteMixin,
+    OwnerWarehouseScopedQuerysetMixin,
+    OwnerWarehouseSaveMixin,
+    viewsets.ModelViewSet,
 ):
     queryset = BillingPeriod.objects.select_related("owner", "warehouse").all()
     serializer_class = BillingPeriodSerializer
@@ -1042,6 +1059,7 @@ class BillingPeriodViewSet(
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, pk=None):
         period = self.get_object()
+        period.validate_accrual_currency()
         qs = self._preview_queryset(period)
         accruals = list(qs)
 
@@ -1082,7 +1100,7 @@ class BillingPeriodViewSet(
     @transaction.atomic
     def accrue_storage(self, request, pk=None):
         _require_billing_perm(request, "change_billingperiod")
-        period = self.get_object()
+        period = BillingPeriod.objects.select_for_update().get(pk=self.get_object().pk)
         blocked = self._guard_status(period, [PeriodStatus.OPEN])
         if blocked is not None:
             return blocked
@@ -1101,20 +1119,11 @@ class BillingPeriodViewSet(
             )
             total_metrics_created += metric_summary["created"]
             total_metrics_updated += metric_summary["updated"]
-            ev1, acc1 = accrue_storage_for_date(
-                period.owner_id,
-                period.warehouse_id,
-                service_date,
-                by_user=request.user,
+            events, accruals = accrue_daily_storage(
+                period.owner_id, period.warehouse_id, service_date, by_user=request.user
             )
-            ev2, acc2 = accrue_metrics_for_date(
-                period.owner_id,
-                period.warehouse_id,
-                service_date,
-                by_user=request.user,
-            )
-            total_events += ev1 + ev2
-            total_accruals += acc1 + acc2
+            total_events += events
+            total_accruals += accruals
             service_date += datetime.timedelta(days=1)
 
         return Response(

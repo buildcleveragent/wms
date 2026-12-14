@@ -7,6 +7,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 })
     const errors = []
     let imports = 0
+    let importReceipt = width === 390 ? true : undefined
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => {
       if (['error', 'warning'].includes(message.type())) errors.push(message.text())
@@ -18,7 +19,10 @@ for (const width of [1280, 390]) {
       if (path.endsWith('/token/')) return route.fulfill({ json: { access: 'import-test', refresh: 'import-refresh' } })
       if (path.endsWith('/profile/')) return route.fulfill({ json: {
         user: { id: 3, username: 'import-user' }, perms: [],
-        capabilities: { can_import_products: true, can_receive_without_order: true },
+        capabilities: {
+          can_import_products: true, can_receive_without_order: true,
+          can_receive_product_import: importReceipt,
+        },
       } })
       if (path.endsWith('/home-todos/')) return route.fulfill({ json: { scope: 'test', items: [] } })
       if (path.endsWith('/import-warehouses/')) return route.fulfill({ json: { results: [
@@ -82,6 +86,11 @@ for (const width of [1280, 390]) {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await page.screenshot({ path: `/tmp/wms-product-import-existing-${width}.png`, fullPage: true })
     expect(imports).toBe(2)
+    // Ordinary receiving access alone cannot authorize an automatic Excel receipt.
+    importReceipt = false
+    await page.reload()
+    await expect(page.getByText(/不能在商品导入时自动收货/)).toBeVisible()
+    await expect(page.locator('.warehouse-trigger')).toHaveCount(0)
     expect(errors).toEqual([])
   })
 }

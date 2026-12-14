@@ -4,10 +4,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models, router, transaction
+from django.db.models.functions import Collate
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from allapp.billing.enums import (
+    STORAGE_METRICS,
     AccrualStatus,
     BillDocumentStatus,
     BillPaymentStatus,
@@ -523,8 +525,32 @@ class BillingPeriod(BillingValidationMixin, models.Model):
     def __str__(self):
         return f"{self.owner_id}-{self.label}({self.status})"
 
+    def currency_conflicts(self):
+        """Return live charges attached to, or about to be locked into, this period."""
+        scope = models.Q(period_id=self.pk) if self.pk else models.Q(pk__in=[])
+        if self.status == PeriodStatus.OPEN:
+            scope |= models.Q(
+                period__isnull=True,
+                status=AccrualStatus.OPEN,
+                service_date__range=(self.start_date, self.end_date),
+            )
+        # Match BillingAccrual.clean() even with a case-insensitive MySQL collation.
+        return (
+            BillingAccrual.objects.filter(
+                scope, owner_id=self.owner_id, warehouse_id=self.warehouse_id
+            )
+            .exclude(status=AccrualStatus.VOID)
+            .alias(currency_code=Collate("currency", "utf8mb4_bin"))
+            .exclude(currency_code=self.currency)
+        )
+
+    def validate_accrual_currency(self):
+        if self.currency_conflicts().exists():
+            raise ValidationError({"currency": "账期币种必须与账期内的有效应计费用币种一致。"})
+
     def clean(self):
         errors = {}
+        original = None
         if self.pk:
             original = BillingPeriod.objects.filter(pk=self.pk).first()
             if original is not None:
@@ -559,6 +585,16 @@ class BillingPeriod(BillingValidationMixin, models.Model):
 
         if errors:
             raise ValidationError(errors)
+        if (
+            original
+            and original.status == PeriodStatus.OPEN
+            and (
+                original.currency != self.currency
+                or original.start_date != self.start_date
+                or original.end_date != self.end_date
+            )
+        ):
+            self.validate_accrual_currency()
 
     def delete(self, *args, **kwargs):
         if self.status != PeriodStatus.OPEN:
@@ -941,12 +977,41 @@ class BillingMetricDaily(BillingValidationMixin, models.Model):
             ),
         ]
 
+    def _validate_storage_write(self, *, deleting=False):
+        """Lock the settlement before editing a metric or removing its source link."""
+        from .daily_storage import StorageCorrectionBlocked, lock_open_storage_periods
+
+        fields = ("owner_id", "warehouse_id", "service_date", "metric_type")
+        identity = tuple(getattr(self, field) for field in fields)
+        previous = None
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).values_list(*fields).first()
+        for owner_id, warehouse_id, day, kind in {identity, previous or identity}:
+            if kind not in STORAGE_METRICS.values() or not (owner_id and warehouse_id and day):
+                continue
+            try:
+                lock_open_storage_periods(owner_id, warehouse_id, day, day)
+            except StorageCorrectionBlocked as exc:
+                raise ValidationError(str(exc)) from exc
+        if previous and (deleting or identity != previous):
+            if self.billing_events.filter(charge_type=ChargeType.STORAGE).exists():
+                raise ValidationError(
+                    "已用于仓储计费的指标不能删除或变更归属、日期和类型，请更正数值后重新计提。"
+                )
+
     def clean(self):
-        errors = {}
         if self.value is not None and self.value < 0:
-            errors["value"] = "计费指标值不能为负数。"
-        if errors:
-            raise ValidationError(errors)
+            raise ValidationError({"value": "计费指标值不能为负数。"})
+        self._validate_storage_write()
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        return super().save(*args, **kwargs)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        self._validate_storage_write(deleting=True)
+        return super().delete(*args, **kwargs)
 
 
 class BillingJobRun(BillingValidationMixin, models.Model):

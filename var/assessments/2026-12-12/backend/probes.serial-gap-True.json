@@ -1,0 +1,29 @@
+{
+  "missing_serial": true,
+  "status": 201,
+  "reserved": "1.0000",
+  "available": "0.0000",
+  "orders": 1,
+  "serial_check": {
+    "name": "inventory_serial_tracking_integrity",
+    "ok": false,
+    "issue_count": 1,
+    "samples": [
+      {
+        "source": "detail",
+        "id": 43670,
+        "owner_id": 761,
+        "warehouse_id": 730,
+        "location_id": 798,
+        "product_id": 859,
+        "batch_no": "",
+        "production_date": null,
+        "expiry_date": null,
+        "serial_no": "",
+        "problems": "missing_serial_no"
+      }
+    ],
+    "note": "",
+    "skipped": false
+  }
+}

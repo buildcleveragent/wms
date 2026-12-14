@@ -8,7 +8,7 @@
       <view v-if="productSubtitle" class="meta">{{ productSubtitle }}</view>
       <view class="price-row">
         <PriceText :value="product.price" />
-        <text v-if="product.market_price" class="market">¥{{ money(product.market_price) }}</text>
+        <text v-if="product.market_price" class="market">¥{{ price(product.market_price) }}</text>
       </view>
 
       <view class="cells">
@@ -25,7 +25,15 @@
         </view>
         <view v-if="rules.enabled" class="cell">
           <text>购买</text>
-          <text>起购 {{ rules.min_order_qty }}，按 {{ rules.multiple_qty }} 递增</text>
+          <text>起购 {{ qtyText(purchaseMin) }}，按 {{ qtyText(purchaseStep) }} 递增</text>
+        </view>
+        <view v-if="rules.max_order_qty || rules.whole_packages_only || rules.serial_control" class="cell">
+          <text>限制</text>
+          <view>
+            <text v-if="rules.max_order_qty">限购 {{ qtyText(rules.max_order_qty) }} {{ product.order_uom_name }}</text>
+            <text v-if="rules.whole_packages_only">仅限整箱</text>
+            <text v-else-if="rules.serial_control">序列号商品仅限整件</text>
+          </view>
         </view>
       </view>
 
@@ -73,7 +81,7 @@
       <view class="purchase-panel">
         <view class="purchase-row">
           <text class="purchase-label">数量</text>
-          <QuantityStepper v-model="qty" :min="purchaseMin" :step="purchaseStep" />
+          <QuantityStepper v-model="qty" :min="purchaseMin" :step="purchaseStep" :rules="rules" />
         </view>
         <view class="purchase-row total-row">
           <text class="purchase-label">商品合计</text>
@@ -102,7 +110,8 @@ import ReviewCard from '../../components/ReviewCard.vue'
 import { productService } from '../../services/product'
 import { useBrowseStore } from '../../stores/browse'
 import { useCartStore } from '../../stores/cart'
-import { money } from '../../utils/money'
+import { itemAmount, money, price } from '../../utils/money'
+import { qtyText, quantityError } from '../../utils/qty'
 import { getToken } from '../../utils/request'
 
 const browse = useBrowseStore()
@@ -112,11 +121,11 @@ const relatedProducts = ref([])
 const qty = ref(1)
 const uomIndex = ref(0)
 
-const rules = computed(() => product.value.rules || {})
+const rules = computed(() => ({ ...product.value.rules, qty_in_base: product.value.qty_in_base }))
 const reviewSummary = computed(() => product.value.review_summary || {})
 const purchaseMin = computed(() => (rules.value.enabled ? Number(rules.value.min_order_qty || 1) : 1))
 const purchaseStep = computed(() => (rules.value.enabled ? Number(rules.value.multiple_qty || 1) : 1))
-const lineTotal = computed(() => money(Number(product.value.price || 0) * Number(qty.value || 0)))
+const lineTotal = computed(() => money(itemAmount({ qty: qty.value, unit_price: product.value.price })))
 const productSubtitle = computed(() => {
   const current = product.value || {}
   const parts = [current.spec, current.brand_name || current.brand].filter(Boolean)
@@ -213,6 +222,11 @@ async function addToCart() {
   }
   if (product.value.stock && product.value.stock.status === 'OUT') {
     uni.showToast({ title: '商品暂时缺货', icon: 'none' })
+    return false
+  }
+  const error = quantityError(qty.value, rules.value)
+  if (error) {
+    uni.showToast({ title: error, icon: 'none' })
     return false
   }
   try {

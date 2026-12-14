@@ -60,6 +60,7 @@ class OwnerAdmin(TenantScopedAdminMixin, HideAuditFieldsMixin, BaseReadonlyAdmin
         "tax_registration",
         "organization_code",
         "allow_warehouse_assisted_outbound",
+        "require_batch_traceability",
     )
     list_display = (
         "owner_id_display",
@@ -69,12 +70,26 @@ class OwnerAdmin(TenantScopedAdminMixin, HideAuditFieldsMixin, BaseReadonlyAdmin
         "contact_person",
         "phone",
         "allow_warehouse_assisted_outbound",
+        "require_batch_traceability",
     )
     list_display_links = ("name",)
     search_fields = ("name", "code", "contact_person", "phone", "email")
-    list_filter = ("allow_warehouse_assisted_outbound", "name", "code", "contact_person")
+    list_filter = (
+        "require_batch_traceability",
+        "allow_warehouse_assisted_outbound",
+        "name",
+        "code",
+        "contact_person",
+    )
     readonly_fields = ("next_sku_sequence",)
     inlines = (OwnerWarehouseBindingInline,)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "require_batch_traceability":
+            kwargs["help_text"] = (
+                f"{db_field.help_text}启用前请核对历史流水，缺批次记录会计入对账差异，可能影响关账。"
+            )
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     @admin.display(description="货主ID", ordering="id")
     def owner_id_display(self, obj):

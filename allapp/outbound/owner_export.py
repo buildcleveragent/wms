@@ -8,6 +8,7 @@ from allapp.core.owner_exports import bounded_rows, export_params, owner_scope, 
 
 from .amounts import line_amount
 from .authz import strict_order_queryset
+from .enums import PricingStatus
 from .models import OutboundOrder
 from .order_filters import filter_orders
 
@@ -63,6 +64,7 @@ def export_orders(request):
         "processing_mode",
         "submit_status",
         "approval_status",
+        "pricing_status",
         "is_closed",
         "remark",
     ]
@@ -77,6 +79,7 @@ def export_orders(request):
         "base_uom__name",
         "base_qty",
         "base_price",
+        "final_line_amount",
         "is_priced",
         "aux_uom__uom__name",
         "aux_qty",
@@ -98,11 +101,13 @@ def export_orders(request):
     rows = []
     for record in records:
         line = {k: record[f"valid_line__{k}"] for k in line_fields}
-        amount = (
-            line_amount(line["base_qty"], line["base_price"])
-            if line["id"] is not None and line["is_priced"]
-            else None
-        )
+        amount = None
+        if line["id"] is not None and line["is_priced"]:
+            amount = (
+                line["final_line_amount"]
+                if record["pricing_status"] == PricingStatus.CONFIRMED
+                else line_amount(line["base_qty"], line["base_price"])
+            )
         rows.append(
             [
                 record["order_no"],

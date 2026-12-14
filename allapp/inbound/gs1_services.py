@@ -75,6 +75,7 @@ def receive_product_card(product: Product) -> dict:
     }
     return {
         "id": product.pk,
+        "require_batch_traceability": product.owner.require_batch_traceability,
         "sku": product.sku or product.code,
         "name": product.name,
         "brand_model": product.brand_model,

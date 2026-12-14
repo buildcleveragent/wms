@@ -37,7 +37,7 @@
       />
       <input
         class="input qty-input"
-        type="number"
+        type="digit"
         v-model="scanQty"
         :disabled="scanLocked"
         @confirm="submitScan()"
@@ -79,7 +79,7 @@
 		    <text class="qty-edit-label">当前拣货数：</text>
 		    <input
 		      class="line-qty-input"
-		      type="number"
+		      type="digit"
 		      :value="ln._edit_qty_done"
 		      placeholder=""
 		      @input="(e) => onEditQty(e, ln)"
@@ -123,6 +123,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { api, createIdempotencyUuid } from '@/utils/request'
 import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
 import { useAuth } from '@/store/auth'
+import { formatQuantity, pickQuantity } from '../../../frontend/shared/quantity.js'
 import { businessScope, captureSession, clearPending, definitelyRejected, isCurrentSession, operationKey, readPending, writePending } from '@/utils/pendingOperation'
 
 const taskId = ref<number | null>(null)
@@ -260,14 +261,14 @@ function applyManualQty(ln: any): Promise<boolean> {
     return Promise.resolve(false)
   }
 
-  const val = Number(raw)
-  if (!Number.isFinite(val) || val < 0) {
-    uni.showToast({ title: '请输入合法的拣货数量', icon: 'none' })
+  const val = pickQuantity(raw, { allowZero: true })
+  if (val === null) {
+    uni.showToast({ title: '拣货数量须为非负数，最多四位小数', icon: 'none' })
     restoreConfirmedQty(ln)
     return Promise.resolve(false)
   }
 
-  if (val === Number(ln.qty_done ?? 0)) {
+  if (val === pickQuantity(ln.qty_done ?? 0, { allowZero: true })) {
     restoreConfirmedQty(ln)
     return Promise.resolve(true)
   }
@@ -325,12 +326,15 @@ async function submitScan(barcodeOverride?: string) {
     uni.showToast({ title: '请先扫描或输入条码', icon: 'none' })
     return
   }
-  const q = Number(scanQty.value)
-  if (!Number.isFinite(q) || q <= 0 || Number(q.toFixed(3)) <= 0) { uni.showToast({ title: '请输入大于零的有效数量', icon: 'none' }); return }
+  const q = pickQuantity(scanQty.value)
+  if (q === null) {
+    uni.showToast({ title: '扫码数量须大于零，最多四位小数', icon: 'none' })
+    return
+  }
   preparingScan.value = true
   try {
     if (!await flushManualQtyEdits() || !isCurrentSession(auth, session) || !isPickable.value) return
-    pendingScan.value = writePending(pendingScanKey(), { barcode: code, qty: q.toFixed(3), client_seq: genClientSeq() }, { task_id: taskId.value })
+    pendingScan.value = writePending(pendingScanKey(), { barcode: code, qty: q, client_seq: genClientSeq() }, { task_id: taskId.value })
     await sendPendingScan(session)
   } catch (error: any) { if (isCurrentSession(auth, session)) uni.showToast({ title: error?.message || '拣货结果待确认', icon: 'none' }) }
   finally { if (isCurrentSession(auth, session)) preparingScan.value = false }
@@ -484,32 +488,8 @@ async function createReviewTask() {
   }
 }
 
-// function formatQty(val: any): string {
-//   if (val === null || val === undefined || val === '') return ''
-
-//   const n = Number(val)
-//   if (Number.isNaN(n)) {
-//     // 非数字，就原样返回字符串
-//     return String(val)
-//   }
-
-//   // 是整数，就只显示整数部分
-//   if (Number.isInteger(n)) {
-//     return n.toString()
-//   }
-
-//   // 有小数，就正常显示（会自动去掉多余的 0，比如 10.50 -> 10.5）
-//   return n.toString()
-// }
-
-
-function formatQty(value) {
-  if (value === null || value === undefined || value === '') return '0'
-
-  const n = Number(value)
-  if (!Number.isFinite(n)) return String(value)
-
-  return String(Number(n.toFixed(4)))
+function formatQty(value: unknown) {
+  return formatQuantity(value) || '0'
 }
 
 function onEditQty(e: any, ln: any) {
@@ -598,7 +578,8 @@ onShow(async () => {
   flex: 1;
 }
 .qty-input {
-  width: 120rpx;
+  width: 160rpx;
+  min-width: 5.5em;
   text-align: center;
 }
 .btn-outline {

@@ -1,9 +1,10 @@
-<div id="session" class="card" style="padding:12px;">
+<div id="session" class="section">
   {% if message %}
     <div class="{% if ok %}success{% else %}error{% endif %}">{{ message }}</div>
   {% endif %}
 
-  <h3>暂存明细</h3>
+  {% if not can_finish %}
+  <h2>暂存明细</h2>
   <table class="listing">
     <thead>
       <tr><th>行ID</th><th>数量</th><th>批次</th><th>效期</th><th>序列</th><th>库位ID</th><th>目标库位</th></tr>
@@ -11,13 +12,13 @@
     <tbody>
     {% for line_id, entry in session_items.items %}
       <tr>
-        <td>{{ line_id }}</td>
-        <td>{{ entry.qty }}</td>
-        <td>{{ entry.lot_no|default:"-" }}</td>
-        <td>{{ entry.expiry_date|default:"-" }}</td>
-        <td>{{ entry.serial_no|default:"-" }}</td>
-        <td>{{ entry.location_id|default:"-" }}</td>
-        <td>{{ entry.to_location_id|default:"-" }}</td>
+        <td data-label="行号">{{ line_id }}</td>
+        <td data-label="数量">{{ entry.qty }}</td>
+        <td data-label="批次">{{ entry.lot_no|default:"-" }}</td>
+        <td data-label="效期">{{ entry.expiry_date|default:"-" }}</td>
+        <td data-label="序列">{{ entry.serial_no|default:"-" }}</td>
+        <td data-label="库位">{{ entry.location_id|default:"-" }}</td>
+        <td data-label="目标库位">{{ entry.to_location_id|default:"-" }}</td>
       </tr>
     {% empty %}
       <tr><td colspan="7">暂无暂存</td></tr>
@@ -25,6 +26,29 @@
     </tbody>
   </table>
 
+  {% endif %}
+
+  {% if task.task_type == "PACK" or task.task_type == "DISPATCH" %}
+    <div class="actions">
+      {% if session_items %}
+        <form method="post" action="{% url 'op:save' task.id %}">
+          {% csrf_token %}
+          <label><input type="checkbox" name="confirm" required>确认保存暂存数量</label>
+          <button type="submit" class="button">{% if task.status == "RELEASED" %}领取并保存{% else %}保存数量{% endif %}</button>
+        </form>
+        <form method="post" action="{% url 'op:clear' task.id %}">
+          {% csrf_token %}
+          <button type="submit" class="clear">清空暂存</button>
+        </form>
+      {% elif can_finish %}
+        <form method="post" action="{% url 'op:post' task.id %}">
+          {% csrf_token %}
+          <label><input type="checkbox" name="confirm" required>已核对全部{{ task.get_task_type_display }}数量</label>
+          <button type="submit" class="button">完成{{ task.get_task_type_display }}</button>
+        </form>
+      {% endif %}
+    </div>
+  {% else %}
   <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
     <form hx-post="{% url 'op:save' task.id %}" hx-target="#session" hx-swap="outerHTML">
       {% csrf_token %}
@@ -43,4 +67,5 @@
       <button type="submit" class="button button-danger">清空暂存</button>
     </form>
   </div>
+  {% endif %}
 </div>

@@ -148,6 +148,7 @@
 
           <view class="field-group">
             <text class="field-label">批次号</text>
+            <text v-if="task.require_batch_traceability && !lineForms[line.id].lotNo?.trim()" class="field-label">该货主要求批次追溯，未填批次号的库存不可销售。</text>
             <input
               v-model="lineForms[line.id].lotNo"
               class="text-input"

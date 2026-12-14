@@ -2,19 +2,17 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Sum
 
 from allapp.billing.models import Bill, qmoney
+from allapp.inventory.locking import lock_warehouses_for_inventory_write
 from allapp.inventory.models import InventoryDetail, InventorySummary
+from allapp.tasking.counting import inventory_count_frozen
 
 
 def _available_qty_expression():
-    return (
-        F("onhand_qty")
-        - F("allocated_qty")
-        - F("locked_qty")
-        - F("damaged_qty")
-    )
+    return F("onhand_qty") - F("allocated_qty") - F("locked_qty") - F("damaged_qty")
 
 
 def repair_inventory_detail_available_quantities(*, owner_id=None, warehouse_id=None):
@@ -28,19 +26,22 @@ def repair_inventory_detail_available_quantities(*, owner_id=None, warehouse_id=
         _available_qty_expression(),
         output_field=DecimalField(max_digits=18, decimal_places=4),
     )
-    mismatched_ids = list(
+    mismatches = (
         queryset.annotate(expected_available=expected_available)
         .filter(expected_available__gte=0)
         .exclude(available_qty=F("expected_available"))
-        .values_list("id", flat=True)
     )
-    if not mismatched_ids:
-        return {"processed": queryset.count(), "updated": 0}
-
-    updated = InventoryDetail.objects.filter(id__in=mismatched_ids).update(
-        available_qty=_available_qty_expression()
-    )
-    return {"processed": queryset.count(), "updated": updated}
+    warehouses = set(mismatches.values_list("warehouse_id", flat=True))
+    updated = frozen = 0
+    if warehouses:
+        with transaction.atomic():
+            lock_warehouses_for_inventory_write(warehouses)
+            candidates = mismatches.filter(warehouse_id__in=warehouses)
+            frozen = candidates.filter(inventory_count_frozen()).count()
+            updated = candidates.filter(~inventory_count_frozen()).update(
+                available_qty=_available_qty_expression()
+            )
+    return {"processed": queryset.count(), "updated": updated, "frozen": frozen}
 
 
 def rebuild_inventory_summaries(*, owner_id=None):
@@ -50,35 +51,27 @@ def rebuild_inventory_summaries(*, owner_id=None):
         detail_queryset = detail_queryset.filter(owner_id=owner_id)
         summary_queryset = summary_queryset.filter(owner_id=owner_id)
 
-    owner_product_pairs = set(
-        detail_queryset.values_list("owner_id", "product_id").distinct()
-    )
-    owner_product_pairs.update(
-        summary_queryset.values_list("owner_id", "product_id").distinct()
-    )
+    owner_product_pairs = set(detail_queryset.values_list("owner_id", "product_id").distinct())
+    owner_product_pairs.update(summary_queryset.values_list("owner_id", "product_id").distinct())
 
     processed = created = updated = 0
     for pair_owner_id, pair_product_id in sorted(owner_product_pairs):
-        aggregates = (
-            InventoryDetail.objects.filter(
-                owner_id=pair_owner_id,
-                product_id=pair_product_id,
-                is_active=True,
-            ).aggregate(
-                onhand=Sum("onhand_qty"),
-                allocated=Sum("allocated_qty"),
-                locked=Sum("locked_qty"),
-                damaged=Sum("damaged_qty"),
-            )
+        aggregates = InventoryDetail.objects.filter(
+            owner_id=pair_owner_id,
+            product_id=pair_product_id,
+            is_active=True,
+        ).aggregate(
+            onhand=Sum("onhand_qty"),
+            allocated=Sum("allocated_qty"),
+            locked=Sum("locked_qty"),
+            damaged=Sum("damaged_qty"),
         )
 
-        summary = (
-            InventorySummary.objects.filter(
-                owner_id=pair_owner_id,
-                product_id=pair_product_id,
-                is_active=True,
-            ).first()
-        )
+        summary = InventorySummary.objects.filter(
+            owner_id=pair_owner_id,
+            product_id=pair_product_id,
+            is_active=True,
+        ).first()
         was_created = summary is None
         if summary is None:
             summary = InventorySummary(
@@ -160,7 +153,8 @@ def apply_safe_data_accuracy_fixes(*, owner_id=None, warehouse_id=None):
             "updated": 0,
             "skipped": bool(warehouse_id),
             "reason": (
-                "InventorySummary is owner+product scoped; summary rebuild is skipped when warehouse scope is provided."
+                "InventorySummary is owner+product scoped. "
+                "Summary rebuild is skipped when warehouse scope is provided."
                 if warehouse_id
                 else ""
             ),

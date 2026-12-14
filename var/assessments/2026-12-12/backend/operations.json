@@ -1,0 +1,717 @@
+{
+  "schema_version": 1,
+  "run_id": "520b6d95a10e4fd8a5ef978eb128d48e",
+  "status": "PASS",
+  "exit_code": 0,
+  "collected": 49,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/operations.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "PASS": 49
+  },
+  "subtest_counts": {
+    "passed": 13
+  },
+  "tests": {
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_container_derives_warehouse_from_location": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_container_rejects_location_from_another_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_container_scope_requires_matching_owner_binding": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_location_derives_warehouse_from_subwarehouse_code": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_location_rejects_warehouse_that_conflicts_with_code": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_subwarehouse_requires_explicit_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/locations/tests.py::LocationsWarehouseScopeTests::test_warehouse_default_receive_location_must_be_local_and_usable": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/baseinfo/tests.py::BaseinfoWarehouseScopeTests::test_carrier_company_without_warehouse_stays_null": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/baseinfo/tests.py::BaseinfoWarehouseScopeTests::test_employee_without_warehouse_stays_null": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/baseinfo/tests.py::CustomerTenantConstraintTests::test_blank_external_codes_are_normalized_and_do_not_collide": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/baseinfo/tests.py::CustomerTenantConstraintTests::test_customer_code_is_unique_per_owner_but_reusable_across_owners": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_package_identifier_registry.py::ProductPackageBarcodeHistoryTests::test_carton_history_keeps_old_conversion_after_new_box_spec": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_package_identifier_registry.py::ProductPackageBarcodeHistoryTests::test_identity_fields_cannot_be_changed_after_creation": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_package_identifier_registry.py::ProductPackageBarcodeHistoryTests::test_initial_package_barcode_is_history_record_and_resolves_snapshot": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_package_identifier_registry.py::ProductPackageBarcodeHistoryTests::test_package_barcode_projection_can_only_change_by_new_primary": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_package_identifier_registry.py::ProductPackageBarcodeHistoryTests::test_same_value_with_different_packaging_semantics_is_rejected": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_cross_owner_reuse_is_allowed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_external_sources_share_value_only_with_same_product": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_hard_delete_and_bulk_identity_writes_are_guarded": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_ineffective_barcode_cannot_become_primary_or_demote_current_primary": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_ineffective_external_identifier_cannot_become_primary": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_initial_legacy_values_backfill_history_and_registry": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_new_primary_appends_and_old_gtin_remains_scannable": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_retired_identifier_is_reserved_and_reports_inactive": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/products/test_identifier_registry.py::ProductIdentifierHistoryTests::test_stable_fields_and_projection_direct_save_are_rejected": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inbound/test_arrivals.py::ArrivalTests::test_full_batch_damage_and_later_delivery": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inbound/test_arrivals.py::ArrivalTests::test_all_rejected_has_no_stock_or_putaway": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inbound/test_arrivals.py::ArrivalTests::test_audit_failure_rolls_back_inventory_and_retry_is_idempotent": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inbound/test_arrivals.py::ArrivalTests::test_serial_and_expiry_controls_and_putaway_preserve_evidence": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/outbound/test_drop_ship_import_security.py::DropShipImportSecurityTests::test_external_identifier_is_owner_scoped_and_conflicts_fail_closed": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/outbound/test_drop_ship_import_security.py::DropShipImportSecurityTests::test_unpriced_import_and_retry_keep_original_pricing": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/outbound/test_production_remediation.py::OutboundProductionRemediationTests::test_real_review_pack_dispatch_chain_closes_standard_order": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_owner_access_regression.py::OwnerAccessAndAmountRegressionTests::test_line_rounding_matches_header_freeze_excel_and_chinese_status": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_owner_access_regression.py::OwnerAccessAndAmountRegressionTests::test_permission_revocation_denies_every_inventory_endpoint_and_profile": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_owner_access_regression.py::OwnerAccessAndAmountRegressionTests::test_product_search_matches_order_then_exports_all_its_lines_without_fanout": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_owner_access_regression.py::OwnerAccessAndAmountRegressionTests::test_warehouse_approval_label_does_not_claim_picking_is_pending": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_daily_close_review.py::ReviewFlowTests::test_double_sign_return_resubmit_stale_and_alert_reopen": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/inventory/test_daily_close_review.py::ReviewFlowTests::test_read_scope_includes_only_own_finance_and_private_downloads_require_warehouse": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_inventory_close_warnings.py::test_pending_inventory_close_is_advisory_even_with_zero_accruals": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/billing/test_inventory_close_warnings.py::test_due_days_without_a_worker_are_advisory_and_do_not_create_records": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/tasking/test_home_todos.py::HomeTodosTests::test_count_review_matches_scoped_queue_and_tracks_decisions": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/tasking/test_home_todos.py::HomeTodosTests::test_count_review_requires_client_opt_in_and_management_permission": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_checkout_accepts_split_payments_and_shift_close_uses_payment_lines": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_partial_credit_and_repayment_reduce_customer_debt_and_shift_cash": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/pos/tests.py::PosApiTests::test_shift_close_records_cash_and_non_cash_differences": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/tests.py::BossDashboardApiTests::test_boss_home_keeps_currencies_and_bill_statuses_separate": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/tests.py::BossDashboardApiTests::test_historical_inventory_never_falls_back_to_current_inventory": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/tests.py::PdaThroughputApiTests::test_throughput_rejects_other_warehouse_for_scoped_user": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "allapp/reports/tests.py::PdaThroughputApiTests::test_throughput_details_reject_other_owner_for_owner_scoped_user": {
+      "status": "PASS",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "passed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

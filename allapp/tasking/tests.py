@@ -19,6 +19,7 @@ from allapp.products.models import Product, ProductUom
 from allapp.tasking import views as tasking_views
 from allapp.tasking.counting import create_lines_from_scope
 from allapp.tasking.models import (
+    ReceiveLineExtra,
     TaskAssignment,
     TaskScanLog,
     TaskStatusLog,
@@ -361,6 +362,35 @@ class TaskingApiContractTests(TestCase):
             if isinstance(response.data, dict)
             else response.data
         )
+
+    def test_receive_line_accepts_optional_dates_and_clears_only_supplied_fields(self):
+        view = WmsTaskLineViewSet.as_view({"patch": "partial_update"})
+
+        def update(**values):
+            return view(
+                self._request(
+                    "patch", f"/api/tasking/lines/{self.line.pk}/", {"extra_payload": values}
+                ),
+                pk=self.line.pk,
+            )
+
+        response = update(qty_ok="1", lot_no=None, mfg_date=" ", exp_date="2030-04-01")
+        self.assertEqual(response.status_code, 200, response.data)
+        extra = ReceiveLineExtra.objects.get(line=self.line)
+        self.assertIsNone(extra.mfg_date)
+        self.assertEqual(extra.exp_date.isoformat(), "2030-04-01")
+        response = update(mfg_date="2029-04-01", lot_no="")
+        self.assertEqual(response.status_code, 200, response.data)
+        extra.refresh_from_db()
+        self.assertEqual(extra.exp_date.isoformat(), "2030-04-01")
+        response = update(mfg_date="bad-date")
+        self.assertEqual(response.status_code, 400, response.data)
+        response = update(exp_date="", mfg_date=None)
+        self.assertEqual(response.status_code, 200, response.data)
+        extra.refresh_from_db()
+        self.assertIsNone(extra.mfg_date)
+        self.assertIsNone(extra.exp_date)
+        self.assertEqual(extra.qty_ok, 1)
 
     def test_task_list_and_retrieve_are_scoped_by_owner_and_warehouse(self):
         list_view = WmsTaskViewSet.as_view({"get": "list"})

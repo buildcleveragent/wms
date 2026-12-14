@@ -7,6 +7,7 @@ export const todoKinds = {
   pick: { label: '待拣货', unit: '个任务', path: '/pages/picking/task_list' },
   review: { label: '待复核／过账', unit: '个任务', path: '/pages/review/pick_task_list' },
   count: { label: '待盘点', unit: '个任务', path: '/pages/inventory/stocktake/index?mode=work' },
+  count_review: { label: '盘点待审核', unit: '个任务', path: '/pages/inventory/stocktake/index?mode=review' },
   replenish: { label: '待补货', unit: '个任务', path: '/pages/inventory/replenish/index?pending=1' },
 }
 

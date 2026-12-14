@@ -5,6 +5,7 @@ from typing import Any, Dict, Iterable, Optional
 
 from django.db.models import DecimalField, ExpressionWrapper, F
 
+from allapp.billing.daily_storage import storage_issues
 from allapp.billing.enums import AccrualStatus, BillStatus, PricingStatus
 from allapp.billing.models import (
     Bill,
@@ -19,6 +20,11 @@ from allapp.inventory.models import (
     InventoryDetail,
     InventorySummary,
     InventoryTransaction,
+)
+from allapp.inventory.tracking import (
+    SERIAL_QUANTITY_FIELDS,
+    expiry_tracking_problems,
+    missing_required_batch,
 )
 from allapp.tasking.models import WmsTaskLine
 
@@ -149,7 +155,7 @@ def _inventory_replay_issue_payload(
 
 
 def _tracking_issue_payload(*, source, issue_id, row, problems):
-    return {
+    payload = {
         "source": source,
         "id": issue_id,
         "owner_id": row.owner_id,
@@ -159,11 +165,12 @@ def _tracking_issue_payload(*, source, issue_id, row, problems):
         "batch_no": _normalize_tracking_text(getattr(row, "batch_no", "")),
         "production_date": getattr(row, "production_date", None),
         "expiry_date": getattr(row, "expiry_date", None),
-        "serial_no": _normalize_tracking_text(
-            getattr(row, "serial_no_norm", None) or getattr(row, "serial_no", "")
-        ),
+        "serial_no": _normalize_tracking_text(getattr(row, "serial_no", "")),
         "problems": ",".join(problems),
     }
+    if source == "detail":
+        payload["serial_no_norm"] = row.serial_no_norm
+    return payload
 
 
 def reconcile_inventory_accuracy(
@@ -500,49 +507,68 @@ def reconcile_inventory_accuracy(
         )
     )
 
-    tracking_details = list(
-        _inventory_detail_queryset(owner_id=owner_id, warehouse_id=warehouse_id).select_related(
-            "product"
+    tracking_fields = (
+        "owner__require_batch_traceability",
+        "product__batch_control",
+        "product__serial_control",
+        "product__expiry_control",
+        "product__expiry_basis",
+        "product__shelf_life_days",
+        "product__inbound_valid_days",
+        "product__expiry_warning_days",
+        "location_id",
+        "warehouse_id",
+        "batch_no",
+        "production_date",
+        "expiry_date",
+        "serial_no",
+    )
+    tracking_details = (
+        _inventory_detail_queryset(owner_id=owner_id, warehouse_id=warehouse_id)
+        .select_related("owner", "product")
+        .only(
+            *tracking_fields,
+            "serial_no_norm",
+            "onhand_qty",
+            "allocated_qty",
+            "locked_qty",
+            "damaged_qty",
+            "available_qty",
         )
     )
-    tracking_transactions = list(
-        _inventory_transaction_queryset(
-            owner_id=owner_id, warehouse_id=warehouse_id
-        ).select_related("product")
+    tracking_transactions = (
+        _inventory_transaction_queryset(owner_id=owner_id, warehouse_id=warehouse_id)
+        .select_related("owner", "product")
+        .only(*tracking_fields, "qty_delta")
     )
 
     batch_issues = []
+    optional_lots = {"name": "optional_batch_no_missing", "count": 0, "samples": []}
+
+    def check_batch(row, source):
+        if missing_required_batch(row):
+            batch_issues.append(
+                _tracking_issue_payload(
+                    source=source, issue_id=row.pk, row=row, problems=["missing_batch_no"]
+                )
+            )
+        elif row.product.batch_control and not (row.batch_no or "").strip():
+            optional_lots["count"] += 1
+            if len(optional_lots["samples"]) < limit:
+                sample = _tracking_issue_payload(
+                    source=source, issue_id=row.pk, row=row, problems=[optional_lots["name"]]
+                )
+                optional_lots["samples"].append(_serialize_issue(sample))
+
     expiry_issues = []
     serial_issues = []
     serial_detail_duplicates = {}
 
-    for detail in tracking_details:
-        batch_no = _normalize_tracking_text(detail.batch_no)
+    for detail in tracking_details.iterator():
         serial_no = _normalize_tracking_text(detail.serial_no_norm or detail.serial_no)
         product = detail.product
-
-        if getattr(product, "batch_control", False) and not batch_no:
-            batch_issues.append(
-                _tracking_issue_payload(
-                    source="detail",
-                    issue_id=detail.id,
-                    row=detail,
-                    problems=["missing_batch_no"],
-                )
-            )
-
-        expiry_problems = []
-        if getattr(product, "expiry_control", False):
-            if not detail.expiry_date:
-                expiry_problems.append("missing_expiry_date")
-            if getattr(product, "expiry_basis", None) == "MFG" and not detail.production_date:
-                expiry_problems.append("missing_production_date")
-        if (
-            detail.production_date
-            and detail.expiry_date
-            and detail.expiry_date < detail.production_date
-        ):
-            expiry_problems.append("expiry_before_production_date")
+        check_batch(detail, "detail")
+        expiry_problems = expiry_tracking_problems(detail)
         if expiry_problems:
             expiry_issues.append(
                 _tracking_issue_payload(
@@ -555,18 +581,17 @@ def reconcile_inventory_accuracy(
 
         serial_problems = []
         if getattr(product, "serial_control", False):
-            if not serial_no:
+            raw_serial = _normalize_tracking_text(detail.serial_no)
+            if not raw_serial:
                 serial_problems.append("missing_serial_no")
-            if _q4(detail.onhand_qty) > Decimal("1.0000"):
-                serial_problems.append("onhand_qty_gt_one")
-            if _q4(detail.allocated_qty) > Decimal("1.0000"):
-                serial_problems.append("allocated_qty_gt_one")
-            if _q4(detail.locked_qty) > Decimal("1.0000"):
-                serial_problems.append("locked_qty_gt_one")
-            if _q4(detail.damaged_qty) > Decimal("1.0000"):
-                serial_problems.append("damaged_qty_gt_one")
-            if _q4(detail.available_qty) > Decimal("1.0000"):
-                serial_problems.append("available_qty_gt_one")
+            elif raw_serial != _normalize_tracking_text(detail.serial_no_norm):
+                serial_problems.append("serial_key_mismatch")
+            for field in SERIAL_QUANTITY_FIELDS:
+                quantity = getattr(detail, field)
+                if quantity > 1:
+                    serial_problems.append(f"{field}_gt_one")
+                elif quantity not in (0, 1):
+                    serial_problems.append(f"{field}_not_whole")
             if serial_no:
                 duplicate_key = (detail.owner_id, detail.product_id, serial_no)
                 serial_detail_duplicates.setdefault(duplicate_key, []).append(detail)
@@ -580,29 +605,11 @@ def reconcile_inventory_accuracy(
                 )
             )
 
-    for tx in tracking_transactions:
-        batch_no = _normalize_tracking_text(tx.batch_no)
+    for tx in tracking_transactions.iterator():
         serial_no = _normalize_tracking_text(tx.serial_no)
         product = tx.product
-
-        if getattr(product, "batch_control", False) and not batch_no:
-            batch_issues.append(
-                _tracking_issue_payload(
-                    source="transaction",
-                    issue_id=tx.id,
-                    row=tx,
-                    problems=["missing_batch_no"],
-                )
-            )
-
-        expiry_problems = []
-        if getattr(product, "expiry_control", False):
-            if not tx.expiry_date:
-                expiry_problems.append("missing_expiry_date")
-            if getattr(product, "expiry_basis", None) == "MFG" and not tx.production_date:
-                expiry_problems.append("missing_production_date")
-        if tx.production_date and tx.expiry_date and tx.expiry_date < tx.production_date:
-            expiry_problems.append("expiry_before_production_date")
+        check_batch(tx, "transaction")
+        expiry_problems = expiry_tracking_problems(tx)
         if expiry_problems:
             expiry_issues.append(
                 _tracking_issue_payload(
@@ -650,19 +657,30 @@ def reconcile_inventory_accuracy(
     return {
         "ok": issue_count == 0,
         "issue_count": issue_count,
+        "warnings": [optional_lots] if optional_lots["count"] else [],
         "checks": [check.to_dict() for check in checks],
     }
 
 
-def _billing_metric_queryset(*, owner_id=None, warehouse_id=None, service_date=None):
-    queryset = BillingMetricDaily.objects.all()
-    if owner_id:
-        queryset = queryset.filter(owner_id=owner_id)
-    if warehouse_id:
-        queryset = queryset.filter(warehouse_id=warehouse_id)
-    if service_date:
-        queryset = queryset.filter(service_date=service_date)
-    return queryset
+class ReconciliationScopeError(ValueError):
+    """The requested filters do not identify a valid reconciliation scope."""
+
+
+def _resolve_scope(owner_id, warehouse_id, service_date, period_id):
+    """Resolve the period once, before querying inventory or billing data."""
+    if period_id is None:
+        return owner_id, warehouse_id, None
+    try:
+        period = BillingPeriod.objects.get(pk=period_id)
+    except BillingPeriod.DoesNotExist as exc:
+        raise ReconciliationScopeError("账期不存在，请核对账期编号。") from exc
+    if owner_id is not None and owner_id != period.owner_id:
+        raise ReconciliationScopeError("货主与账期不匹配。")
+    if warehouse_id is not None and warehouse_id != period.warehouse_id:
+        raise ReconciliationScopeError("仓库与账期不匹配。")
+    if service_date is not None and not period.start_date <= service_date <= period.end_date:
+        raise ReconciliationScopeError("服务日期不在指定账期内。")
+    return period.owner_id, period.warehouse_id, period
 
 
 def _billing_accrual_queryset(
@@ -703,7 +721,7 @@ def _billing_bill_queryset(*, owner_id=None, warehouse_id=None, service_date=Non
         queryset = queryset.filter(warehouse_id=warehouse_id)
     if period_id:
         queryset = queryset.filter(period_id=period_id)
-    elif service_date:
+    if service_date:
         bill_ids = (
             BillLine.objects.filter(service_date=service_date)
             .values_list("bill_id", flat=True)
@@ -721,26 +739,44 @@ def reconcile_billing_accuracy(
     period_id=None,
     limit: int = 20,
 ) -> Dict[str, Any]:
+    owner_id, warehouse_id, period = _resolve_scope(owner_id, warehouse_id, service_date, period_id)
+    return _reconcile_billing_accuracy(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        service_date=service_date,
+        period=period,
+        limit=limit,
+    )
+
+
+def _reconcile_billing_accuracy(*, owner_id, warehouse_id, service_date, period, limit):
     checks = []
+    # Events, metrics and orphaned locked accruals have no period foreign key to filter on.
+    facts = {}
+    if owner_id is not None:
+        facts["owner_id"] = owner_id
+    if warehouse_id is not None:
+        facts["warehouse_id"] = warehouse_id
+    if service_date is not None:
+        facts["service_date"] = service_date
+    elif period:
+        facts["service_date__range"] = (period.start_date, period.end_date)
 
     metric_issues = list(
-        _billing_metric_queryset(
-            owner_id=owner_id, warehouse_id=warehouse_id, service_date=service_date
+        BillingMetricDaily.objects.filter(**facts, value__lt=0).values(
+            "id", "owner_id", "warehouse_id", "service_date", "metric_type", "value"
         )
-        .filter(value__lt=0)
-        .values("id", "owner_id", "warehouse_id", "service_date", "metric_type", "value")
     )
     checks.append(_build_check("billing_metric_non_negative", metric_issues, limit=limit))
 
+    # A linked row's own warehouse/owner may be the very mismatch we need to report.
+    linked = {"service_date": service_date}
+    if period:
+        linked["period_id"] = period.pk
+    else:
+        linked.update(owner_id=owner_id, warehouse_id=warehouse_id)
     accrual_issues = []
-    accruals = list(
-        _billing_accrual_queryset(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            service_date=service_date,
-            period_id=period_id,
-        )
-    )
+    accruals = list(_billing_accrual_queryset(**linked))
     for accrual in accruals:
         problems = []
         if accrual.amount < 0 and not accrual.is_reversal:
@@ -799,19 +835,12 @@ def reconcile_billing_accuracy(
             )
     checks.append(_build_check("billing_accrual_consistency", accrual_issues, limit=limit))
 
-    event_qs = BillingEvent.objects.prefetch_related("billingaccrual_set")
-    if owner_id:
-        event_qs = event_qs.filter(owner_id=owner_id)
-    if warehouse_id:
-        event_qs = event_qs.filter(warehouse_id=warehouse_id)
-    if service_date:
-        event_qs = event_qs.filter(service_date=service_date)
-    if period_id:
-        period = BillingPeriod.objects.filter(pk=period_id).first()
-        if period:
-            event_qs = event_qs.filter(service_date__range=(period.start_date, period.end_date))
+    event_qs = BillingEvent.objects.filter(**facts)
+    checks.append(
+        _build_check("billing_daily_storage_consistency", storage_issues(event_qs), limit=limit)
+    )
     event_issues = []
-    for event in event_qs:
+    for event in event_qs.prefetch_related("billingaccrual_set"):
         valid_accruals = [
             accrual
             for accrual in event.billingaccrual_set.all()
@@ -840,12 +869,8 @@ def reconcile_billing_accuracy(
     checks.append(_build_check("billing_event_pricing_completeness", event_issues, limit=limit))
 
     locked_linkage_qs = BillingAccrual.objects.filter(
-        status=AccrualStatus.LOCKED, period__isnull=True
+        status=AccrualStatus.LOCKED, period__isnull=True, **facts
     )
-    if owner_id:
-        locked_linkage_qs = locked_linkage_qs.filter(owner_id=owner_id)
-    if warehouse_id:
-        locked_linkage_qs = locked_linkage_qs.filter(warehouse_id=warehouse_id)
     checks.append(
         _build_check(
             "billing_locked_period_linkage",
@@ -855,12 +880,7 @@ def reconcile_billing_accuracy(
     )
 
     bill_issues = []
-    for bill in _billing_bill_queryset(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        service_date=service_date,
-        period_id=period_id,
-    ):
+    for bill in _billing_bill_queryset(**linked):
         problems = []
         line_subtotal = sum(
             (Decimal(line.amount or 0) for line in bill.lines.all()), Decimal("0.00")
@@ -906,12 +926,9 @@ def reconcile_billing_accuracy(
     checks.append(_build_check("bill_header_totals", bill_issues, limit=limit))
 
     bill_line_issues = []
-    for line in _billing_line_queryset(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        service_date=service_date,
-        period_id=period_id,
-    ):
+    line_counts = {}
+    for line in _billing_line_queryset(**linked):
+        line_counts[line.accrual_id] = line_counts.get(line.accrual_id, 0) + 1
         problems = []
         if line.quantity < 0:
             problems.append("quantity_negative")
@@ -950,19 +967,6 @@ def reconcile_billing_accuracy(
                 }
             )
     checks.append(_build_check("bill_line_matches_accrual", bill_line_issues, limit=limit))
-
-    line_counts = {}
-    line_count_queryset = BillLine.objects.exclude(bill__status=BillStatus.VOID)
-    if owner_id:
-        line_count_queryset = line_count_queryset.filter(bill__owner_id=owner_id)
-    if warehouse_id:
-        line_count_queryset = line_count_queryset.filter(bill__warehouse_id=warehouse_id)
-    if service_date:
-        line_count_queryset = line_count_queryset.filter(service_date=service_date)
-    if period_id:
-        line_count_queryset = line_count_queryset.filter(bill__period_id=period_id)
-    for accrual_id in line_count_queryset.values_list("accrual_id", flat=True):
-        line_counts[accrual_id] = line_counts.get(accrual_id, 0) + 1
 
     invoicing_issues = []
     for accrual in accruals:
@@ -1007,6 +1011,7 @@ def reconcile_data_accuracy(
 ) -> Dict[str, Any]:
     if not include_inventory and not include_billing:
         raise ValueError("At least one of include_inventory or include_billing must be True.")
+    owner_id, warehouse_id, period = _resolve_scope(owner_id, warehouse_id, service_date, period_id)
 
     result = {
         "scope": {
@@ -1031,11 +1036,11 @@ def reconcile_data_accuracy(
         ok = ok and result["inventory"]["ok"]
 
     if include_billing:
-        result["billing"] = reconcile_billing_accuracy(
+        result["billing"] = _reconcile_billing_accuracy(
             owner_id=owner_id,
             warehouse_id=warehouse_id,
             service_date=service_date,
-            period_id=period_id,
+            period=period,
             limit=limit,
         )
         total_issues += result["billing"]["issue_count"]

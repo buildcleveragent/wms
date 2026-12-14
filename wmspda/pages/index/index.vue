@@ -63,8 +63,8 @@ export default {
       { key: "outbound-review", group: "outbound", title: "出库确认", emoji: "✅", path: "/pages/outbound/review/index", requiresWarehouseReview: true },
       { key: "picking", group: "outbound", title: "拣货", emoji: "🧾", desc: "波次拣货/拣货确认", op: "pick", path: "/pages/picking/task_list" },
       { key: "recheck", group: "outbound", title: "复核", emoji: "☑️", desc: "对拣货结果复核", op: "recheck", path: "/pages/review/pick_task_list" },
-      { key: "pack", group: "outbound", title: "打包", emoji: "🎁", desc: "装箱/封箱/打印", op: "pack" },
-      { key: "shipping", group: "outbound", title: "发运", emoji: "🚚", desc: "复核装车/出库发运", op: "ship" },
+      { key: "pack", group: "outbound", title: "打包", emoji: "🎁", desc: "核对数量并完成打包", op: "pack", path: "/pages/outbound/work/index?type=PACK" },
+      { key: "shipping", group: "outbound", title: "发运", emoji: "🚚", desc: "复核装车/出库发运", op: "ship", path: "/pages/outbound/work/index?type=DISPATCH" },
       { key: "pda-returns", group: "outbound", title: "退货出库", emoji: "↩️", path: "/pages/returns/index", requiresReturns: true },
       { key: "outbound-history", group: "outbound", title: "出库历史", emoji: "📚", path: "/pages/orders/index" },
       { key: "query", group: "inventory", title: "查询", emoji: "🔍", desc: "查询", op: "chaxun", path: "/pages/inventory/company" },
@@ -157,9 +157,10 @@ export default {
         exportMissingGtinProducts()
         return
       }
-      console.log("👉 go() 被调用，准备跳转：", item.path)
-      uni.showToast({ title: "跳转中...", icon: "none" })
-      uni.navigateTo({ url: item.path })
+      uni.navigateTo({
+        url: item.path,
+        fail: () => uni.showToast({ title: "无法打开页面，请重试", icon: "none" }),
+      })
     }
 
     onShow(() => {

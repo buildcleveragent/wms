@@ -67,9 +67,11 @@ class CustomerSharingUpgradeTests(TransactionTestCase):
             executor = MigrationExecutor(connection)
             executor.migrate(latest)
             from allapp.baseinfo.models import Customer as CurrentCustomer
+            from allapp.baseinfo.models import Owner as CurrentOwner
             from allapp.baseinfo.models import OwnerCustomerBinding
             from allapp.outbound.models import OutboundOrder
 
+            self.assertFalse(CurrentOwner.objects.get(pk=owner.pk).require_batch_traceability)
             binding = OwnerCustomerBinding.all_objects.get(
                 owner_id=owner.pk, customer_id=customer.pk
             )

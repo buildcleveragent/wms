@@ -48,7 +48,7 @@ from django.db.models import (
 from django.db.utils import IntegrityError
 from django.utils import timezone
 
-from allapp.billing.enums import MetricType, SourceQuality
+from allapp.billing.enums import STORAGE_METRICS, MetricType, SourceQuality
 from allapp.billing.models import BillingMetricDaily
 from allapp.outbound.models import OutboundOrderLine
 
@@ -955,7 +955,7 @@ def _store_generated_metric(
        → 返回 "skipped_manual"（保护手工录入值，不覆盖）
        ↓
     3. 若计算值 <= 0
-       ├─ 已有记录（自动或 overwrite=True）→ 删除记录，返回 "deleted_zero"
+       ├─ 已有仓储计费事件 → 保留对应指标并更新为零；其余可覆盖记录删除
        └─ 无记录 / 手工记录不可覆盖 → 返回 "skipped_zero"（零值不插入）
        ↓
     4. 无已有记录 → 尝试 CREATE
@@ -966,7 +966,7 @@ def _store_generated_metric(
        ↓
     5. 已有记录（竞态后恢复或直接查到）
        ├─ 非自动 且 overwrite=False → 返回 "skipped_manual"
-       └─ 值 <= 0 → 删除，返回 "deleted_zero"
+       └─ 已关联仓储计费事件的零值也保留来源关联
        ↓
     6. 比较值/source/note 是否变化
        ├─ 有变化 → UPDATE，返回 "updated"
@@ -975,7 +975,7 @@ def _store_generated_metric(
     为什么先查后写（而非直接 update_or_create）：
         - 需要区分手工值与自动值（source 前缀检查），update_or_create 无法
           优雅地实现"有记录但不覆盖手工值"的逻辑。
-        - 零值删除逻辑：值为 0 不应写入，已有的 0 记录应删除，
+        - 零值删除逻辑：需保留已用于仓储计费的指标，
           这超出了 update_or_create 的表达能力。
         - noop 检测：避免不必要的 UPDATE 写入，减少数据库压力。
 
@@ -1038,9 +1038,11 @@ def _store_generated_metric(
         }
 
     # 步骤 3：零值处理（在创建前检查，避免无意义写入）
-    if value <= 0:
-        if existing and (_is_auto_metric_row(existing) or overwrite):
-            # 已有的自动/可覆盖记录，值降为 0 → 删除（不保留零值记录）
+    if value <= 0 and not (
+        existing and metric_type in STORAGE_METRICS.values() and existing.billing_events.exists()
+    ):
+        if existing:
+            # 仅删除没有仓储计费依据的自动/可覆盖记录。
             existing.delete()
             return {
                 "metric_type": metric_type,
@@ -1090,27 +1092,6 @@ def _store_generated_metric(
             "source": existing.source,
             "source_quality": existing.source_quality,
             "note": existing.note,
-        }
-
-    # 步骤 5b：竞态恢复后再次零值检查（极端情况：竞态期间值已为 0）
-    if value <= 0:
-        if _is_auto_metric_row(existing) or overwrite:
-            existing.delete()
-            return {
-                "metric_type": metric_type,
-                "action": "deleted_zero",
-                "value": Decimal("0.0000"),
-                "source": source,
-                "source_quality": source_quality,
-                "note": note,
-            }
-        return {
-            "metric_type": metric_type,
-            "action": "skipped_zero",
-            "value": value,
-            "source": source,
-            "source_quality": source_quality,
-            "note": note,
         }
 
     # 步骤 6：比较变化，仅在有实际差异时执行 UPDATE（避免无效写入）

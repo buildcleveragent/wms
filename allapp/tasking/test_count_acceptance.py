@@ -140,6 +140,29 @@ def test_scope_filters_select_exact_inventory_layers(case, scope):
     assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
 
 
+def test_null_batch_filter_releases_untracked_stock_for_counting(case):
+    case.detail.batch_no = ""
+    case.detail.production_date = case.detail.expiry_date = None
+    case.detail.save()
+    api = client(case.manager)
+    response = api.post(
+        BASE,
+        {
+            "owner_id": case.owner.pk,
+            "warehouse_id": case.warehouse.pk,
+            "scope": "SKU",
+            "product_id": case.product.pk,
+            "batch_no": None,
+        },
+        format="json",
+    )
+    assert response.status_code == 201, response.data
+    task = WmsTask.objects.get(pk=response.data["id"])
+    response = api.post(f"{BASE}{task.pk}/release/")
+    assert response.status_code == 200, response.data
+    assert task.lines.get().src_id == case.detail.pk
+
+
 @pytest.mark.parametrize("options", [{}, {"exclude_zero_onhand": True}])
 def test_api_zero_stock_option_applies_to_draft_and_release(case, options):
     zero = detail(case, qty="0", batch="ZERO")
@@ -286,6 +309,29 @@ def test_invalid_count_does_not_write_scans_or_quantity(case, quantity):
     assert response.status_code == 400
     assert not task.scan_logs.exists()
     assert task.lines.get().countlineextra.count_status == "NOT_COUNTED"
+
+
+@pytest.mark.parametrize("blind", [True, False])
+def test_serial_count_accepts_only_absent_or_present(case, blind):
+    case.product.serial_control = True
+    case.product.save()
+    stock = InventoryDetail.objects.get(pk=case.detail.pk)
+    stock.serial_no = "COUNT-ONE"
+    stock.onhand_qty = 1
+    stock.save()
+    task = release(case, blind=blind)
+    for quantity in ("0.5", "0.0001", "2"):
+        response = client(case.manager).post(
+            f"{BASE}{task.pk}/record/",
+            {"line_id": task.lines.get().pk, "qty_counted": quantity, "client_seq": quantity},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "序列号" in str(response.data)
+        assert not task.scan_logs.exists()
+        assert task.lines.get().countlineextra.count_status == "NOT_COUNTED"
+    record(case, task, "1" if blind else "0")
+    assert task.scan_logs.count() == 1
 
 
 @pytest.mark.parametrize("quantity", ["0", "0.0001", "5.1234", "99999999999999.9999"])
@@ -527,10 +573,48 @@ def test_post_failure_after_first_stock_write_rolls_back_and_can_retry(case):
     assert (case.detail.onhand_qty, second.onhand_qty) == (5, 3)
     assert not InventoryTransaction.objects.exists()
     assert task.posting_status == "FAILED"
+    assert task.posted_at is None
+    assert not task.scan_logs.filter(posted_at__isnull=False).exists()
     assert CountScopeLock.objects.filter(released_at__isnull=True).exists()
     counting.post_count_task(task.pk, by_user=case.manager)
-    assert InventoryTransaction.objects.filter(src_id=task.pk).count() == 2
+    task.refresh_from_db()
+    assert task.posted_at is not None
+    assert set(task.scan_logs.values_list("posted_at", flat=True)) == {task.posted_at}
+    ledger = InventoryTransaction.objects.filter(src_model="WmsTask", src_id=task.pk)
+    assert ledger.count() == 2
+    assert set(ledger.values_list("posted_at", flat=True)) == {task.posted_at}
+    first_post = task.posted_at
+    counting.post_count_task(task.pk, by_user=case.manager)
+    task.refresh_from_db()
+    assert task.posted_at == first_post
     assert not CountScopeLock.objects.filter(released_at__isnull=True).exists()
+
+
+def test_count_post_time_rolls_back_if_journal_commit_fails(case):
+    task = release(case)
+    with override_settings(COUNT_MAX_TIMES=1):
+        record(case, task, "4")
+        counting.submit_count_task(task.pk, by_user=case.manager)
+    counting.approve_count_task(task.pk, by_user=case.manager)
+    real_save = PostingJournal.save
+
+    def fail_on_success(journal, *args, **kwargs):
+        if journal.status == "POSTED":
+            assert WmsTask.objects.get(pk=task.pk).posted_at is not None
+            raise RuntimeError("journal write failed")
+        return real_save(journal, *args, **kwargs)
+
+    with patch.object(PostingJournal, "save", fail_on_success):
+        with pytest.raises(RuntimeError, match="journal write failed"):
+            counting.post_count_task(task.pk, by_user=case.manager)
+
+    task.refresh_from_db()
+    case.detail.refresh_from_db()
+    assert task.posting_status == "FAILED"
+    assert task.posted_at is None
+    assert task.scan_logs.get().posted_at is None
+    assert not InventoryTransaction.objects.filter(src_model="WmsTask", src_id=task.pk).exists()
+    assert case.detail.onhand_qty == 5
 
 
 def test_replaced_snapshot_and_late_retry_cannot_restore_old_value(case):

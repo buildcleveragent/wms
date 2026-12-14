@@ -53,6 +53,7 @@ export const useCart = defineStore('cart',
 			if(exist){
 				exist.qty = Math.max(0, Number(exist.qty || 0) + qty)
 				exist.base_quantity = Math.max(0, Number(exist.base_quantity || 0) + baseQty)
+				exist.require_batch_traceability = p.require_batch_traceability === true
 				exist.lot_no = lotNo
 				exist.batch_number = lotNo
 				exist.mfg_date = mfgDate
@@ -77,6 +78,7 @@ export const useCart = defineStore('cart',
 					       unitOptions: p.unitOptions,
 					 selectedUnitIndex: p.selectedUnitIndex,
 					            lot_no: lotNo,
+				require_batch_traceability: p.require_batch_traceability === true,
 					    batch_number: lotNo,
 					          mfg_date: mfgDate,
 					  production_date: mfgDate,

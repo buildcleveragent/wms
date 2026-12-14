@@ -477,7 +477,8 @@ class WmsTaskLine(BaseModel):
         ]
 
     def __str__(self):
-        return f"TL@{self.task_id}#{self.id} plan={self.qty_plan} done={self.qty_done}"
+        # 标题、面包屑和保存提示也使用此名称。数量由各页面按盘点方式展示。
+        return f"TL@{self.task_id}#{self.id}"
 
     @property
     def is_finished(self):
@@ -800,7 +801,7 @@ class TaskScanLog(TimeStampedMixin):
 
     # —— 数量（基本单位） —— #
     qty_aux = models.DecimalField(
-        _("包数(+/-)"), max_digits=18, decimal_places=3, null=True, blank=True
+        _("包数(+/-)"), max_digits=19, decimal_places=4, null=True, blank=True
     )
     qty_base = models.DecimalField(
         _("本次基本单位数(+/-)"), max_digits=20, decimal_places=6, null=True, blank=True
@@ -1187,25 +1188,10 @@ class ReceiveLineExtra(TaskLineExtraBase):
         if self.mfg_date and self.exp_date and self.exp_date < self.mfg_date:
             raise ValidationError({"exp_date": "有效期不得早于生产日期"})
 
-        # 基于商品配置的校验
-        # is_final = task_status in (WmsTask.Status.COMPLETED)
-        is_final = (task_status or "") == WmsTask.Status.COMPLETED
-        if is_final:
-            p = getattr(self.line, "product", None)
-            if p:
-                if getattr(p, "batch_control", False):
-                    if not self.lot_no:
-                        raise ValidationError({"lot_no": "该商品启用批次管理，必须录入批号"})
-                # else:
-                #     if self.lot_no:
-                #         raise ValidationError({"lot_no": "该商品未启用批次管理，批号必须留空"})
-
-                if getattr(p, "expiry_control", False):
-                    if not self.exp_date:
-                        raise ValidationError({"exp_date": "该商品启用效期管理，必须录入有效期"})
-                # else:
-                #     if self.mfg_date or self.exp_date:
-                #         raise ValidationError({"exp_date": "该商品未启用效期管理，生产/到期日必须留空"})
+        if task_status == WmsTask.Status.COMPLETED:
+            product = getattr(self.line, "product", None)
+            if product and product.requires_expiry_dates and not self.exp_date:
+                raise ValidationError({"exp_date": "该商品启用效期管理，必须录入有效期"})
 
     def _calc_total_processed(self) -> Decimal:
         """按业务口径，行的完成进度 = 合格 + 破损 + 拒收"""
@@ -1460,10 +1446,8 @@ class PickLineExtra(TaskLineExtraBase):
     from_lpn = models.CharField("上游容器号", max_length=40, null=True, blank=True)
     to_container_no = models.CharField("目标容器/拣货框", max_length=40, null=True, blank=True)
 
-    qty_picked = models.DecimalField(
-        "拣出数", max_digits=18, decimal_places=3, default=0
-    )  # 统一 3 位
-    qty_short = models.DecimalField("短拣数", max_digits=18, decimal_places=3, default=0)
+    qty_picked = models.DecimalField("拣出数", max_digits=19, decimal_places=4, default=0)
+    qty_short = models.DecimalField("短拣数", max_digits=19, decimal_places=4, default=0)
     short_reason = models.CharField("短拣原因", max_length=40, blank=True, default="")
 
     class Meta:

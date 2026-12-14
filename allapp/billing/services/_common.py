@@ -25,8 +25,8 @@ from typing import Iterable, Optional, Tuple
 from django.db import connection
 from django.db.models import F, Q, Sum
 
+from allapp.billing.daily_storage import effective_accruals
 from allapp.billing.enums import (
-    AccrualStatus,
     BundleScope,
     BundleType,
     CalcMethod,
@@ -497,44 +497,48 @@ def _compute_daily_fee_with_rule(rule, base_value, service_date):
 # ============================================================================
 
 
-def _sum_amount_rule_day(rule_id, owner_id, warehouse_id, d):
+def _sum_amount_rule_day(rule_id, owner_id, warehouse_id, d, exclude_ids=()):
     """查询某规则在某天已累计的有效 accrual 金额总和（排除 VOID/reversal，加行锁防并发超限）。"""
     agg = (
-        BillingAccrual.objects.select_for_update()
+        effective_accruals(BillingAccrual.objects.select_for_update())
+        .exclude(pk__in=exclude_ids)
         .filter(
             rule_id=rule_id,
             owner_id=owner_id,
             warehouse_id=warehouse_id,
             service_date=d,
         )
-        .exclude(status=AccrualStatus.VOID)
-        .filter(is_reversal=False)
         .aggregate(s=Sum("amount"))["s"]
     )
     return Decimal(agg or 0)
 
 
-def _sum_amount_bundle_day(bundle_key, owner_id, warehouse_id, d):
+def _sum_amount_bundle_day(bundle_key, owner_id, warehouse_id, d, exclude_ids=()):
     """查询某打包组（bundle_key）在某天已累计的有效 accrual 金额总和（排除 VOID/reversal，加行锁防并发超限）。"""
     if not bundle_key:
         return Decimal(0)
     agg = (
-        BillingAccrual.objects.select_for_update()
+        effective_accruals(BillingAccrual.objects.select_for_update())
+        .exclude(pk__in=exclude_ids)
         .filter(
             bundle_key=bundle_key,
             owner_id=owner_id,
             warehouse_id=warehouse_id,
             service_date=d,
         )
-        .exclude(status=AccrualStatus.VOID)
-        .filter(is_reversal=False)
         .aggregate(s=Sum("amount"))["s"]
     )
     return Decimal(agg or 0)
 
 
 def _apply_caps_bundles_day(
-    rule: BillingRule, owner_id, warehouse_id, service_date, draft_amount: Decimal
+    rule: BillingRule,
+    owner_id,
+    warehouse_id,
+    service_date,
+    draft_amount: Decimal,
+    *,
+    exclude_ids=(),
 ) -> Decimal:
     """
     在每笔 accrual 生成时即时应用的「日口径」限额控制。
@@ -576,7 +580,7 @@ def _apply_caps_bundles_day(
 
     # 封顶（按天）
     if rule.cap_mode == CapMode.PER_DAY and rule.cap_amount:
-        used = _sum_amount_rule_day(rule.id, owner_id, warehouse_id, service_date)
+        used = _sum_amount_rule_day(rule.id, owner_id, warehouse_id, service_date, exclude_ids)
         remain = max(Decimal("0.00"), Decimal(rule.cap_amount) - used)
         amt = min(amt, remain)
 
@@ -587,7 +591,9 @@ def _apply_caps_bundles_day(
         and rule.bundle_type == BundleType.CAP
         and rule.bundle_key
     ):
-        used_b = _sum_amount_bundle_day(rule.bundle_key, owner_id, warehouse_id, service_date)
+        used_b = _sum_amount_bundle_day(
+            rule.bundle_key, owner_id, warehouse_id, service_date, exclude_ids
+        )
         remain_b = max(Decimal("0.00"), Decimal(rule.bundle_price) - used_b)
         amt = min(amt, remain_b)
 
@@ -621,6 +627,8 @@ def _finalize_daily_price(
     service_date,
     quantity: Decimal,
     raw_amount: Decimal,
+    *,
+    exclude_ids=(),
 ) -> DailyPricingResult:
     """统一执行 raw -> 每笔最低收费 -> 日规则 CAP -> 日 bundle CAP。"""
     qty = Decimal(quantity or 0)
@@ -629,7 +637,9 @@ def _finalize_daily_price(
     if qty > 0 and rule.min_charge is not None:
         minimum = max(minimum, _q(rule.min_charge, "0.01"))
     final = _q(
-        _apply_caps_bundles_day(rule, owner_id, warehouse_id, service_date, minimum),
+        _apply_caps_bundles_day(
+            rule, owner_id, warehouse_id, service_date, minimum, exclude_ids=exclude_ids
+        ),
         "0.01",
     )
     reasons = []

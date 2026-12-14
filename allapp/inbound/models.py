@@ -504,6 +504,8 @@ class InboundOrderLine(ProductIdentitySnapshotMixin, BaseModel):
         base = self.base_qty or Decimal("0")
         if aux <= 0 and base <= 0:
             errors["base_qty"] = "至少有一个数量必须大于 0"
+        if self.product_id and self.product.serial_control and base % 1:
+            errors["base_qty"] = "序列号商品必须按整件入库。"
         if aux and not self.aux_uom_id:
             errors["aux_uom"] = "填写了包装数量，必须指定包装单位。"
         if (self.aux_price is not None) and not self.aux_uom_id:
@@ -946,6 +948,14 @@ class InboundReceiptLine(ProductIdentitySnapshotMixin, BaseModel):
         # 商品一致性
         p = self._get_product()
         if p:
+            if p.serial_control:
+                if not (self.serial_no or "").strip():
+                    errors["serial_no"] = "序列号商品必须逐件录入序列号。"
+                if self.order_line_id:
+                    if sorted((self.qty_ok, self.qty_damage, self.qty_reject)) != [0, 0, 1]:
+                        errors["base_qty"] = "单个序列号只能整件合格、破损或拒收。"
+                elif self.base_qty != 1:
+                    errors["base_qty"] = "单个序列号的收货数量必须为 1。"
             # 货主一致
             if getattr(self.receipt, "owner_id", None) and getattr(p, "owner_id", None):
                 if self.receipt.owner_id != p.owner_id:

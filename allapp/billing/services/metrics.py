@@ -29,8 +29,16 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from allapp.billing.enums import MetricType, PeriodStatus, SourceQuality
-from allapp.billing.models import BillingJobRun, BillingPeriod
+from allapp.billing.daily_storage import lock_open_storage_periods
+from allapp.billing.enums import (
+    STORAGE_METRICS,
+    ChargeType,
+    MetricType,
+    PeriodStatus,
+    PricingStatus,
+    SourceQuality,
+)
+from allapp.billing.models import BillingEvent, BillingJobRun, BillingPeriod
 
 from ._common import AUTO_METRIC_SOURCE_PREFIX, SCHEDULED_METRIC_JOB_NAME, logger
 from ._metrics import (
@@ -45,6 +53,7 @@ from ._reconciliation import (
     _billing_accuracy_gate_enabled,
     _ensure_reconciliation_for_service_date,
 )
+from .accrual import accrue_metrics_for_date
 
 # ============================================================================
 # 单日 / 日期范围 指标生成
@@ -87,6 +96,7 @@ def generate_metrics_for_date(
     # 库存类指标（PALLET/CBM/AREA）共享同一份库存数据，避免重复查询
     inventory_rows = None
     if any(mt in {MetricType.PALLET, MetricType.CBM, MetricType.AREA_M2} for mt in selected_types):
+        lock_open_storage_periods(owner_id, warehouse_id, service_date, service_date)
         inventory_rows = _inventory_metric_rows(owner_id, warehouse_id, service_date)
 
     results = []
@@ -431,6 +441,26 @@ def _generate_claimed_metrics(job_run, to_run, *, overwrite, allow_area_fallback
         overwrite=overwrite,
         allow_area_fallback=allow_area_fallback,
     )
+    # Keep the scheduler's post-check and the source update atomic. Reprice
+    # only dimensions already in billing, never start charging a new metric.
+    changed = {
+        row["metric_type"]
+        for row in metric_summary["results"]
+        if row["action"] == "updated" and row["metric_type"] in STORAGE_METRICS.values()
+    }
+    if changed:
+        active_methods = (
+            BillingEvent.objects.filter(
+                **scope,
+                charge_type=ChargeType.STORAGE,
+                calc_method__in=STORAGE_METRICS,
+            )
+            .exclude(pricing_status=PricingStatus.SUPERSEDED)
+            .values_list("calc_method", flat=True)
+        )
+        billed = {STORAGE_METRICS[method] for method in active_methods}
+        if changed & billed:
+            accrue_metrics_for_date(**scope, metric_types=billed)
     if check_accuracy:
         _ensure_reconciliation_for_service_date(stage="日调度后的计费数据生成", **scope)
 

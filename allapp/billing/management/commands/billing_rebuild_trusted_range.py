@@ -6,8 +6,7 @@ from django.db import transaction
 from allapp.billing.enums import AccrualStatus, SourceQuality
 from allapp.billing.models import BillingAccrual
 from allapp.billing.services import (
-    accrue_metrics_for_date,
-    accrue_storage_for_date,
+    accrue_daily_storage,
     generate_metrics_for_date,
 )
 from allapp.inventory.daily_close import pilot_covers_date
@@ -62,13 +61,7 @@ class Command(BaseCommand):
             self.stdout.write(str({"dry_run": True, "date_from": date_from, "date_to": date_to}))
             return
         with transaction.atomic():
-            BillingAccrual.objects.filter(
-                owner_id=options["owner"],
-                warehouse_id=options["warehouse"],
-                service_date__range=(date_from, date_to),
-                status=AccrualStatus.OPEN,
-                charge_type="STORAGE",
-            ).delete()
+            # The storage service retires replaced open revisions without deleting evidence.
             current = date_from
             while current <= date_to:
                 generate_inventory_snapshot_for_date(
@@ -83,7 +76,6 @@ class Command(BaseCommand):
                     current,
                     overwrite=True,
                 )
-                accrue_storage_for_date(options["owner"], options["warehouse"], current)
-                accrue_metrics_for_date(options["owner"], options["warehouse"], current)
+                accrue_daily_storage(options["owner"], options["warehouse"], current)
                 current += datetime.timedelta(days=1)
         self.stdout.write(self.style.SUCCESS("Trusted range rebuilt."))

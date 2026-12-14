@@ -47,9 +47,7 @@ def money(value):
 
 def cents(value):
     return int(
-        (Decimal(value or 0) * Decimal("100")).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP
-        )
+        (Decimal(value or 0) * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     )
 
 
@@ -91,9 +89,7 @@ class Command(BaseCommand):
             self.stdout.write(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             status = "ok" if report["ok"] else "issues_found"
-            self.stdout.write(
-                f"sale_mini_data_accuracy={status} issue_count={issues.total}"
-            )
+            self.stdout.write(f"sale_mini_data_accuracy={status} issue_count={issues.total}")
             for code, count in sorted(issues.by_code.items()):
                 self.stdout.write(f"{code}={count}")
             for issue in issues.items:
@@ -101,9 +97,7 @@ class Command(BaseCommand):
                     "{code}: {message} {context}".format(
                         code=issue["code"],
                         message=issue["message"],
-                        context=json.dumps(
-                            issue["context"], ensure_ascii=False, sort_keys=True
-                        ),
+                        context=json.dumps(issue["context"], ensure_ascii=False, sort_keys=True),
                     )
                 )
 
@@ -117,9 +111,7 @@ class Command(BaseCommand):
         return qs
 
     def _mappings(self, owner_id):
-        qs = SaleMiniOrderMapping.objects.select_related(
-            "outbound_order", "customer", "owner"
-        )
+        qs = SaleMiniOrderMapping.objects.select_related("outbound_order", "customer", "owner")
         if owner_id:
             qs = qs.filter(owner_id=owner_id)
         return qs
@@ -146,18 +138,14 @@ class Command(BaseCommand):
                 config_id=row["id"],
                 owner_id=row["owner_id"],
             )
-        for row in public_qs.filter(product__is_active=False).values(
-            "id", "product_id"
-        ):
+        for row in public_qs.filter(product__is_active=False).values("id", "product_id"):
             issues.add(
                 "listed_config_inactive_product",
                 "Listed sale config points to an inactive product.",
                 config_id=row["id"],
                 product_id=row["product_id"],
             )
-        for row in public_qs.filter(product__category__isnull=True).values(
-            "id", "product_id"
-        ):
+        for row in public_qs.filter(product__category__isnull=True).values("id", "product_id"):
             issues.add(
                 "listed_config_uncategorized_product",
                 "Listed product must have a category.",
@@ -240,18 +228,15 @@ class Command(BaseCommand):
                     mapping_customer_id=mapping.customer_id,
                     order_customer_id=order.customer_id,
                 )
-            line_total = money(
-                order.lines.filter(is_deleted=False).aggregate(
-                    total=Sum("final_line_amount")
-                )["total"]
-            )
-            if money(mapping.goods_amount) != line_total:
+            line_total = order.frozen_line_total()
+            if not (mapping.goods_amount == order.final_order_amount == line_total):
                 issues.add(
                     "goods_amount_mismatch",
-                    "Mapping goods amount must equal outbound line final amounts.",
+                    "Goods amount, outbound total and sum of final line amounts must agree.",
                     mapping_id=mapping.id,
                     order_id=order.id,
                     mapping_goods_amount=str(money(mapping.goods_amount)),
+                    outbound_total=str(money(order.final_order_amount)),
                     outbound_line_total=str(line_total),
                 )
             adjustment_total = money(
@@ -322,7 +307,9 @@ class Command(BaseCommand):
                         WmsTask.Status.CANCELLED,
                         WmsTask.Status.COMPLETED,
                     ]
-                ).filter(lines__qty_plan__gt=0).exists()
+                )
+                .filter(lines__qty_plan__gt=0)
+                .exists()
             ):
                 issues.add(
                     "cancelled_order_inventory_still_reserved",
@@ -332,9 +319,7 @@ class Command(BaseCommand):
                 )
 
     def _check_payments_and_refunds(self, issues, owner_id):
-        payments = SaleMiniPayment.objects.select_related(
-            "mapping", "owner", "customer"
-        )
+        payments = SaleMiniPayment.objects.select_related("mapping", "owner", "customer")
         if owner_id:
             payments = payments.filter(owner_id=owner_id)
         for payment in payments:
@@ -380,9 +365,7 @@ class Command(BaseCommand):
                     SaleMiniPayment.Status.PAID,
                     SaleMiniPayment.Status.REFUNDING,
                 }
-                and not payment.refunds.exclude(
-                    status=SaleMiniRefund.Status.CLOSED
-                ).exists()
+                and not payment.refunds.exclude(status=SaleMiniRefund.Status.CLOSED).exists()
             ):
                 issues.add(
                     "cancelled_paid_order_missing_refund",
@@ -466,15 +449,15 @@ class Command(BaseCommand):
                 refund.status == SaleMiniRefund.Status.SUCCESS
                 and refund.payment.mapping.payment_status
                 != SaleMiniOrderMapping.PaymentStatus.REFUNDED
-                and not refund.payment.mapping.payments.exclude(
-                    pk=refund.payment_id
-                ).filter(
+                and not refund.payment.mapping.payments.exclude(pk=refund.payment_id)
+                .filter(
                     status__in=[
                         SaleMiniPayment.Status.PAID,
                         SaleMiniPayment.Status.REFUNDING,
                         SaleMiniPayment.Status.REFUNDED,
                     ]
-                ).exists()
+                )
+                .exists()
             ):
                 issues.add(
                     "successful_refund_order_not_refunded",
@@ -501,46 +484,32 @@ class Command(BaseCommand):
                 )
 
     def _check_coupons_and_adjustments(self, issues, owner_id):
-        coupons = SaleMiniCoupon.objects.select_related(
-            "locked_mapping", "used_mapping"
-        )
+        coupons = SaleMiniCoupon.objects.select_related("locked_mapping", "used_mapping")
         if owner_id:
             coupons = coupons.filter(owner_id=owner_id)
         for coupon in coupons:
-            if (
-                coupon.status == SaleMiniCoupon.Status.LOCKED
-                and not coupon.locked_mapping_id
-            ):
+            if coupon.status == SaleMiniCoupon.Status.LOCKED and not coupon.locked_mapping_id:
                 issues.add(
                     "locked_coupon_missing_mapping",
                     "Locked coupon must reference the locked order mapping.",
                     coupon_id=coupon.id,
                     coupon_no=coupon.coupon_no,
                 )
-            if (
-                coupon.status == SaleMiniCoupon.Status.USED
-                and not coupon.used_mapping_id
-            ):
+            if coupon.status == SaleMiniCoupon.Status.USED and not coupon.used_mapping_id:
                 issues.add(
                     "used_coupon_missing_mapping",
                     "Used coupon must reference the used order mapping.",
                     coupon_id=coupon.id,
                     coupon_no=coupon.coupon_no,
                 )
-            if (
-                coupon.locked_mapping_id
-                and coupon.locked_mapping.owner_id != coupon.owner_id
-            ):
+            if coupon.locked_mapping_id and coupon.locked_mapping.owner_id != coupon.owner_id:
                 issues.add(
                     "coupon_locked_owner_mismatch",
                     "Coupon locked mapping owner must match coupon owner.",
                     coupon_id=coupon.id,
                     mapping_id=coupon.locked_mapping_id,
                 )
-            if (
-                coupon.used_mapping_id
-                and coupon.used_mapping.owner_id != coupon.owner_id
-            ):
+            if coupon.used_mapping_id and coupon.used_mapping.owner_id != coupon.owner_id:
                 issues.add(
                     "coupon_used_owner_mismatch",
                     "Coupon used mapping owner must match coupon owner.",
@@ -548,9 +517,9 @@ class Command(BaseCommand):
                     mapping_id=coupon.used_mapping_id,
                 )
 
-        adjustments = SaleMiniOrderAdjustment.objects.filter(
-            mapping__isnull=False
-        ).select_related("mapping")
+        adjustments = SaleMiniOrderAdjustment.objects.filter(mapping__isnull=False).select_related(
+            "mapping"
+        )
         if owner_id:
             adjustments = adjustments.filter(owner_id=owner_id)
         for adjustment in adjustments:

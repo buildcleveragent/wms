@@ -315,15 +315,13 @@ class Command(BaseCommand):
                 expiry_warning_days_in = _as_int(_pick_first(row, EXPIRY_WARNING_KEYS))
                 fefo_in = _as_bool(_pick_first(row, FEFO_KEYS))
 
-                # 1) 若明确给了“保质期管理”列：以它为准
-                # 2) 否则：如果提供了任何效期天数/基准，则启用；否则自动关闭（满足你“这些商品无保质期”的需求）
+                # 基准可来自模板默认值。只有明确的开关或有效天数才能改变管理方式。
                 if expiry_control_in is not None:
                     expiry_control = expiry_control_in
                 else:
                     expiry_control = bool(
                         (shelf_life_days_in and shelf_life_days_in > 0)
                         or (inbound_valid_days_in and inbound_valid_days_in > 0)
-                        or (expiry_basis_in is not None)
                     )
 
                 if not expiry_control:
@@ -369,15 +367,7 @@ class Command(BaseCommand):
                             existing.category = category
                             existing.price = price_val
 
-                            # ✅ 如果 Excel 没提供效期信息，则不覆盖现有；如果提供了（或明确给了保质期管理），才更新
-                            provided_expiry = (
-                                (_pick_first(row, EXPIRY_CONTROL_KEYS) is not None)
-                                or (_pick_first(row, EXPIRY_BASIS_KEYS) is not None)
-                                or (_pick_first(row, SHELF_LIFE_KEYS) is not None)
-                                or (_pick_first(row, INBOUND_VALID_KEYS) is not None)
-                                or (_pick_first(row, EXPIRY_WARNING_KEYS) is not None)
-                            )
-                            if provided_expiry:
+                            if expiry_control_in is not None or expiry_control:
                                 existing.expiry_control = expiry_control
                                 existing.expiry_basis = expiry_basis
                                 existing.shelf_life_days = shelf_life_days

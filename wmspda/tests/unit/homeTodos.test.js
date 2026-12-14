@@ -55,6 +55,24 @@ describe('home reminders', () => {
     s.fetchTodos.mockResolvedValue(response(0)); await s.refresh()
     expect(s.popup.value).toBe(false); expect(s.loaded.value).toBe(true)
   })
+  it('alerts when a count leaves the work queue and enters review', async () => {
+    const s = setup()
+    const counts = (work, review) => ({
+      scope: 'warehouse-1',
+      items: [{ key: 'count', count: work }, { key: 'count_review', count: review }],
+    })
+    s.fetchTodos.mockResolvedValue(counts(1, 0))
+    s.show(); await settle()
+    s.popup.value = false
+
+    s.fetchTodos.mockResolvedValue(counts(0, 1))
+    await s.refresh()
+    expect(s.popup.value).toBe(true)
+    expect(s.pending.value).toEqual([{
+      key: 'count_review', count: 1, label: '盘点待审核', unit: '个任务',
+      path: '/pages/inventory/stocktake/index?mode=review',
+    }])
+  })
   it('refreshes each minute only while visible and preserves dismissal on return', async () => {
     const s = setup(); s.show(); await settle(); s.popup.value = false
     await vi.advanceTimersByTimeAsync(60000); expect(s.fetchTodos).toHaveBeenCalledTimes(2)

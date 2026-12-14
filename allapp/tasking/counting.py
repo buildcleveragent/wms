@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Optional
+from itertools import batched
+from typing import NamedTuple, Optional
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Case, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Trim, Upper
 from django.utils import timezone
 
 from allapp.baseinfo.models import Owner, OwnerWarehouseBinding
@@ -24,12 +27,14 @@ from allapp.tasking.count_inventory import (
     count_quantity,
     inventory_snapshot,
     validate_count_sources,
+    validate_serial_count,
 )
 from allapp.tasking.count_policy import can_manage_count as _manager_allowed
 from allapp.tasking.count_policy import (
     can_operate_count,
     count_record_response,
 )
+from allapp.tasking.count_recount import carry_count_differences
 from allapp.tasking.models import (
     CountLineExtra,
     CountScopeLock,
@@ -243,6 +248,7 @@ def _bulk_count_lines(task, details, *, blind, status, order, previous=None):
             raise ValidationError({"lot_no": "批次不能超过 64 字符。"})
         meta = dict(old.line.plan_meta or {}) if old else {}
         meta[SNAPSHOT_KEY] = inventory_snapshot(detail)
+        meta.setdefault("count_base_unit", detail.base_unit)
         lines.append(
             WmsTaskLine(
                 task=task,
@@ -338,7 +344,7 @@ def create_count_task(*, created_by, **raw) -> tuple[WmsTask, int, bool]:
         location_id=raw.get("location_id"),
         location_prefix=raw.get("location_prefix"),
         product_id=raw.get("product_id"),
-        batch_no=raw.get("batch_no"),
+        batch_no=(raw.get("batch_no") or "").strip().upper(),
         exclude_zero_onhand=raw.get("exclude_zero_onhand", False),
         max_lines=int(raw.get("max_lines") or 1000),
         blind=raw.get("blind", True),
@@ -400,13 +406,16 @@ def _lock_key(*, owner_id, warehouse_id, location_id, product_id=None, batch_no=
 
 
 def _candidate_locks(task: WmsTask, params: CountScopeParams) -> list[dict]:
-    product_id = params.product_id if params.scope == "SKU" else None
-    batch_no = (params.batch_no or "").strip().upper() if product_id else ""
+    # The inventory selection also applies these filters to location and zone counts.
+    batch_no = (params.batch_no or "").strip().upper()
     rows = []
     if params.excel_items:
         pairs = task.lines.order_by().values_list("from_location_id", "product_id").distinct()
     else:
-        pairs = ((loc, product_id) for loc in _scope_locations(params).values_list("id", flat=True))
+        pairs = (
+            (loc, params.product_id)
+            for loc in _scope_locations(params).values_list("id", flat=True)
+        )
     for location_id, product_id in pairs:
         key = _lock_key(
             owner_id=task.owner_id,
@@ -466,6 +475,23 @@ def _assert_no_inflight_conflicts(task: WmsTask, candidates: list[dict], *, exce
     product_ids = {row["product_id"] for row in candidates if row["product_id"]}
     if product_ids and all(row["product_id"] for row in candidates):
         qs = qs.filter(product_id__in=product_ids)
+    # A batch filter is shared by every candidate in the count. Ignore a line only
+    # when its exact active source proves it operates on another lot.
+    batch_no = candidates[0]["batch_no"]
+    if batch_no:
+        other_lots = InventoryDetail.objects.filter(
+            owner_id=task.owner_id,
+            warehouse_id=task.warehouse_id,
+            product_id=OuterRef("product_id"),
+            location_id=OuterRef("from_location_id"),
+            is_active=True,
+        ).exclude(batch_no__iexact=batch_no)
+        qs = qs.exclude(
+            Q(src_model="InventoryDetail") & Exists(other_lots.filter(pk=OuterRef("src_id")))
+        ).exclude(
+            Q(task__task_type__in=[WmsTask.TaskType.PICK, WmsTask.TaskType.RELOC])
+            & Exists(other_lots.filter(pk=OuterRef("plan_meta__inventory_detail_id")))
+        )
     if excel:
         selected = task.lines.filter(product_id=OuterRef("product_id"))
         qs = qs.annotate(
@@ -568,6 +594,74 @@ def _root_task_id(task: WmsTask) -> int:
     return extra.root_task_id if extra and extra.root_task_id else task.id
 
 
+class CountScopeFrozen(ValidationError):
+    """A stock write overlaps a published inventory count."""
+
+
+class CountStockKey(NamedTuple):
+    owner_id: int
+    warehouse_id: int
+    location_id: int
+    product_id: int
+    batch_no: str
+
+    @classmethod
+    def from_detail(cls, detail: InventoryDetail) -> CountStockKey:
+        return cls(
+            detail.owner_id,
+            detail.warehouse_id,
+            detail.location_id,
+            detail.product_id,
+            detail.batch_no,
+        )
+
+
+def _matching_count_scope(*, owner, warehouse, location, product, batch):
+    # A blank lot or null SKU on the lock is a wildcard, never on the stock.
+    return (
+        Q(owner_id=owner, warehouse_id=warehouse, location_id=location)
+        & (Q(product_id__isnull=True) | Q(product_id=product))
+        & (Q(batch_no="") | Q(batch_no__iexact=batch))
+    )
+
+
+def inventory_count_frozen(*, owner_id=None, product_id=None, location_id=None):
+    """Check each stock layer or its destination against the same scopes as writes."""
+    scope = _matching_count_scope(
+        owner=OuterRef("owner_id") if owner_id is None else owner_id,
+        warehouse=OuterRef("warehouse_id"),
+        location=OuterRef("location_id") if location_id is None else location_id,
+        product=OuterRef("product_id") if product_id is None else product_id,
+        batch=Upper(Trim(OuterRef("batch_no"))),
+    )
+    return Exists(CountScopeLock.objects.filter(scope, released_at__isnull=True))
+
+
+def assert_inventory_scopes_not_count_locked(
+    keys: Iterable[CountStockKey], *, task: WmsTask | None = None
+):
+    """Check the exact write set while holding the warehouse inventory lock."""
+    qs = CountScopeLock.objects.filter(released_at__isnull=True)
+    if task and task.task_type == WmsTask.TaskType.COUNT:
+        qs = qs.exclude(root_task_id=_root_task_id(task))
+    # Keep each scope intact. Independent IN lists would block unrelated products or lots.
+    for chunk in batched(dict.fromkeys(keys), 100):
+        matches = Q()
+        for key in chunk:
+            matches |= _matching_count_scope(
+                owner=key.owner_id,
+                warehouse=key.warehouse_id,
+                location=key.location_id,
+                product=key.product_id,
+                batch=(key.batch_no or "").strip().upper(),
+            )
+        lock = qs.filter(matches).select_related("active_task", "location").order_by("id").first()
+        if lock:
+            raise CountScopeFrozen(
+                f"库存处于盘点冻结中：任务 {lock.active_task.task_no}，库位 {lock.location}。"
+            )
+
+
 def assert_inventory_not_count_locked(
     *,
     owner_id,
@@ -577,21 +671,9 @@ def assert_inventory_not_count_locked(
     batch_no="",
     task: WmsTask | None = None,
 ):
-    qs = CountScopeLock.objects.filter(
-        owner_id=owner_id,
-        warehouse_id=warehouse_id,
-        location_id=location_id,
-        released_at__isnull=True,
-    ).filter(Q(product_id__isnull=True) | Q(product_id=product_id))
-    normalized_batch = (batch_no or "").strip().upper()
-    qs = qs.filter(Q(batch_no="") | Q(batch_no__iexact=normalized_batch))
-    if task and task.task_type == WmsTask.TaskType.COUNT:
-        qs = qs.exclude(root_task_id=_root_task_id(task))
-    lock = qs.select_related("active_task", "location").order_by("id").first()
-    if lock:
-        raise ValidationError(
-            f"库存处于盘点冻结中：任务 {lock.active_task.task_no}，库位 {lock.location}。"
-        )
+    assert_inventory_scopes_not_count_locked(
+        [CountStockKey(owner_id, warehouse_id, location_id, product_id, batch_no)], task=task
+    )
 
 
 @transaction.atomic
@@ -662,6 +744,96 @@ def _assert_operator(task: WmsTask, user):
         raise PermissionDenied("仅当前盘点任务负责人可以录入。")
 
 
+def assert_count_recordable(task, user):
+    _assert_operator(task, user)
+    if task.status not in {WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS}:
+        raise ValidationError("盘点任务当前状态不允许录入。")
+
+
+def lock_count_for_record(task_id):
+    # Submission and recording both acquire the warehouse lock before the task lock.
+    warehouse_id = WmsTask.objects.filter(pk=task_id).values_list("warehouse_id", flat=True).get()
+    lock_warehouses_for_inventory_write(warehouse_id)
+    task = WmsTask.objects.select_for_update().get(pk=task_id, task_type=WmsTask.TaskType.COUNT)
+    if task.warehouse_id != warehouse_id:
+        raise ValidationError("盘点任务仓库在录入期间发生变化，请重试。")
+    return task
+
+
+def persist_count_records(
+    task, records, *, by_user, source="PDA", barcode="", device_id="", batch=""
+):
+    """Store locked, validated (line, extra, quantity, fingerprint) records in one transaction."""
+    now = timezone.now()
+    scans, extras, line_ids = [], [], []
+    for line, extra, counted, fp in records:
+        validate_serial_count(line.product, counted)
+        extra.qty_diff = _q4(counted - extra.qty_book)
+        extra.qty_counted = counted
+        extra.count_status = "COUNTED"
+        snapshot = (line.plan_meta or {}).get(SNAPSHOT_KEY) or {}
+        scan = TaskScanLog(
+            owner_id=task.owner_id,
+            warehouse_id=task.warehouse_id,
+            task=task,
+            task_line=line,
+            product=line.product,
+            location=line.from_location,
+            by_user=by_user,
+            method=TaskScanLog.Method.SCAN if barcode else TaskScanLog.Method.MANUAL,
+            source=source,
+            barcode=(barcode or "").strip() or None,
+            device_id=(device_id or "").strip() or None,
+            qty_base=extra.qty_diff,
+            lot_no=extra.lot_no or None,
+            exp_date=extra.exp_date,
+            mfg_date=snapshot.get("production_date"),
+            serial_no=snapshot.get("serial_no") or None,
+            container_no=extra.lpn_no or None,
+            fp=fp,
+            scan_snapshot_rev=line.scan_snapshot_rev + 1,
+            reason_code="EXCEL_IMPORT" if batch else None,
+            remark=batch or None,
+        )
+        scans.append(scan)
+        extras.append(extra)
+        line_ids.append(line.pk)
+    TaskScanLog.objects.filter(
+        task_line_id__in=line_ids,
+        posted_at__isnull=True,
+        posting_journal__isnull=True,
+    ).update(
+        status=TaskScanLog.ScanStatus.IGNORED,
+        remark=Case(
+            When(reason_code="EXCEL_IMPORT", then=F("remark")), default=Value("SNAPSHOT_REPLACED")
+        ),
+    )
+    if batch:
+        for scan in scans:
+            scan.clean()
+        TaskScanLog.objects.bulk_create(scans, batch_size=200)
+    else:
+        scans[0].save()
+    CountLineExtra.objects.bulk_update(
+        extras, ["qty_counted", "qty_diff", "count_status"], batch_size=200
+    )
+    recorded_qty = CountLineExtra.objects.filter(line_id=OuterRef("pk")).values("qty_counted")
+    WmsTaskLine.objects.filter(pk__in=line_ids).update(
+        qty_done=Subquery(recorded_qty),
+        status=WmsTaskLine.Status.COMPLETED,
+        scan_snapshot_rev=F("scan_snapshot_rev") + 1,
+        finished_at=now,
+        finished_by=by_user,
+    )
+    if task.status == WmsTask.Status.RELEASED:
+        task.status = WmsTask.Status.IN_PROGRESS
+        task.started_at = task.started_at or now
+        WmsTask.objects.filter(pk=task.pk).update(
+            status=task.status, started_at=task.started_at, updated_by=by_user
+        )
+    return scans
+
+
 @transaction.atomic
 def record_count(
     task_id: int,
@@ -676,16 +848,8 @@ def record_count(
 ) -> dict:
     if not (client_seq or "").strip():
         raise ValidationError({"client_seq": "缺少幂等序号。"})
-    # The scan INSERT checks its warehouse FK. Take the warehouse lock before
-    # the task, in the same order as submission, which may post inventory.
-    warehouse_id = WmsTask.objects.filter(pk=task_id).values_list("warehouse_id", flat=True).get()
-    lock_warehouses_for_inventory_write(warehouse_id)
-    task = WmsTask.objects.select_for_update().get(pk=task_id, task_type=WmsTask.TaskType.COUNT)
-    if task.warehouse_id != warehouse_id:
-        raise ValidationError("盘点任务仓库在录入期间发生变化，请重试。")
-    _assert_operator(task, by_user)
-    if task.status not in {WmsTask.Status.RELEASED, WmsTask.Status.IN_PROGRESS}:
-        raise ValidationError("盘点任务当前状态不允许录入。")
+    task = lock_count_for_record(task_id)
+    assert_count_recordable(task, by_user)
     try:
         line = (
             WmsTaskLine.objects.select_for_update()
@@ -709,57 +873,21 @@ def record_count(
             scan_id=prior.id,
         )
 
-    diff = _q4(counted - _q4(extra.qty_book))
-    TaskScanLog.objects.filter(
-        task_line=line, posted_at__isnull=True, posting_journal__isnull=True
-    ).update(status=TaskScanLog.ScanStatus.IGNORED, remark="SNAPSHOT_REPLACED")
-    revision = int(line.scan_snapshot_rev or 0) + 1
-    snapshot = (line.plan_meta or {}).get(SNAPSHOT_KEY) or {}
-    scan = TaskScanLog.objects.create(
-        owner_id=task.owner_id,
-        warehouse_id=task.warehouse_id,
-        task=task,
-        task_line=line,
-        product=line.product,
-        location=line.from_location,
-        method=TaskScanLog.Method.SCAN if barcode else TaskScanLog.Method.MANUAL,
-        source=source,
+    (scan,) = persist_count_records(
+        task,
+        [(line, extra, counted, fp)],
         by_user=by_user,
-        barcode=(barcode or "").strip() or None,
-        device_id=(device_id or "").strip() or None,
-        qty_base=diff,
-        qty_base_delta=None,
-        lot_no=extra.lot_no or None,
-        exp_date=extra.exp_date,
-        mfg_date=snapshot.get("production_date"),
-        serial_no=snapshot.get("serial_no") or None,
-        container_no=extra.lpn_no or None,
-        fp=fp,
-        scan_snapshot_rev=revision,
+        source=source,
+        barcode=barcode,
+        device_id=device_id,
     )
-    CountLineExtra.objects.filter(pk=extra.pk).update(
-        qty_counted=counted, qty_diff=diff, count_status="COUNTED"
-    )
-    WmsTaskLine.objects.filter(pk=line.pk).update(
-        qty_done=counted,
-        status=WmsTaskLine.Status.COMPLETED,
-        scan_snapshot_rev=revision,
-        finished_at=timezone.now(),
-        finished_by=by_user,
-    )
-    if task.status == WmsTask.Status.RELEASED:
-        WmsTask.objects.filter(pk=task.pk).update(
-            status=WmsTask.Status.IN_PROGRESS,
-            started_at=task.started_at or timezone.now(),
-            updated_by=by_user,
-        )
     return count_record_response(
         task,
         by_user,
         idempotent=False,
         line_id=line.id,
         qty_counted=str(counted),
-        qty_diff=str(diff),
+        qty_diff=str(extra.qty_diff),
         scan_id=scan.id,
     )
 
@@ -808,14 +936,13 @@ def _create_recount(task: WmsTask, extras: list[CountLineExtra], *, by_user, sou
         round_no=next_round,
         snapshot_at=current_extra.snapshot_at,
     )
-    changed = [old for old in extras if _q4(old.qty_diff) != 0]
     _bulk_count_lines(
         recount,
-        [sources[old.line_id] for old in changed],
+        [sources[old.line_id] for old in extras],
         blind=current_extra.blind,
         status=WmsTaskLine.Status.RELEASED,
         order=order,
-        previous={old.line.src_id: old for old in changed},
+        previous={old.line.src_id: old for old in extras},
     )
     assignment = (
         TaskAssignment.objects.filter(task=task, finished_at__isnull=True)
@@ -886,7 +1013,7 @@ def submit_count_task(task_id: int, *, by_user) -> dict:
             finished_at=now,
             updated_by=by_user,
         )
-        recount = _create_recount(task, differences, by_user=by_user, sources=sources)
+        recount = _create_recount(task, significant, by_user=by_user, sources=sources)
         TaskStatusLog.objects.create(
             task=task,
             old_status=old_status,
@@ -896,18 +1023,20 @@ def submit_count_task(task_id: int, *, by_user) -> dict:
         )
         return {"outcome": "RECOUNT_RELEASED", "next_task_id": recount.id}
 
+    carried = carry_count_differences(task, count_extra, extras)
+    needs_approval = bool(differences or carried)
     WmsTask.objects.filter(pk=task.pk).update(
         status=WmsTask.Status.COMPLETED,
         review_status=(
-            WmsTask.ReviewStatus.PENDING if differences else WmsTask.ReviewStatus.APPROVED
+            WmsTask.ReviewStatus.PENDING if needs_approval else WmsTask.ReviewStatus.APPROVED
         ),
         posting_status=(
-            WmsTask.PostingStatus.NOT_READY if differences else WmsTask.PostingStatus.PENDING
+            WmsTask.PostingStatus.NOT_READY if needs_approval else WmsTask.PostingStatus.PENDING
         ),
         finished_at=now,
-        approved_by=None if differences else by_user,
-        approved_at=None if differences else now,
-        approval_note="" if differences else "系统自动批准：盘点无差异",
+        approved_by=None if needs_approval else by_user,
+        approved_at=None if needs_approval else now,
+        approval_note="" if needs_approval else "系统自动批准：盘点无差异",
         updated_by=by_user,
     )
     _finish_assignments(task)
@@ -916,10 +1045,10 @@ def submit_count_task(task_id: int, *, by_user) -> dict:
         old_status=old_status,
         new_status=WmsTask.Status.COMPLETED,
         changed_by=by_user,
-        note="盘点完成，等待审核" if differences else "盘点无差异，系统自动审核",
+        note="盘点完成，等待审核" if needs_approval else "盘点无差异，系统自动审核",
     )
     task.refresh_from_db()
-    if differences:
+    if needs_approval:
         return {"outcome": "PENDING_APPROVAL", "task_id": task.id}
 
     from allapp.inventory import services as inventory_services

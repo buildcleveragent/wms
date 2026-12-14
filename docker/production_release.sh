@@ -26,6 +26,12 @@ esac
 # A second invocation must never restart writers inside the first one's backup window.
 exec 9>"${WMS_RELEASE_LOCK_FILE:-/run/lock/wms-production-release.lock}"
 flock -n 9 || { echo "Another production release holds the writer lock." >&2; exit 1; }
+evidence_root="${WMS_BACKUP_EVIDENCE_DIR:-/var/lib/wms/release-backups}"
+recovery_marker="$evidence_root/recovery-required"
+if [ -e "$recovery_marker" ]; then
+  echo "An earlier release may have accepted writes. Resolve $recovery_marker using docs/release-remediation-runbook.md before retrying." >&2
+  exit 1
+fi
 payment_timers="wms-sale-mini-expire.timer wms-sale-mini-reconcile.timer"
 payment_services="wms-sale-mini-expire.service wms-sale-mini-reconcile.service"
 command -v systemctl >/dev/null 2>&1 || {
@@ -77,18 +83,36 @@ resume_previous_containers() {
   if [ -n "$worker" ]; then wait_for_release_probe check_release_worker || return 1; fi
   return 0
 }
+backup_stopped_writers() {
+  python3 docker/create_release_backup.py "$evidence_root" \
+    "$WMS_DB_BACKUP_SCRIPT" "$WMS_MEDIA_BACKUP_SCRIPT" "$@"
+}
+handle_migration_or_startup_failure() {
+  stopped=true
+  if [ "$phase" = writers ]; then
+    echo "Business writes may have resumed. DO NOT restore the pre-migration backup over live data." >&2
+    echo "Preserve logs and both recovery points. Prefer forward repair or isolated replay and reconcile orders, payments, refunds, stock and attachments. See docs/release-remediation-runbook.md." >&2
+  fi
+  systemctl stop $payment_timers || stopped=false
+  stop_release_services || stopped=false
+  if [ "$stopped" != true ] || ! drain_payment_jobs || ! verify_writers_stopped; then
+    echo "Unable to confirm all writers stopped; drain remaining writers before any restore." >&2
+    return
+  fi
+  echo "Release failed. Writers and payment timers remain stopped." >&2
+  if [ "$phase" = migrating ]; then
+    echo "No application writers restarted. Verify there were no external writes before choosing to restore the verified database/media backup ($before_manifest) and previous image." >&2
+  elif after_manifest=$(backup_stopped_writers --after-writes "$before_manifest"); then
+    echo "Post-failure recovery point: $after_manifest (previous: $before_manifest)." >&2
+  else
+    echo "Post-failure capture failed. Keep writers stopped and capture current database and media separately before repair." >&2
+  fi
+}
 release_exit() {
   result=$?
   trap - EXIT HUP INT TERM
-  if [ "$result" -ne 0 ] && [ "$phase" = migrating ]; then
-    stopped=true
-    systemctl stop $payment_timers || stopped=false
-    stop_release_services || stopped=false
-    if [ "$stopped" = true ] && drain_payment_jobs && verify_writers_stopped; then
-      echo "release failed: writers and payment timers remain stopped; restore the verified database/media backup and previous image before restarting all schedulers" >&2
-    else
-      echo "Unable to confirm all writers stopped; drain remaining writers before any restore." >&2
-    fi
+  if [ "$result" -ne 0 ] && { [ "$phase" = migrating ] || [ "$phase" = writers ]; }; then
+    handle_migration_or_startup_failure
   elif [ "$result" -ne 0 ] && [ "$phase" != preflight ]; then
     # Start the exact previous containers. 'compose up' would deploy the candidate.
     if { [ "$phase" != freezing ] || resume_previous_containers; } &&
@@ -141,12 +165,16 @@ drain_payment_jobs
 phase=freezing
 stop_release_services
 verify_writers_stopped
-python3 docker/create_release_backup.py "${WMS_BACKUP_EVIDENCE_DIR:-/var/lib/wms/release-backups}" \
-  "$WMS_DB_BACKUP_SCRIPT" "$WMS_MEDIA_BACKUP_SCRIPT"
+before_manifest=$(backup_stopped_writers)
+echo "Pre-migration recovery point: $before_manifest"
 phase=migrating
 compose run --rm web python manage.py migrate --noinput
 compose run --rm web python manage.py sync_wms_role_groups
 compose run --rm web python manage.py collectstatic --noinput
+# Even a failed 'compose up' can leave a web process serving new requests.
+# Persist the boundary before starting anything, including across a host crash.
+(umask 077; set -C; printf '%s\n' "$before_manifest" > "$recovery_marker")
+phase=writers
 start_release_services
 
 systemctl start $payment_timers
@@ -164,8 +192,7 @@ while [ "$elapsed" -lt "$observe_seconds" ]; do
     systemctl is-active --quiet "$timer"
   done
   if ! check_release_services; then
-    echo "service readiness failed during release observation; traffic must remain stopped" >&2
-    stop_release_services
+    echo "Service readiness failed during release observation. Keep traffic stopped." >&2
     exit 1
   fi
   sleep 10
@@ -176,3 +203,4 @@ compose exec -T web python manage.py reconcile_data_accuracy --fail-on-issues
 compose exec -T web python manage.py audit_dispatch_note_snapshots --fail-on-issues
 check_release_services
 compose ps
+mv "$recovery_marker" "${before_manifest%/*}/release-completed"

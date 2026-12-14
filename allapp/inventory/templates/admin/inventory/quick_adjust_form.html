@@ -1,0 +1,55 @@
+{% extends "admin/base_site.html" %}
+{% block extrahead %}
+  {{ block.super }}{{ media }}
+  <style>
+    .quick-adjust { max-width: 42rem; }
+    .quick-adjust .form-row {
+      display: grid;
+      grid-template-columns: 11rem minmax(0, 1fr);
+      align-items: center;
+      gap: .5rem 1rem;
+      padding: .65rem 0;
+    }
+    .quick-adjust .form-row :is(input, select, textarea) {
+      box-sizing: border-box;
+      min-width: 0;
+      max-width: 100%;
+      width: 100%;
+    }
+    .quick-adjust .errorlist { grid-column: 1 / -1; }
+    .quick-adjust .help { grid-column: -2 / -1; margin: 0; padding: 0; }
+    .quick-adjust .errornote[hidden] { display: none; }
+    .quick-adjust .submit-row { display: flex; align-items: center; gap: 1rem; }
+    @media (max-width: 600px) {
+      .quick-adjust .form-row { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <form method="post" class="quick-adjust" novalidate>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="module">
+      <div class="form-row">
+        {{ form.owner.label_tag }} {{ form.owner }} {{ form.owner.errors }}
+      </div>
+      <div class="form-row">
+        {{ form.product.label_tag }} {{ form.product }} {{ form.product.errors }}
+      </div>
+      <p id="adjust-load-error" class="errornote" role="alert" hidden></p>
+      <div class="form-row">
+        {{ form.serial_no.label_tag }} {{ form.serial_no }} {{ form.serial_no.errors }}
+        <div class="help" id="id_serial_no_helptext">{{ form.serial_no.help_text }}</div>
+      </div>
+      {% block quantity %}{% endblock %}
+      <div class="form-row">
+        {{ form.remark.label_tag }} {{ form.remark }} {{ form.remark.errors }}
+      </div>
+    </div>
+    <div class="submit-row">
+      <input type="submit" value="提交{{ title }}" class="default">
+      <a class="button" href="{% url 'admin:index' %}">返回</a>
+    </div>
+  </form>
+{% endblock %}

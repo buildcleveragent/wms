@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "run_id": "e5b5d145bf1f424a9b57f7963e760566",
+  "status": "FAIL",
+  "exit_code": 1,
+  "collected": 5,
+  "password_hasher": "django.contrib.auth.hashers.MD5PasswordHasher",
+  "events_file": "/wms/var/assessments/2026-12-12/backend/repeat.events.jsonl",
+  "unexpected_nodes": [],
+  "main_counts": {
+    "FAIL": 5
+  },
+  "subtest_counts": {},
+  "tests": {
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_correct_one_storage_day[2-3]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_freeze_vs_physical_return[confirm]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_count_vs_batch_arrival[receive]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_console_outbound_entry[DISPATCH]": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    },
+    "var/assessments/2026-12-12/backend/assessment_cases.py::test_arrival_tasks_billing": {
+      "status": "FAIL",
+      "phases": {
+        "setup": [
+          "passed"
+        ],
+        "call": [
+          "failed"
+        ],
+        "teardown": [
+          "passed"
+        ]
+      }
+    }
+  }
+}

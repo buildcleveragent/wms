@@ -105,6 +105,7 @@
 				  <text class="label-text-name">{{ p.base_unit_name }}</text>
 				</view>   
           </view>
+		  <view v-if="p.require_batch_traceability && !batchMap[p.id]?.trim()" class="lot-warning">该货主要求批次追溯，未填批次号的库存不可销售。</view>
 		  <!-- 批次号 -->
 		  <view class="col-label-batch">
 		    <text class="label-text-batch">商品批次</text>
@@ -177,6 +178,7 @@ import { useBarcodeScanner } from '@/utils/useBarcodeScanner'
 import { api } from '@/utils/request'
 import { useCart } from '@/store/cart'
 import Gs1QuickCreateModal from '@/components/Gs1QuickCreateModal.vue'
+import { gs1TrackingPayload } from '@/utils/gs1QuickCreate'
 
 const q = ref('')
 const qtyInputRefs = reactive<Record<string | number, any>>({})
@@ -196,7 +198,7 @@ console.log("cart1111111112222222222222222",cart)
 
 const gs1Visible = ref(false)
 const gs1Candidate = ref<any>(null)
-const gs1Options = ref<{categories:any[]; uoms:any[]}>({ categories: [], uoms: [] })
+const gs1Options = ref<{categories:any[]; uoms:any[]; require_batch_traceability?:boolean}>({ categories: [], uoms: [] })
 const gs1Submitting = ref(false)
 const searching = ref(false)
 const emptyMessage = ref('')
@@ -438,6 +440,7 @@ function updateCartLineFromProduct(idx: number, p: any, desired: number, baseQty
   cart.setbase_quantity(idx, baseQty)
   const item = cart.items[idx]
   if (!item) return
+  item.require_batch_traceability = p.require_batch_traceability === true
   item.unitOptions = p.unitOptions
   item.selectedUnitIndex = p.selectedUnitIndex
   item.base_unit_name = p.base_unit_name
@@ -459,6 +462,7 @@ function setCartLineToInput(p: any) {
   } else {
     cart.addItem({
       id: p.id,
+      require_batch_traceability: p.require_batch_traceability,
       sku: p.sku,
       name: p.display_name || p.name,
       spec: p.spec,
@@ -511,6 +515,7 @@ function add(p: any) {
     const curBaseQty = cart.items[idx].base_quantity || 0; // Get current base quantity in cart
 	console.log("curBaseQty curBaseQty=",curBaseQty)
     cart.setbase_quantity(idx, curBaseQty + p.base_quantity); // Accumulate base quantity instead of regular quantity
+    cart.items[idx].require_batch_traceability = p.require_batch_traceability === true
     fillCartItemDates(cart.items[idx], batch, productionDate, expiryDate)
 	  console.log("idx > -1 idx > -1idx > -1idx > -12 cart.items[idx].base_quantity",cart.items[idx].base_quantity)
 	  console.log('=== 购物车状态 ===');
@@ -524,6 +529,7 @@ function add(p: any) {
 	console.log("idx<=-1,idx<=-1idx<=-1idx<=-1: 3 baseQuantity",p.base_quantity)
     cart.addItem({
       id: p.id,
+      require_batch_traceability: p.require_batch_traceability,
       sku: p.sku,
       name: p.display_name || p.name,
 	  spec: p.spec,
@@ -597,6 +603,7 @@ async function lookupGs1(code:string, searchId:number){
     gs1Options.value = {
       categories: options?.categories || [],
       uoms: options?.uoms || [],
+      require_batch_traceability: options?.require_batch_traceability === true,
     }
     gs1Visible.value = true
   } catch (error:any) {
@@ -612,11 +619,6 @@ function closeGs1Modal(){
   gs1Candidate.value = null
 }
 
-function optionalPositiveInt(value:any){
-  const parsed = Number(value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
-}
-
 async function submitGs1QuickCreate(form:any){
   if (!gs1Candidate.value?.lookup_id || !cart.owner?.id) return
   gs1Submitting.value = true
@@ -627,15 +629,7 @@ async function submitGs1QuickCreate(form:any){
       category_id: form.category_id,
       base_uom_id: form.base_uom_id,
       quantity: form.quantity,
-      batch_control: Boolean(form.batch_control),
-      lot_no: String(form.lot_no || '').trim(),
-      expiry_control: Boolean(form.expiry_control),
-      expiry_basis: form.expiry_control ? form.expiry_basis : null,
-      shelf_life_days: form.expiry_control ? optionalPositiveInt(form.shelf_life_days) : null,
-      inbound_valid_days: form.expiry_control ? optionalPositiveInt(form.inbound_valid_days) : null,
-      expiry_warning_days: form.expiry_control ? optionalPositiveInt(form.expiry_warning_days) : null,
-      mfg_date: form.expiry_control && form.mfg_date ? form.mfg_date : null,
-      exp_date: form.expiry_control && form.exp_date ? form.exp_date : null,
+      ...gs1TrackingPayload(form),
     })
     const product = result?.product
     const item = result?.cart_item
@@ -740,6 +734,7 @@ function getBatch(pid: number): string {
 
 </script>
 <style scoped>
+.lot-warning { color: #92400e; background: #fffbeb; padding: 12rpx 16rpx; border-radius: 8rpx; font-size: 25rpx; line-height: 1.5; }
 /* 搜索栏样式 */
 
 .multi-line {
