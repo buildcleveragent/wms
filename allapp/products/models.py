@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, transaction
@@ -49,6 +50,29 @@ def format_owner_product_code_identifier(owner_id: int, sequence: int) -> str:
 def normalize_product_identifier(value) -> str:
     """Return the canonical comparison form used by the identifier registry."""
     return str(value).strip().upper() if value not in (None, "") else ""
+
+
+class ProductImportBatch(models.Model):
+    """One committed Excel receipt, including all owners in the same delivery."""
+
+    warehouse = models.ForeignKey("locations.Warehouse", on_delete=models.PROTECT)
+    request_id = models.CharField("导入批次号", max_length=64)
+    payload_hash = models.CharField("表格内容摘要", max_length=64)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    owner_ids = models.JSONField("整批货主")
+    result = models.JSONField("原始导入结果")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "商品导入收货批次"
+        indexes = [
+            models.Index(fields=["warehouse", "payload_hash"], name="ix_product_import_wh_payload"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["warehouse", "request_id"], name="uq_product_import_wh_request"
+            ),
+        ]
 
 
 class ProductQuerySet(models.QuerySet):

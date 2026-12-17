@@ -9,8 +9,9 @@ from django.utils import timezone
 
 from allapp.billing.daily_storage import (
     STORAGE_METHODS,
-    StorageCorrectionBlocked,
-    lock_open_storage_periods,
+    BillingCorrectionBlocked,
+    effective_accruals,
+    lock_open_billing_periods,
     storage_issues,
 )
 from allapp.billing.enums import (
@@ -27,13 +28,17 @@ from allapp.billing.models import (
     BillingPeriod,
     BillingServiceContract,
 )
+from allapp.billing.order_pricing import ORDER_METHODS, iter_pricing_checks
 from allapp.inventory.daily_close_advisory import inventory_close_warnings
 from allapp.tasking.models import WmsTask
 
 from ._common import (
+    DailyPricingUsage,
     _acc_fp,
+    _billable_quantity,
     _compute_daily_fee_with_rule,
     _finalize_daily_price,
+    _next_charge_fingerprint,
     _q,
     _select_rule,
 )
@@ -58,6 +63,33 @@ def _blocker(code, queryset, fields, detail, *, sample_offset=0, sample_limit=10
             queryset.order_by("id").values(*fields)[sample_offset : sample_offset + sample_limit]
         ),
     }
+
+
+def order_pricing_blocker(event_scope, *, sample_offset=0, sample_limit=10):
+    """Require a recalculation for ambiguous charges left by earlier pricing runs."""
+    events = event_scope.filter(calc_method__in=ORDER_METHODS).order_by("pk")
+    count = 0
+    samples = []
+    for event, problems in iter_pricing_checks(events):
+        if not problems:
+            continue
+        if sample_offset <= count < sample_offset + sample_limit:
+            samples.append(
+                {
+                    "id": event.pk,
+                    "service_date": event.service_date,
+                    "calc_method": event.calc_method,
+                    "problems": problems,
+                }
+            )
+        count += 1
+    if count:
+        return {
+            "code": "BILLING_ORDER_PRICING_INCONSISTENT",
+            "count": count,
+            "detail": "订单处理费重复或与计价结果不一致，请核对后重新计提。",
+            "samples": samples,
+        }
 
 
 def build_close_readiness(
@@ -89,6 +121,7 @@ def build_close_readiness(
         service_date__range=(start_date, end_date),
     )
     blockers = [
+        order_pricing_blocker(event_scope, sample_offset=sample_offset, sample_limit=sample_limit),
         blocker(
             "BILLING_EVENT_PRICING_INCOMPLETE",
             event_scope.filter(pricing_status__in=[PricingStatus.PENDING, PricingStatus.UNPRICED]),
@@ -313,22 +346,29 @@ def reprice_unpriced_events(
     # An old unpriced event cannot be priced from a measurement that was
     # replaced, or after the period closed. Only a full daily recalculation
     # may resolve ambiguous observations.
-    storage_days = (
-        pending.filter(
-            charge_type=ChargeType.STORAGE,
-            calc_method__in=STORAGE_METHODS,
-        )
-        .order_by("service_date")
-        .values_list("service_date", flat=True)
-        .distinct()
-    )
+    days = list(pending.order_by("service_date").values_list("service_date", flat=True).distinct())
     blocked_days = set()
-    for day in storage_days:
+    for day in days:
         try:
-            lock_open_storage_periods(owner_id, warehouse_id, day, day)
-        except StorageCorrectionBlocked:
+            lock_open_billing_periods(owner_id, warehouse_id, day, day)
+        except BillingCorrectionBlocked:
             blocked_days.add(day)
-    events = list(pending.select_for_update().order_by("service_date", "id"))
+    events = list(
+        pending.filter(service_date__in=days).select_for_update().order_by("service_date", "id")
+    )
+    work_ids = {
+        e.pk for e in events if e.calc_method in ORDER_METHODS or e.posting_journal_id is not None
+    }
+    already_charged = set(
+        effective_accruals(BillingAccrual.objects.select_for_update())
+        .filter(event_id__in=work_ids)
+        .values_list("event_id", flat=True)
+    )
+    storage_days = {
+        e.service_date
+        for e in events
+        if e.charge_type == ChargeType.STORAGE and e.calc_method in STORAGE_METHODS
+    }
     invalid_storage = {
         (issue["service_date"], issue["calc_method"])
         for issue in storage_issues(scope.filter(service_date__in=list(storage_days)))
@@ -340,7 +380,18 @@ def reprice_unpriced_events(
         "still_unpriced": 0,
         "errors": [],
     }
+    preview_usage = DailyPricingUsage() if dry_run else None
     for event in events:
+        if event.pk in work_ids and (
+            event.pk in already_charged or event.service_date in blocked_days
+        ):
+            code = (
+                "ORDER_RECALCULATION_REQUIRED"
+                if event.calc_method in ORDER_METHODS
+                else "POSTING_RECALCULATION_REQUIRED"
+            )
+            result["errors"].append({"event": event.id, "code": code})
+            continue
         if event.charge_type == ChargeType.STORAGE and (
             event.service_date in blocked_days
             or (event.service_date, event.calc_method) in invalid_storage
@@ -364,16 +415,16 @@ def reprice_unpriced_events(
                 event.pricing_reason = "NO_ACTIVE_RULE"
                 event.save(update_fields=["pricing_status", "pricing_reason"])
             continue
-        raw_amount, _ = _compute_daily_fee_with_rule(
-            rule, Decimal(event.quantity), event.service_date
-        )
+        quantity = _billable_quantity(event)
+        raw_amount, _ = _compute_daily_fee_with_rule(rule, quantity, event.service_date)
         pricing = _finalize_daily_price(
             rule,
             event.owner_id,
             event.warehouse_id,
             event.service_date,
-            Decimal(event.quantity),
+            quantity,
             raw_amount,
+            usage=preview_usage,
         )
         if pricing.final_amount <= 0:
             result["no_charge"] += 1
@@ -396,20 +447,27 @@ def reprice_unpriced_events(
                 )
             continue
         result["repriced"] += 1
+        bundle_key = event.bundle_key or rule.bundle_key or ""
         if dry_run:
+            # The write path sees preceding charges in SQL. Account for them
+            # explicitly when previewing, without touching the event or ledger.
+            preview_usage.include(event, rule.pk, bundle_key, pricing.final_amount)
             continue
         effective_price = pricing.effective_price
-        fingerprint = _acc_fp(
-            event.owner_id,
-            event.warehouse_id,
-            rule.id,
-            event.charge_type,
-            event.service_date,
-            event.quantity,
-            effective_price,
-            rule.currency,
-            event.event_fp,
-        )
+        if event.pk in work_ids:
+            fingerprint = _next_charge_fingerprint(event)
+        else:
+            fingerprint = _acc_fp(
+                event.owner_id,
+                event.warehouse_id,
+                rule.id,
+                event.charge_type,
+                event.service_date,
+                quantity,
+                effective_price,
+                rule.currency,
+                event.event_fp,
+            )
         accrual, _created = BillingAccrual.objects.get_or_create(
             acc_fingerprint=fingerprint,
             defaults={
@@ -419,7 +477,7 @@ def reprice_unpriced_events(
                 "rule": rule,
                 "service_date": event.service_date,
                 "currency": rule.currency,
-                "quantity": _q(event.quantity, "0.0001"),
+                "quantity": _q(quantity, "0.0001"),
                 "unit_price": effective_price,
                 "amount": pricing.final_amount,
                 "tax_amount": (
@@ -430,7 +488,7 @@ def reprice_unpriced_events(
                 "status": AccrualStatus.OPEN,
                 "event": event,
                 "created_by": by_user,
-                "bundle_key": event.bundle_key or rule.bundle_key or "",
+                "bundle_key": bundle_key,
                 "source_quality": (
                     event.metric.source_quality if event.metric_id else SourceQuality.VERIFIED
                 ),

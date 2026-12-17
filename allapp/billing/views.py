@@ -25,7 +25,7 @@ from allapp.locations.models import Warehouse
 from allapp.reports.boss_contract import build_meta, warning
 from allapp.reports.decimal_response import ExactDecimalResponseMixin
 
-from .daily_storage import StorageCorrectionBlocked
+from .daily_storage import BillingCorrectionBlocked, StorageCorrectionBlocked
 from .enums import AccrualStatus, BillStatus, PeriodStatus
 from .models import (
     Bill,
@@ -701,6 +701,12 @@ class StorageWriteMixin:
         # DRF handles the exception after the atomic action has rolled back.
         if isinstance(exc, StorageCorrectionBlocked):
             return Response({"code": "STORAGE_CORRECTION_BLOCKED", "detail": str(exc)}, status=409)
+        if isinstance(exc, BillingCloseBlocked):
+            return Response(
+                {"code": "BILLING_CLOSE_BLOCKED", "readiness": exc.readiness}, status=409
+            )
+        if isinstance(exc, BillingCorrectionBlocked):
+            return Response({"code": "BILLING_CORRECTION_BLOCKED", "detail": str(exc)}, status=409)
         if isinstance(exc, DjangoValidationError):
             return Response({"detail": exc.messages}, status=400)
         return super().handle_exception(exc)
@@ -1140,7 +1146,7 @@ class BillingPeriodViewSet(
     @transaction.atomic
     def accrue_orders_posted(self, request, pk=None):
         _require_billing_perm(request, "change_billingperiod")
-        period = self.get_object()
+        period = BillingPeriod.objects.select_for_update().get(pk=self.get_object().pk)
         blocked = self._guard_status(period, [PeriodStatus.OPEN])
         if blocked is not None:
             return blocked

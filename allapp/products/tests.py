@@ -21,6 +21,8 @@ from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from allapp.accounts.models import AuditEvent, UserRoleScope
+from allapp.inbound.models import NoOrderReceiveRequest
+from allapp.inventory.models import InventorySummary, InventoryTransaction
 
 from .category_backfill import (
     CategoryBackfillError,
@@ -41,7 +43,7 @@ from .excel_import import (
     V10_PRODUCT_HEADERS,
 )
 from .identifier_services import add_product_barcode
-from .models import ProductBarcode, format_owner_product_code_identifier
+from .models import ProductBarcode, ProductImportBatch, format_owner_product_code_identifier
 from .views import ProductViewSet
 
 # 业务模型
@@ -864,10 +866,14 @@ class ProductExcelImportApiTests(TestCase):
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
-    def _post_rows(self, rows, *, client=None, headers=HEADERS, url=None, warehouse_id=None):
+    def _post_rows(
+        self, rows, *, client=None, headers=HEADERS, url=None, warehouse_id=None, request_id=None
+    ):
         data = {"file": self._workbook_file(rows, headers=headers)}
         if warehouse_id is not None:
             data["warehouse_id"] = warehouse_id
+        if request_id is not None:
+            data["request_id"] = request_id
         return (client or self.client).post(
             url or "/api/products/import-excel/",
             data,
@@ -1706,6 +1712,168 @@ class ProductExcelImportApiTests(TestCase):
             2,
         )
 
+    def test_receipt_retry_returns_original_across_both_upload_routes(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        rows = [
+            self._valid_row("RETRY", **{"基本单位数量": 5}),
+            self._valid_row("ARCHIVE"),
+        ]
+        params = dict(warehouse_id=self.warehouse.pk, request_id="batch-2026-01")
+        first = self._post_rows(rows, **params)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertFalse(first.data["idempotent"])
+        replay = self._post_rows(rows, url="/products/products/import/", **params)
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(replay.data, {**first.data, "idempotent": True})
+        lookup = self.client.get("/api/products/import-excel/", params)
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.data, replay.data)
+        self.assertEqual(
+            self.client.get(
+                "/api/products/import-excel/",
+                {
+                    **params,
+                    "request_id": "missing-batch",
+                },
+            ).status_code,
+            404,
+        )
+        self.assertEqual(ProductImportBatch.objects.count(), 1)
+        self.assertEqual(NoOrderReceiveRequest.objects.count(), 1)
+        self.assertEqual(AuditEvent.objects.filter(action="products.import_excel").count(), 1)
+        self.assertEqual(InventoryTransaction.objects.get().qty_delta, 5)
+        self.assertEqual(InventoryDetail.objects.get().onhand_qty, 5)
+        self.assertEqual(InventorySummary.objects.get().onhand_qty, 5)
+
+    def test_receipt_batch_covers_all_owners_quantities_and_actor(self):
+        for owner in (self.owner, self.other_owner):
+            OwnerWarehouseBinding.objects.create(owner=owner, warehouse=self.warehouse)
+        for user in (self.cross_owner_user, self.warehouse_user):
+            user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        self.client.force_authenticate(self.cross_owner_user)
+        a = self._valid_row("BATCH-A", **{"基本单位数量": 5})
+        b = self._valid_row("BATCH-B", **{"基本单位数量": 2, "货主编码": self.other_owner.code})
+        params = dict(warehouse_id=self.warehouse.pk, request_id="multi-owner-batch")
+        first = self._post_rows([a, b], **params)
+        self.assertEqual(first.status_code, 200, first.data)
+        replay = self._post_rows([b, a], **params)
+        self.assertEqual(replay.data, {**first.data, "idempotent": True})
+        for changed in ([a], [b], [a, {**b, "基本单位数量": 1}], [a, b, self._valid_row("NEW")]):
+            with self.subTest(rows=len(changed)):
+                self.assertEqual(self._post_rows(changed, **params).status_code, 409)
+        self.client.force_authenticate(self.warehouse_user)
+        self.assertEqual(self._post_rows([a, b], **params).status_code, 409)
+        self.assertEqual(self.client.get("/api/products/import-excel/", params).status_code, 404)
+        self.assertEqual(NoOrderReceiveRequest.objects.count(), 2)
+        self.assertEqual(Product.objects.count(), 2)
+        self.assertEqual(
+            sorted(InventoryDetail.objects.values_list("onhand_qty", flat=True)), [2, 5]
+        )
+        self.client.force_authenticate(self.cross_owner_user)
+        OwnerWarehouseBinding.objects.filter(owner=self.other_owner).update(is_active=False)
+        self.assertEqual(self.client.get("/api/products/import-excel/", params).status_code, 403)
+        self.assertEqual(self._post_rows([a, b], **params).status_code, 403)
+
+    def test_legacy_receipt_replay_and_deliberate_new_delivery(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        rows = [self._valid_row("LEGACY", **{"基本单位数量": 5})]
+        params = dict(warehouse_id=self.warehouse.pk)
+        first = self._post_rows(rows, **params)
+        self.assertEqual(first.status_code, 200, first.data)
+        replay = self._post_rows(rows, **params)
+        self.assertEqual(replay.data, {**first.data, "idempotent": True})
+        self.assertEqual(InventoryDetail.objects.get().onhand_qty, 5)
+        second = self._post_rows(rows, request_id="another-delivery", **params)
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertNotEqual(first.data["receipts"], second.data["receipts"])
+        self.assertEqual(InventoryDetail.objects.get().onhand_qty, 10)
+        self.assertEqual(NoOrderReceiveRequest.objects.count(), 2)
+
+    def test_bad_import_request_id_does_not_create_stock_or_reserve_the_batch(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        rows = [self._valid_row("BAD-ID", **{"基本单位数量": 1})]
+        for key in (" ", "a" * 65, "batch/one"):
+            response = self._post_rows(rows, warehouse_id=self.warehouse.pk, request_id=key)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ProductImportBatch.objects.exists())
+        self.assertFalse(Product.objects.exists())
+
+    def test_failure_to_store_receipt_result_rolls_back_stock_and_allows_retry(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        rows = [self._valid_row("COMMIT", **{"基本单位数量": 5})]
+        params = dict(warehouse_id=self.warehouse.pk, request_id="commit-check")
+        with patch.object(ProductImportBatch.objects, "create", side_effect=IntegrityError):
+            self.assertEqual(self._post_rows(rows, **params).status_code, 409)
+        self.assertFalse(ProductImportBatch.objects.exists())
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(NoOrderReceiveRequest.objects.exists())
+        self.assertFalse(InventoryDetail.objects.exists())
+        self.assertFalse(InventorySummary.objects.exists())
+        self.assertFalse(InventoryTransaction.objects.exists())
+        self.assertFalse(AuditEvent.objects.filter(action="products.import_excel").exists())
+        self.assertEqual(self._post_rows(rows, **params).status_code, 200)
+        self.assertEqual(InventoryTransaction.objects.get().qty_delta, 5)
+
+    def test_auto_batch_finds_same_content_after_success_or_on_another_device(self):
+        OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=self.warehouse)
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        rows = [self._valid_row("SAME-FILE", **{"基本单位数量": 5})]
+
+        def upload(key, auto):
+            return self.client.post(
+                "/api/products/import-excel/",
+                {
+                    "file": self._workbook_file(rows),
+                    "warehouse_id": self.warehouse.pk,
+                    "request_id": key,
+                    "auto_batch": "1" if auto else "0",
+                },
+                format="multipart",
+            )
+
+        first = upload("first", True)
+        again = upload("second", True)
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertEqual(again.data["receipts"], first.data["receipts"])
+        self.assertTrue(again.data["matched_by_content"])
+        self.assertEqual(again.data["request_id"], "first")
+        self.assertEqual(again.data["submitted_request_id"], "second")
+        self.assertEqual(InventoryDetail.objects.get().onhand_qty, 5)
+        new = upload("confirmed-delivery", False)
+        self.assertEqual(new.status_code, 200, new.data)
+        self.assertNotEqual(new.data["receipts"], first.data["receipts"])
+        self.assertEqual(InventoryDetail.objects.get().onhand_qty, 10)
+
+    def test_batch_number_is_scoped_to_warehouse_and_checks_access_on_every_lookup(self):
+        second = Warehouse.objects.create(code="PXW2", name="第二仓")
+        area = Subwarehouse.objects.create(warehouse=second, code="PXS2", name="第二子仓")
+        second.default_receive_location = Location.objects.create(
+            warehouse=second, subwarehouse=area, code="PXS2-01-01-01", name="收货位"
+        )
+        second.save(update_fields=["default_receive_location"])
+        self.user.user_permissions.add(Permission.objects.get(codename="receive_without_order"))
+        row = self._valid_row("TWO-WH", **{"基本单位数量": 5})
+        for warehouse in (self.warehouse, second):
+            OwnerWarehouseBinding.objects.create(owner=self.owner, warehouse=warehouse)
+            params = dict(warehouse_id=warehouse.pk, request_id="arrival-a")
+            response = self._post_rows([row], **params)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertFalse(response.data["idempotent"])
+            lookup = self.client.get("/api/products/import-excel/", params)
+            self.assertEqual(lookup.data["receipts"], response.data["receipts"])
+            self.assertIn("no-store", lookup["Cache-Control"])
+            self.assertEqual(InventoryDetail.objects.get(warehouse=warehouse).onhand_qty, 5)
+        self.assertEqual(ProductImportBatch.objects.count(), 2)
+        self.user.user_permissions.remove(Permission.objects.get(codename="receive_without_order"))
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        self.assertEqual(self.client.get("/api/products/import-excel/", params).status_code, 403)
+        self.assertEqual(self._post_rows([row], **params).status_code, 403)
+        self.assertEqual(InventoryTransaction.objects.count(), 2)
+
     def test_second_owner_receipt_failure_rolls_back_entire_import(self):
         from . import excel_import
 
@@ -1747,6 +1915,8 @@ class ProductExcelImportApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(Product.objects.filter(code__startswith="PDA-ROLLBACK-").exists())
+        self.assertFalse(ProductImportBatch.objects.exists())
+        self.assertFalse(NoOrderReceiveRequest.objects.exists())
         self.assertFalse(
             InventoryDetail.objects.filter(
                 warehouse=self.warehouse,

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import re
-import uuid
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
@@ -25,8 +26,11 @@ from rest_framework.exceptions import PermissionDenied
 from allapp.accounts.access import AccessScope
 from allapp.accounts.audit import record_audit_event
 from allapp.baseinfo.models import Owner
-from allapp.baseinfo.owner_warehouse_access import owner_can_use_warehouse
-from allapp.inbound.services import receive_goods_without_order
+from allapp.baseinfo.owner_warehouse_access import (
+    owner_can_use_warehouse,
+    owner_queryset_for_warehouses,
+)
+from allapp.inbound.services import NoOrderReceiveConflict, receive_goods_without_order
 from allapp.locations.models import Warehouse
 
 from .identifier_services import add_product_barcode
@@ -35,6 +39,7 @@ from .models import (
     Product,
     ProductBarcode,
     ProductCategory,
+    ProductImportBatch,
     ProductPackage,
     ProductUom,
     normalize_product_identifier,
@@ -724,13 +729,45 @@ def _add_template_validations(
         add_list(package_sheet, PACKAGE_HEADERS, header, '"是,否"')
 
 
+def _import_payload_hash(raw_rows, workbook):
+    """Compare business cells, ignoring Excel ZIP timestamps and the ordering of rows."""
+    products = []
+    for _, values in raw_rows:
+        row = {key: _text(value) for key, value in values.items() if _text(value)}
+        # _read_product_rows has resolved the scoped name to the same owner code.
+        row.pop("货主名称", None)
+        if "货主编码" in row:
+            row["货主编码"] = row["货主编码"].upper()
+        products.append(sorted(row.items()))
+    packages = []
+    if PACKAGE_SHEET_NAME in workbook.sheetnames:
+        sheet = workbook[PACKAGE_SHEET_NAME]
+        headers = [_text(cell.value) for cell in sheet[1]]
+        for cells in sheet.iter_rows(min_row=2):
+            row = [
+                (key, cell.data_type == "f", _text(cell.value))
+                for key, cell in zip(headers, cells)
+                if key and _text(cell.value)
+            ]
+            if row:
+                packages.append(sorted(row))
+    payload = json.dumps([sorted(products), sorted(packages)], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 class ProductExcelImporter:
-    def __init__(self, *, user, request=None, warehouse_id=None):
+    def __init__(self, *, user, request=None, warehouse_id=None, request_id=None, auto_batch=False):
         self.user = user
         self.request = request
         self.warehouse_id = warehouse_id
         self.warehouse: Warehouse | None = None
         self.access = resolve_product_import_access(user)
+        self.auto_batch = request_id is None or auto_batch
+        self.request_id = None
+        if request_id is not None:
+            self.request_id = str(request_id).strip()
+            if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,64}", self.request_id):
+                raise ProductImportFileError("导入批次号须为 1 至 64 位字母、数字或 . _ : -。")
         self.errors: list[dict[str, Any]] = []
         self.skipped: list[dict[str, Any]] = []
         self.total_rows = 0
@@ -752,12 +789,35 @@ class ProductExcelImporter:
         try:
             with transaction.atomic():
                 self.warehouse = self._resolve_selected_warehouse()
-                rows, package_rows = self._parse_workbook(workbook)
+                raw_rows = self._read_product_rows(workbook)
+                if self.warehouse and not self.errors:
+                    # The owner locks also serialize matching when no product has a code.
+                    # Check before matching: a mixed file may have already created its
+                    # archive-only rows, which a fresh import would correctly reject.
+                    payload_hash = _import_payload_hash(raw_rows, workbook)
+                    previous = self._find_receipt(payload_hash)
+                    if previous is not None:
+                        return previous
+                rows, package_rows = self._parse_workbook(workbook, raw_rows)
                 self._validate_receipt_context(rows)
                 if self.errors:
                     transaction.set_rollback(True)
                     return self._result(created=[])
                 created = self._persist(rows, package_rows, getattr(uploaded_file, "name", ""))
+                result = self._result(created=created)
+                if self.receipts:
+                    result.update(request_id=self.request_id, idempotent=False)
+                    ProductImportBatch.objects.create(
+                        warehouse=self.warehouse,
+                        request_id=self.request_id,
+                        payload_hash=payload_hash,
+                        created_by=self.user,
+                        owner_ids=sorted({row.product.owner_id for row in rows}),
+                        result=result,
+                    )
+                return result
+        except NoOrderReceiveConflict as exc:
+            raise ProductImportConflictError("收货批次明细不一致，请核实原收货单。") from exc
         except IntegrityError as exc:
             message = _joined_text(
                 "导入期间发生唯一性冲突，整批已回滚；",
@@ -768,7 +828,60 @@ class ProductExcelImporter:
             raise ProductImportFileError(
                 f"导入校验失败，整批已回滚：{_validation_text(exc)}"
             ) from exc
-        return self._result(created=created)
+
+    def _find_receipt(self, payload_hash):
+        if not self.request_id:
+            self.request_id = f"xlsx:{payload_hash[:56]}"
+        batches = ProductImportBatch.objects.select_for_update().filter(warehouse=self.warehouse)
+        batch = batches.filter(request_id=self.request_id).first()
+        if batch:
+            if batch.created_by_id != self.user.pk or batch.payload_hash != payload_hash:
+                raise ProductImportConflictError(
+                    "该批次号已由其他操作员使用或文件内容已变化，请先核实原收货单。"
+                )
+            return self._replay(batch)
+        if not self.auto_batch:
+            return None
+        # A second click after confirmation, or a device with empty storage,
+        # may have generated a different UUID for the same arrival.
+        prior = batches.filter(payload_hash=payload_hash).order_by("-pk").first()
+        if not prior:
+            return None
+        if prior.created_by_id != self.user.pk:
+            raise ProductImportConflictError("其他操作员已导入相同内容，请核实原收货单。")
+        return {
+            **self._replay(prior),
+            "matched_by_content": True,
+            "submitted_request_id": self.request_id,
+        }
+
+    def receipt_result(self):
+        """Look up this operator's committed result without creating or retrying a receipt."""
+        self.warehouse = self._resolve_selected_warehouse()
+        if not self.warehouse or not self.request_id:
+            raise ProductImportFileError("查询收货结果需要仓库和导入批次号。")
+        batch = ProductImportBatch.objects.filter(
+            warehouse=self.warehouse, request_id=self.request_id, created_by=self.user
+        ).first()
+        return self._replay(batch) if batch else None
+
+    def _replay(self, batch):
+        # Never disclose an old multi-owner result after a scope or role change.
+        owners = set(batch.owner_ids)
+        visible = _owner_queryset_for_access(self.access).filter(pk__in=owners)
+        receiving = {item["owner_id"] for item in batch.result["receipts"]}
+        if (
+            not (self.user.is_superuser or self.user.has_perm("accounts.receive_without_order"))
+            or visible.count() != len(owners)
+            or owner_queryset_for_warehouses([self.warehouse.pk]).filter(pk__in=receiving).count()
+            != len(receiving)
+        ):
+            raise PermissionDenied("当前账号无权查看该批次的完整收货结果。")
+        result = {**batch.result, "idempotent": True}
+        if batch.request_id != self.request_id:
+            # The MySQL collation may match an alternative letter case.
+            result["submitted_request_id"] = self.request_id
+        return result
 
     def _resolve_selected_warehouse(self) -> Warehouse | None:
         if self.warehouse_id in (None, ""):
@@ -860,7 +973,7 @@ class ProductExcelImporter:
         except Exception as exc:
             raise ProductImportFileError(f"无法打开 Excel：{exc}") from exc
 
-    def _parse_workbook(self, workbook) -> tuple[list[ParsedProductRow], list[ParsedPackageRow]]:
+    def _read_product_rows(self, workbook):
         if IMPORT_SHEET_NAME not in workbook.sheetnames:
             raise ProductImportFileError(f"Excel 中缺少“{IMPORT_SHEET_NAME}”工作表。")
         sheet = workbook[IMPORT_SHEET_NAME]
@@ -922,6 +1035,11 @@ class ProductExcelImporter:
             .order_by("pk")
             .select_for_update()
         )
+        return raw_rows
+
+    def _parse_workbook(
+        self, workbook, raw_rows
+    ) -> tuple[list[ParsedProductRow], list[ParsedPackageRow]]:
         parsed: list[ParsedProductRow] = []
         seen_products: set[int] = set()
         seen_identifiers: dict[tuple[object, str], dict[str, Any]] = {}
@@ -2034,8 +2152,9 @@ class ProductExcelImporter:
             if receipt_rows_by_owner:
                 assert self.warehouse is not None
                 assert self.warehouse.default_receive_location_id is not None
-                import_request_id = uuid.uuid4().hex
                 for owner_id, owner_rows in sorted(receipt_rows_by_owner.items()):
+                    key = f"{self.warehouse.pk}:{self.request_id}:{owner_id}"
+                    receipt_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:40]
                     receipt = receive_goods_without_order(
                         owner_id=owner_id,
                         warehouse_id=self.warehouse.pk,
@@ -2044,7 +2163,7 @@ class ProductExcelImporter:
                             {"product_id": row.product.pk, "qty": row.receipt_qty}
                             for row in owner_rows
                         ],
-                        request_id=f"product-import:{import_request_id}:{owner_id}",
+                        request_id=f"product-import:{receipt_key}",
                         by_user=self.user,
                         remark="商品批量导入自动收货",
                         request=self.request,
@@ -2092,6 +2211,7 @@ class ProductExcelImporter:
                         for item in self.created_uoms
                     ],
                     "warehouse_id": self.warehouse.pk if self.warehouse else None,
+                    "import_request_id": self.request_id if self.receipts else None,
                     "default_receive_location_id": (
                         self.warehouse.default_receive_location_id if self.warehouse else None
                     ),

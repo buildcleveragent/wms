@@ -37,30 +37,33 @@
     → 阶梯定价(_compute_fee_with_rule)
     → 最低收费(min_charge)
     → 每日上限/打包(_apply_caps_bundles_day，最终硬上限)
-    → 指纹去重(fingerprint)
-    → 幂等写入(get_or_create BillingAccrual)
+    → 核对当前有效应计，保留相同结果或在开账期替换旧版本
 
 指纹机制（Fingerprint-based Idempotency）
 -----------------------------------------
 - 分批收货、上架按任务生成事件指纹，普通扫描按 _event_fp() 生成指纹。
-- BillingAccrual 使用 _acc_fp() 生成应计指纹，确保同一计价结果不会重复写入应计。
+- 任务和订单的应计版本按事件和前一条应计编号区分，允许调价后恢复原价。
 - 日仓储按货主、仓库、服务日和计量方式维护有效版本，旧事件和应计保留供追溯。
 """
 
 import datetime
 import importlib
+from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Dict, Iterable, Optional, Set, Tuple
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from allapp.billing.daily_storage import (
+    BillingCorrectionBlocked,
     StorageCorrectionBlocked,
     effective_accruals,
+    lock_billing_periods,
+    lock_open_billing_periods,
     lock_open_storage_periods,
 )
 from allapp.billing.enums import (
@@ -68,6 +71,7 @@ from allapp.billing.enums import (
     AccrualStatus,
     CalcMethod,
     ChargeType,
+    PeriodStatus,
     PricingStatus,
     SourceQuality,
 )
@@ -75,25 +79,22 @@ from allapp.billing.models import (
     BillingAccrual,
     BillingEvent,
     BillingMetricDaily,
-    BillingRule,
     BillLine,
 )
+from allapp.billing.order_pricing import ORDER_TOTAL_METHODS
 
 from ._common import (
-    _acc_fp,
+    DailyPricingUsage,
+    _billable_quantity,
     _compute_daily_fee_with_rule,
     _compute_fee_with_rule,
     _event_fp,
     _finalize_daily_price,
+    _next_charge_fingerprint,
     _q,
     _select_rule,
     logger,
 )
-
-# AUTO_REVIEW_ORDER_PROCESSING_METHODS = {
-#     CalcMethod.PER_ORDER,
-#     CalcMethod.PER_ORDER_LINE,
-# }
 
 # REVIEW 过账自动触发订单处理费时，开放这三个维度。
 # PER_PARCEL 仍保留给批量补算入口，待 resolver 补齐 parcels 后再自动化。
@@ -108,6 +109,16 @@ def _complete_event(
     event, *, status, rule=None, reason="", detail=None, metric=None, bundle_key=""
 ):
     """Persist the pricing outcome in the same transaction as its accrual."""
+    if (
+        event.priced_at
+        and event.pricing_status == status
+        and event.pricing_rule_id == getattr(rule, "pk", None)
+        and event.pricing_reason == reason
+        and event.pricing_detail == (detail or {})
+        and (metric is None or metric.pk == event.metric_id)
+        and event.bundle_key == bundle_key
+    ):
+        return
     event.pricing_status = status
     event.pricing_rule = rule
     event.pricing_reason = reason
@@ -115,8 +126,7 @@ def _complete_event(
     event.priced_at = timezone.now()
     if metric is not None:
         event.metric = metric
-    if bundle_key:
-        event.bundle_key = bundle_key
+    event.bundle_key = bundle_key
     event.save(
         update_fields=[
             "pricing_status",
@@ -164,6 +174,120 @@ def _mark_priced(event, rule, pricing, *, metric=None, bundle_key=""):
     return True
 
 
+@dataclass(frozen=True)
+class _ChargeInput:
+    event: BillingEvent
+    quantity: Decimal
+    bundle_key: str = ""
+
+
+def _lock_replaceable_charges(targets):
+    """Lock all effective versions before changing any pricing evidence."""
+    charges = list(
+        effective_accruals(BillingAccrual.objects.select_for_update())
+        .filter(event_id__in=targets)
+        .order_by("pk")
+    )
+    by_event = defaultdict(list)
+    for charge in charges:
+        event = targets[charge.event_id]
+        if (
+            charge.status != AccrualStatus.OPEN
+            or charge.period_id is not None
+            or charge.owner_id != event.owner_id
+            or charge.warehouse_id != event.warehouse_id
+            or charge.service_date != event.service_date
+            or charge.charge_type != event.charge_type
+        ):
+            raise BillingCorrectionBlocked("应计已关联账期、已结算或范围不一致，不能重新计价。")
+        by_event[event.pk].append(charge)
+    if charges and BillLine.objects.filter(accrual__in=charges).exists():
+        raise BillingCorrectionBlocked("应计已有账单明细，不能重新计价。")
+    return by_event
+
+
+def _price_open_events(inputs, by_user):
+    """Price locked events in business order, releasing their previous daily usage first."""
+    if not inputs:
+        return 0
+    by_event = _lock_replaceable_charges({item.event.pk: item.event for item in inputs})
+
+    # A changed price on an earlier order can release or consume the later
+    # orders' allowance. Only the rows not yet processed are excluded.
+    pending = {charge.pk for charges in by_event.values() for charge in charges}
+    usage = DailyPricingUsage()
+    rules = {}
+    created = 0
+    for item in inputs:
+        event = item.event
+        key = (
+            event.owner_id,
+            event.warehouse_id,
+            event.charge_type,
+            event.calc_method,
+            event.service_date,
+        )
+        if key not in rules:
+            rules[key] = _select_rule(*key)
+        previous = by_event[event.pk]
+        created += _replace_open_charge(item, rules[key], previous, pending, usage, by_user)
+        pending.difference_update(charge.pk for charge in previous)
+    return created
+
+
+def _replace_open_charge(item, rule, previous, pending, usage, by_user):
+    """Keep one effective revision per event, including when a rate returns to an old value."""
+    event, qty = item.event, item.quantity
+    scope = dict(
+        owner_id=event.owner_id, warehouse_id=event.warehouse_id, service_date=event.service_date
+    )
+    if rule:
+        raw, _ = _compute_fee_with_rule(rule, qty)
+        pricing = _finalize_daily_price(
+            rule, **scope, quantity=qty, raw_amount=raw, exclude_ids=pending, usage=usage
+        )
+        bundle_key = item.bundle_key or rule.bundle_key or ""
+        usage.include(event, rule.pk, bundle_key, pricing.final_amount)
+        tax = _q(pricing.final_amount * (rule.tax_rate or 0)) if rule.taxable else Decimal("0.00")
+        values = dict(
+            rule_id=rule.pk,
+            currency=rule.currency,
+            quantity=_q(qty, "0.01" if event.quantity_uom == "CURRENCY" else "0.0001"),
+            unit_price=pricing.effective_price,
+            amount=pricing.final_amount,
+            tax_amount=tax,
+            bundle_key=bundle_key,
+        )
+        if (
+            pricing.final_amount > 0
+            and len(previous) == 1
+            and all(getattr(previous[0], field) == value for field, value in values.items())
+        ):
+            _mark_priced(event, rule, pricing, bundle_key=bundle_key)
+            return 0
+
+    if previous:
+        BillingAccrual.objects.filter(pk__in=[a.pk for a in previous]).update(
+            status=AccrualStatus.VOID
+        )
+    if not rule:
+        _mark_unpriced(event)
+        return 0
+    if not _mark_priced(event, rule, pricing, bundle_key=bundle_key):
+        return 0
+
+    BillingAccrual.objects.create(
+        **scope,
+        **values,
+        charge_type=event.charge_type,
+        event=event,
+        created_by=by_user,
+        status=AccrualStatus.OPEN,
+        acc_fingerprint=_next_charge_fingerprint(event),
+    )
+    return 1
+
+
 # ------------------------ 路径一：过账触发的扫描日志应计 ------------------------ #
 
 
@@ -176,9 +300,13 @@ def _posting_quantities(task, journal):
     if quantity is not None:
         yield None, quantity, task.posted_at.date()
         return
-    logs = TaskScanLog.objects.filter(
-        task=task, posting_journal=journal, status="OK", posted_at__isnull=False
-    ).select_related("task_line", "owner", "warehouse")
+    logs = (
+        TaskScanLog.objects.filter(
+            task=task, posting_journal=journal, status="OK", posted_at__isnull=False
+        )
+        .select_related("task_line", "owner", "warehouse")
+        .order_by("posted_at", "pk")
+    )
     for log in logs:
         qty = log.qty_base_delta if log.qty_base_delta is not None else log.qty_base
         yield log, abs(Decimal(qty or 0)), log.posted_at.date()
@@ -223,10 +351,10 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
     4. 生成事件指纹（ev_fp）并 get_or_create BillingEvent，保证幂等。
     5. 调用 _select_rule 匹配有效计费规则；无规则则跳过。
     6. 调用 _compute_fee_with_rule 按阶梯定价计算金额和单价。
-    7. 调用 _apply_caps_bundles_day 应用当日总量上限/打包规则。
-    8. 若设置了 min_charge 且计算金额不足，则补足到最低收费。
+    7. 若设置了 min_charge 且计算金额不足，则补足到最低收费。
+    8. 调用 _apply_caps_bundles_day 应用当日总量上限/打包规则。
     9. 计算税额（taxable=True 时：amount × tax_rate）。
-    10. 生成应计指纹（acc_fp）并 get_or_create BillingAccrual。
+    10. 复用未变的应计，原子替换已变更的未结算应计。
 
     返回
     ----
@@ -246,30 +374,9 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
         "COUNT": (ChargeType.COUNT, CalcMethod.PER_LINE),
     }
 
-    # 预查已关账 period，用于检测晚到过账
-    from allapp.billing.enums import PeriodStatus as _PeriodStatus
-    from allapp.billing.models import BillingPeriod
-
-    _closed_period_cache: Dict[tuple, Optional[str]] = {}
-
-    def _check_closed_period(owner_id_chk, warehouse_id_chk, svc_date):
-        cache_key = (owner_id_chk, warehouse_id_chk, svc_date)
-        if cache_key not in _closed_period_cache:
-            cp = (
-                BillingPeriod.objects.filter(
-                    owner_id=owner_id_chk,
-                    warehouse_id=warehouse_id_chk,
-                    start_date__lte=svc_date,
-                    end_date__gte=svc_date,
-                    status__in=[_PeriodStatus.CLOSED, _PeriodStatus.INVOICED],
-                )
-                .values_list("label", flat=True)
-                .first()
-            )
-            _closed_period_cache[cache_key] = cp
-        return _closed_period_cache[cache_key]
-
-    created_events = created_accruals = 0
+    created_events = 0
+    inputs = []
+    closed_labels = {}
     if task.task_type not in mapping:
         return 0, 0
     ctype, cm = mapping[task.task_type]
@@ -282,7 +389,14 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
             if log is not None
             else f"arrival|{task.id}|{ctype}|{cm}"
         )
-        event, ev_created = BillingEvent.objects.get_or_create(
+        if service_date not in closed_labels:
+            periods = lock_billing_periods(
+                source.owner_id, source.warehouse_id, service_date, service_date
+            )
+            closed_labels[service_date] = next(
+                (p.label for p in periods if p.status != PeriodStatus.OPEN), None
+            )
+        event, ev_created = BillingEvent.objects.select_for_update().get_or_create(
             event_fp=ev_fp,
             defaults=dict(
                 owner=source.owner,
@@ -310,89 +424,19 @@ def accrue_for_posting(task, posting_journal, by_user=None) -> Tuple[int, int]:
                 raise ValueError("原分批入库计费事件与过账记录不一致。")
             continue
 
-        # 步骤 5：按 (客户, 仓库, 费用类型, 计算方式, 服务日期) 匹配有效计费规则
-        rule = _select_rule(source.owner_id, source.warehouse_id, ctype, cm, service_date)
-        if not rule:
-            _mark_unpriced(event)
-            continue
+        closed_label = closed_labels[service_date]
+        if closed_label:
+            if not ev_created:
+                continue
+            logger.warning(
+                "accrue_for_posting: late-posting detected date=%s period=%s task=%s",
+                service_date,
+                closed_label,
+                task.pk,
+            )
+        inputs.append(_ChargeInput(event, _billable_quantity(event)))
 
-        # 步骤 6：确定计费数量
-        # PER_TASK / PER_LINE 类型固定为 1（按次/按行，不乘以货品数量）
-        # 其他类型（PER_QTY_ABSDEL）使用实际货品数量
-        qty_bill = (
-            Decimal("1")
-            if cm in (CalcMethod.PER_TASK, CalcMethod.PER_LINE)
-            else Decimal(event.quantity)
-        )
-        # 调用阶梯定价引擎计算金额和有效单价
-        raw_amount, eff_price = _compute_fee_with_rule(rule, qty_bill)
-        pricing = _finalize_daily_price(
-            rule, source.owner_id, source.warehouse_id, service_date, qty_bill, raw_amount
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        # 金额为零或负数的应计无意义，跳过
-        if not _mark_priced(event, rule, pricing, bundle_key=(rule.bundle_key or "")):
-            continue
-
-        # 反推有效单价（实际金额 / 实际数量），用于账单明细展示
-        # 步骤 9：计算税额；不含税规则税额为 0
-        tax_amount = _q(amount * (rule.tax_rate or 0), "0.01") if rule.taxable else Decimal("0.00")
-
-        # 步骤 10：生成应计指纹并幂等创建 BillingAccrual
-        # _acc_fp 将 (客户, 仓库, 规则ID, 费用类型, 日期, 数量, 单价, 币种, 事件指纹) 哈希为唯一字符串
-        # 这保证了相同参数重复调用不会产生重复应计记录
-        acc_fp = _acc_fp(
-            source.owner_id,
-            source.warehouse_id,
-            rule.id,
-            ctype,
-            service_date,
-            qty_bill,
-            eff_price,
-            rule.currency,
-            ev_fp,
-        )
-        _, acc_created = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner=source.owner,
-                warehouse=source.warehouse,
-                period=None,
-                charge_type=ctype,
-                rule=rule,
-                service_date=service_date,
-                currency=rule.currency,
-                quantity=_q(qty_bill, "0.0001"),
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=(rule.bundle_key or ""),
-            ),
-        )
-        _complete_event(
-            event,
-            status=PricingStatus.ACCRUED,
-            rule=rule,
-            reason="PRICED",
-            detail=pricing.as_detail(),
-            bundle_key=(rule.bundle_key or ""),
-        )
-        if acc_created:
-            created_accruals += 1
-            # 晚到过账检测：accrual 落在已关账区间时发出警告
-            closed_label = _check_closed_period(source.owner_id, source.warehouse_id, service_date)
-            if closed_label:
-                logger.warning(
-                    "accrue_for_posting: late-posting detected — accrual for date %s "
-                    "falls in closed/invoiced period '%s' (task=%s, may need re-lock)",
-                    service_date,
-                    closed_label,
-                    task.id,
-                )
-
+    created_accruals = _price_open_events(inputs, by_user)
     logger.info(
         "accrue_for_posting: task=%s posting_journal=%s events=%d accruals=%d",
         task.id,
@@ -748,352 +792,196 @@ def _load_order_line_amounts(line_ids: Iterable[int]) -> Dict[int, Decimal]:
     return line_amount_by_id
 
 
-# @transaction.atomic
-# def accrue_order_processing_from_posted(
-#         owner_id, warehouse_id, start_date, end_date,
-#         by_user=None,
-#         allowed_methods: Optional[Set] = None,
-# ) -> Tuple[int, int]:
-#     """
-#     汇总指定日期区间内已过账扫描日志，从四个维度生成订单处理费应计。
-#
-#     调用时机
-#     --------
-#     可由日结任务或手动触发，通常在过账后批量补算订单处理费。
-#     支持指定任意日期区间（start_date ～ end_date，含首尾），可安全重入。
-#
-#     参数
-#     ----
-#     owner_id     : 货主 ID。
-#     warehouse_id : 仓库 ID。
-#     start_date   : 区间起始日期（含）。
-#     end_date     : 区间结束日期（含）。
-#     by_user      : 操作人。
-#
-#     Resolver 机制（可插拔订单关联）
-#     --------------------------------
-#     不同业务系统的"任务行→订单"关系各不相同（有的一行对应一单，
-#     有的一行关联多单）。本函数通过 _load_taskline_order_resolver()
-#     加载外部解析函数，将 TaskLine 解析为标准字典格式，
-#     从而解耦计费引擎与具体业务模型。
-#
-#     四维度汇总逻辑
-#     ---------------
-#     第一阶段（扫描日志聚合）：
-#       遍历区间内 DISPATCH/PACK/REVIEW/PICK 类型的已过账扫描日志，
-#       通过 resolver 解析每条日志的 task_line，将结果累积到：
-#         - order_ids          : set of (order_id, svc_date)      → PER_ORDER
-#         - order_lines        : set of (order_id, line_id, date) → PER_ORDER_LINE
-#         - parcels_by_date    : dict[date, int]                  → PER_PARCEL
-#         - order_amount_by_date: dict[date, Decimal]             → PERCENT_OF_ORDER_AMOUNT
-#         - bundle_by_date     : dict[date, str]                  → 打包键
-#
-#     第二阶段（四维度逐一生成应计）：
-#
-#     维度 1 - PER_ORDER（每单费）
-#       对 order_ids 中每个 (order_id, svc_date) 生成一条事件和应计，
-#       计费数量固定为 1（每单）。ChargeType=DISPATCH。
-#
-#     维度 2 - PER_ORDER_LINE（每单行费）
-#       对 order_lines 中每个 (order_id, line_id, svc_date) 生成一条事件和应计，
-#       计费数量固定为 1（每行）。ChargeType=DISPATCH。
-#
-#     维度 3 - PER_PARCEL（每包裹费）
-#       对 parcels_by_date 按日期汇总包裹总数，整日一条应计，
-#       计费数量 = 当日包裹总数。ChargeType=PACK。
-#
-#     维度 4 - PERCENT_OF_ORDER_AMOUNT（订单金额百分比费）
-#       先从 order_amount_by_date（来自扫描日志解析）取订单金额；
-#       对于区间内尚无订单金额数据的日期，回退查询 BillingMetricDaily
-#       中的 ORDER_AMT 指标记录作为兜底（fallback）。
-#       ChargeType=DISPATCH，计费数量为订单金额（币种金额），
-#       单价字段实际存储费率（百分比值）。
-#
-#     ORDER_AMT 兜底（Fallback）说明
-#     --------------------------------
-#     某些日期可能扫描日志中无 order_amount 数据（例如：当日无派发操作，
-#     但存在外部系统录入的销售额）。此时函数检查 by_date_amounts 中的
-#     缺失日期，从 BillingMetricDaily 补充 ORDER_AMT 指标值，
-#     确保不遗漏任何有效计费日。
-#
-#     规则缓存（rule_cache）
-#     ----------------------
-#     _rule_for 内部使用 dict 缓存 (charge_type, calc_method, date) → rule，
-#     避免对同一规则参数重复查库（一个日期区间内同类型规则通常固定）。
-#
-#     通用计算流程（四个维度共享）
-#     -----------------------------
-#     _compute_fee_with_rule → _apply_caps_bundles_day → min_charge → tax → get_or_create
-#
-#     返回
-#     ----
-#     (created_events, created_accruals): 本次调用新创建的总事件数和总应计数。
-#     """
-#     from allapp.tasking.models import TaskScanLog
-#     # 加载可插拔的任务行→订单解析器；未配置则为 None
-#     resolver = _load_taskline_order_resolver()
-#     # 规则缓存：避免同一 (charge_type, calc_method, date) 重复查库
-#     rule_cache: Dict[Tuple[str, str, datetime.date], Optional[BillingRule]] = {}
-#
-#     # 第一阶段：查询区间内相关任务类型的已过账扫描日志
-#     # 只处理与订单处理直接相关的任务类型（派发/打包/复核/拣货）
-#     logs = (TaskScanLog.objects
-#             .filter(owner_id=owner_id, warehouse_id=warehouse_id, status="OK",
-# posted_at__isnull=False)
-#             .filter(posted_at__date__gte=start_date, posted_at__date__lte=end_date)
-#             .filter(task__task_type__in=["DISPATCH", "PACK", "REVIEW", "PICK"])
-#             .select_related("task", "task_line"))
-#
-#     # 各维度的汇总容器
-#     order_ids: Set[Tuple[int, datetime.date]] = set()           # (order_id, svc_date) → PER_ORDER
-# 去重
-#     order_lines: Set[Tuple[int, int, datetime.date]] = set()    # (order_id, line_id, svc_date) →
-# PER_ORDER_LINE 去重
-#     parcels_by_date: Dict[datetime.date, int] = {}              # date → 包裹总数
-#     order_amount_by_date: Dict[datetime.date, Decimal] = {}     # date → 订单金额总计
-#     bundle_by_date: Dict[datetime.date, str] = {}               # date → 打包键（最后一条覆盖，通常同日一致）
-#
-#     for log in logs:
-#         # 无 task_line 或未配置 resolver 则跳过（无法关联到订单维度）
-#         if not log.task_line or resolver is None:
-#             continue
-#         # 调用可插拔解析器，将任务行解析为标准字典
-#         mapping = resolver(log.task_line) or {}
-#         svc_date = (log.posted_at or timezone.now()).date()
-#
-#         # 累积 PER_ORDER 维度：用集合自动去重（同一订单在同日多次扫描不重复计费）
-#         for oid in mapping.get("order_ids", set()):
-#             order_ids.add((oid, svc_date))
-#         # 累积 PER_ORDER_LINE 维度：(order_id, line_id, date) 三元组去重
-#         for olid in mapping.get("order_line_ids", set()):
-#             order_lines.add((olid[0], olid[1], svc_date))
-#         # 累积 PER_PARCEL 维度：同日包裹数累加
-#         if mapping.get("parcels"):
-#             parcels_by_date[svc_date] = parcels_by_date.get(svc_date, 0) + int(mapping["parcels"])
-#         # 累积 PERCENT_OF_ORDER_AMOUNT 维度：同日订单金额累加
-#         if mapping.get("order_amount"):
-#             order_amount_by_date[svc_date] = order_amount_by_date.get(svc_date, Decimal("0")) +
-# Decimal(mapping["order_amount"])
-#         # 记录打包键（用于 bundle 打包分组，同日多条取最后一条）
-#         if mapping.get("bundle_key"):
-#             bundle_by_date[svc_date] = mapping["bundle_key"]
-#
-#     created_events = created_accruals = 0
-#
-#     def _rule_for(charge_type: str, calc_method: str, service_date: datetime.date) ->
-# Optional[BillingRule]:
-#         """
-#         带缓存的规则查找辅助函数。
-#         同一 (charge_type, calc_method, date) 组合只查库一次，
-#         结果缓存在 rule_cache 中供后续调用复用。
-#         """
-#         key = (charge_type, calc_method, service_date)
-#         if key not in rule_cache:
-#             rule_cache[key] = _select_rule(owner_id, warehouse_id, charge_type, calc_method,
-# service_date)
-#         return rule_cache[key]
-#
-#     # ── 维度 1：PER_ORDER（每单费，ChargeType=DISPATCH）────────────────────
-#     # 每个 (order_id, svc_date) 独立产生一条事件和一条应计，计费数量固定为 1
-#     for (_oid, svc_date) in sorted(order_ids):
-#         rule_order = _rule_for(ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date)
-#         if not rule_order:
-#             continue
-#         # 事件指纹：以订单ID为第一维度，确保同一订单同日唯一
-#         ev_fp = _event_fp(_oid, None, ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date, 1)
-#         event, ev_new = BillingEvent.objects.get_or_create(
-#             event_fp=ev_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, charge_type=ChargeType.DISPATCH,
-#                 service_date=svc_date, quantity=1, quantity_uom="ORDER"
-#             )
-#         )
-#         # 固定数量 1，阶梯定价通常为固定单价
-#         amount, eff_price = _compute_fee_with_rule(rule_order, Decimal(1))
-#         amount = _apply_caps_bundles_day(rule_order, owner_id, warehouse_id, svc_date, amount)
-#         if rule_order.min_charge and amount < rule_order.min_charge:
-#             amount = rule_order.min_charge
-#         if amount <= 0:
-#             continue
-#         # 数量为 1 时，有效单价等于总金额
-#         eff_price = _q(amount, "0.0001")
-#         tax_amount = _q(amount * (rule_order.tax_rate or 0), "0.01") if rule_order.taxable else
-# Decimal("0.00")
-#         # 打包键优先从解析器结果取，否则用规则默认打包键
-#         bk = bundle_by_date.get(svc_date) or (rule_order.bundle_key or "")
-#         acc_fp = _acc_fp(owner_id, warehouse_id, rule_order.id, ChargeType.DISPATCH, svc_date, 1,
-# eff_price, rule_order.currency, ev_fp)
-#         _, acc_new = BillingAccrual.objects.get_or_create(
-#             acc_fingerprint=acc_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, period=None,
-# charge_type=ChargeType.DISPATCH, rule=rule_order,
-#                 service_date=svc_date, currency=rule_order.currency, quantity=1,
-# unit_price=_q(eff_price, "0.0001"),
-#                 amount=amount, tax_amount=tax_amount, status=AccrualStatus.OPEN, event=event,
-# created_by=by_user,
-#                 bundle_key=bk
-#             )
-#         )
-#         created_events += int(ev_new)
-#         created_accruals += int(acc_new)
-#
-#     # ── 维度 2：PER_ORDER_LINE（每单行费，ChargeType=DISPATCH）───────────────
-#     # 每个 (order_id, line_id, svc_date) 独立产生一条事件和一条应计，计费数量固定为 1
-#     for (_oid, _olid, svc_date) in sorted(order_lines):
-#         rule_line = _rule_for(ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date)
-#         if not rule_line:
-#             continue
-#         # 事件指纹：同时包含订单ID和行ID，(order_id, line_id, date) 全局唯一
-#         ev_fp = _event_fp(_oid, _olid, ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date,
-# 1)
-#         event, ev_new = BillingEvent.objects.get_or_create(
-#             event_fp=ev_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, charge_type=ChargeType.DISPATCH,
-#                 service_date=svc_date, quantity=1, quantity_uom="ORDER_LINE"
-#             )
-#         )
-#         amount, eff_price = _compute_fee_with_rule(rule_line, Decimal(1))
-#         amount = _apply_caps_bundles_day(rule_line, owner_id, warehouse_id, svc_date, amount)
-#         if rule_line.min_charge and amount < rule_line.min_charge:
-#             amount = rule_line.min_charge
-#         if amount <= 0:
-#             continue
-#         eff_price = _q(amount, "0.0001")
-#         tax_amount = _q(amount * (rule_line.tax_rate or 0), "0.01") if rule_line.taxable else
-# Decimal("0.00")
-#         bk = bundle_by_date.get(svc_date) or (rule_line.bundle_key or "")
-#         acc_fp = _acc_fp(owner_id, warehouse_id, rule_line.id, ChargeType.DISPATCH, svc_date, 1,
-# eff_price, rule_line.currency, ev_fp)
-#         _, acc_new = BillingAccrual.objects.get_or_create(
-#             acc_fingerprint=acc_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, period=None,
-# charge_type=ChargeType.DISPATCH, rule=rule_line,
-#                 service_date=svc_date, currency=rule_line.currency, quantity=1,
-# unit_price=_q(eff_price, "0.0001"),
-#                 amount=amount, tax_amount=tax_amount, status=AccrualStatus.OPEN, event=event,
-# created_by=by_user,
-#                 bundle_key=bk
-#             )
-#         )
-#         created_events += int(ev_new)
-#         created_accruals += int(acc_new)
-#
-#     # ── 维度 3：PER_PARCEL（每包裹费，ChargeType=PACK）─────────────────────
-#     # 同日所有包裹合并为一条应计，计费数量为当日包裹总数（整日汇总后统一计费）
-#     for svc_date, cnt in sorted(parcels_by_date.items()):
-#         rule_parcel = _rule_for(ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date)
-#         if not rule_parcel or cnt <= 0:
-#             continue
-#         # 事件指纹：task_id=None, log_id=None，以日期+数量区分（同日包裹已汇总）
-#         ev_fp = _event_fp(None, None, ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date, cnt)
-#         event, ev_new = BillingEvent.objects.get_or_create(
-#             event_fp=ev_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, charge_type=ChargeType.PACK,
-#                 service_date=svc_date, quantity=_q(cnt, "0.0001"), quantity_uom="PARCEL"
-#             )
-#         )
-#         # 以当日包裹总数参与阶梯定价（多包裹可能触发阶梯折扣）
-#         amount, eff_price = _compute_fee_with_rule(rule_parcel, Decimal(cnt))
-#         amount = _apply_caps_bundles_day(rule_parcel, owner_id, warehouse_id, svc_date, amount)
-#         if rule_parcel.min_charge and cnt > 0 and amount < rule_parcel.min_charge:
-#             amount = rule_parcel.min_charge
-#         if amount <= 0:
-#             continue
-#         # 反推每包裹均摊单价
-#         eff_price = _q((amount / Decimal(cnt)) if cnt > 0 else eff_price, "0.0001")
-#         tax_amount = _q(amount * (rule_parcel.tax_rate or 0), "0.01") if rule_parcel.taxable else
-# Decimal("0.00")
-#         bk = bundle_by_date.get(svc_date) or (rule_parcel.bundle_key or "")
-#         acc_fp = _acc_fp(owner_id, warehouse_id, rule_parcel.id, ChargeType.PACK, svc_date, cnt,
-# eff_price, rule_parcel.currency, ev_fp)
-#         _, acc_new = BillingAccrual.objects.get_or_create(
-#             acc_fingerprint=acc_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, period=None,
-# charge_type=ChargeType.PACK, rule=rule_parcel,
-#                 service_date=svc_date, currency=rule_parcel.currency, quantity=_q(cnt, "0.0001"),
-#                 unit_price=_q(eff_price, "0.0001"), amount=amount, tax_amount=tax_amount,
-#                 status=AccrualStatus.OPEN, event=event, created_by=by_user, bundle_key=bk
-#             )
-#         )
-#         created_events += int(ev_new)
-#         created_accruals += int(acc_new)
-#
-#     # ── 维度 4：PERCENT_OF_ORDER_AMOUNT（订单金额百分比，ChargeType=DISPATCH）─
-#     # 计费基数：订单商品金额（货值），费率从规则获取（如 1.5% 的增值服务费）
-#     # quantity 字段存储金额，unit_price 字段存储费率（百分比）
-#
-#     # 先从扫描日志解析结果取已有的订单金额数据
-#     by_date_amounts = dict(order_amount_by_date)
-#     # 识别区间内没有订单金额数据的日期（需要从指标表兜底）
-#     missing_dates = []
-#     for n in range((end_date - start_date).days + 1):
-#         d = start_date + datetime.timedelta(days=n)
-#         if d not in by_date_amounts:
-#             missing_dates.append(d)
-#     # ORDER_AMT 兜底：从 BillingMetricDaily 补充缺失日期的订单金额
-#     # 场景：当日可能无相关扫描操作，但订单金额已由其他系统录入指标表
-#     if missing_dates:
-#         ms = (BillingMetricDaily.objects
-#               .filter(owner_id=owner_id, warehouse_id=warehouse_id,
-# service_date__in=missing_dates, metric_type=MetricType.ORDER_AMT))
-#         for m in ms:
-#             by_date_amounts[m.service_date] = by_date_amounts.get(m.service_date, Decimal("0")) +
-# Decimal(m.value)
-#
-#     for svc_date, amt in sorted(by_date_amounts.items()):
-#         rule_pct = _rule_for(ChargeType.DISPATCH, CalcMethod.PERCENT_OF_ORDER_AMOUNT, svc_date)
-#         if not rule_pct:
-#             continue
-#         amt = Decimal(amt or 0)
-#         if amt <= 0:
-#             continue
-#         # 以订单金额为基数乘以费率，_compute_fee_with_rule 对 PERCENT 类型返回 (金额×费率, 费率)
-#         amount, eff_rate = _compute_fee_with_rule(rule_pct, amt)
-#         amount = _apply_caps_bundles_day(rule_pct, owner_id, warehouse_id, svc_date, amount)
-#         if rule_pct.min_charge and amount < rule_pct.min_charge:
-#             amount = rule_pct.min_charge
-#         if amount <= 0:
-#             continue
-#         # 反推有效费率（费用 / 订单金额），单价字段语义为"费率"而非"单价"
-#         eff_rate = _q((amount / amt) if amt > 0 else eff_rate, "0.0001")
-#         tax_amount = _q(amount * (rule_pct.tax_rate or 0), "0.01") if rule_pct.taxable else
-# Decimal("0.00")
-#         # 事件数量单位为 CURRENCY（货币金额），表示计费基数是一笔订单金额
-#         ev_fp = _event_fp(None, None, ChargeType.DISPATCH, CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-# svc_date, amt)
-#         event, ev_new = BillingEvent.objects.get_or_create(
-#             event_fp=ev_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, charge_type=ChargeType.DISPATCH,
-#                 service_date=svc_date, quantity=_q(amt, "0.01"), quantity_uom="CURRENCY"
-#             )
-#         )
-#         bk = bundle_by_date.get(svc_date) or (rule_pct.bundle_key or "")
-#         acc_fp = _acc_fp(owner_id, warehouse_id, rule_pct.id, ChargeType.DISPATCH, svc_date, amt,
-# eff_rate, rule_pct.currency, ev_fp)
-#         _, acc_new = BillingAccrual.objects.get_or_create(
-#             acc_fingerprint=acc_fp,
-#             defaults=dict(
-#                 owner_id=owner_id, warehouse_id=warehouse_id, period=None,
-# charge_type=ChargeType.DISPATCH, rule=rule_pct,
-#                 service_date=svc_date, currency=rule_pct.currency, quantity=_q(amt, "0.01"),
-#                 unit_price=_q(eff_rate, "0.0001"), amount=amount, tax_amount=tax_amount,
-#                 status=AccrualStatus.OPEN, event=event, created_by=by_user, bundle_key=bk
-#             )
-#         )
-#         created_events += int(ev_new)
-#         created_accruals += int(acc_new)
-#
-#     logger.info(
-#         "accrue_order_processing_from_posted: owner=%s warehouse=%s %s~%s events=%d accruals=%d",
-#         owner_id, warehouse_id, start_date, end_date, created_events, created_accruals,
-#     )
-#     return created_events, created_accruals
+@dataclass(frozen=True)
+class _OrderInput:
+    method: str
+    reference: int | None
+    line_id: int | None
+    quantity: Decimal
+    unit: str
+
+
+def _order_inputs(logs, *, task_id, allowed_methods):
+    """Aggregate posted facts in the same order for automatic and period pricing."""
+    resolver = _load_taskline_order_resolver()
+    orders = set()
+    lines = set()
+    parcels = defaultdict(int)
+    bundles = {}
+    mapped_amounts = defaultdict(Decimal)
+    line_ids = defaultdict(set)
+    for log in logs.select_related("task", "task_line").order_by("pk"):
+        if not log.task_line or resolver is None:
+            continue
+        mapping = resolver(log.task_line) or {}
+        day = log.posted_at.date()
+        for order in mapping.get("order_ids", ()):
+            orders.add((day, order))
+        source = task_id is not None or _is_order_processing_amount_source(log.task)
+        for order, line in mapping.get("order_line_ids", ()):
+            lines.add((day, order, line))
+            if source:
+                line_ids[day, log.task_id].add(line)
+        if mapping.get("parcels"):
+            parcels[day, log.task_id] += int(mapping["parcels"])
+        if source and mapping.get("order_amount"):
+            mapped_amounts[day, log.task_id] += Decimal(mapping["order_amount"])
+        if mapping.get("bundle_key"):
+            bundles[day] = mapping["bundle_key"]
+
+    by_day = defaultdict(list)
+
+    def add(day, method, reference, line_id, qty, unit):
+        if qty > 0 and (allowed_methods is None or method in allowed_methods):
+            by_day[day].append(_OrderInput(method, reference, line_id, Decimal(qty), unit))
+
+    for day, order in sorted(orders):
+        add(day, CalcMethod.PER_ORDER, order, None, 1, "ORDER")
+    for day, order, line in sorted(lines):
+        add(day, CalcMethod.PER_ORDER_LINE, order, line, 1, "ORDER_LINE")
+    for (day, task), count in sorted(parcels.items()):
+        add(day, CalcMethod.PER_PARCEL, task, None, count, "PARCEL")
+    if allowed_methods is None or CalcMethod.PERCENT_OF_ORDER_AMOUNT in allowed_methods:
+        amounts = _load_order_line_amounts(line for ids in line_ids.values() for line in ids)
+        for key, ids in line_ids.items():
+            if key not in mapped_amounts:
+                mapped_amounts[key] = sum(amounts.get(line, Decimal(0)) for line in ids)
+        for (day, task), amount in sorted(mapped_amounts.items()):
+            add(day, CalcMethod.PERCENT_OF_ORDER_AMOUNT, task, None, amount, "CURRENCY")
+    return by_day, bundles
+
+
+def _supersede_order_totals(replacements, by_user):
+    """When the subtotal changes, release the earlier amount before calculating caps."""
+    if not replacements:
+        return
+    by_event = _lock_replaceable_charges({old.pk: old for old, _ in replacements})
+    charge_ids = [a.pk for charges in by_event.values() for a in charges]
+    BillingAccrual.objects.filter(pk__in=charge_ids).update(status=AccrualStatus.VOID)
+    for old, current in replacements:
+        old.pricing_detail = {
+            **old.pricing_detail,
+            "previous_status": old.pricing_status,
+            "superseded_by": current.pk,
+            "superseded_at": timezone.now().isoformat(),
+            "operator_id": getattr(by_user, "pk", None),
+        }
+        old.pricing_status = PricingStatus.SUPERSEDED
+        old.save(update_fields=["pricing_status", "pricing_detail"])
+
+
+def _match_order_totals(scope, items, *, task_id):
+    """Keep the original day or task granularity when recalculating subtotals."""
+    prefix = f"{scope['owner_id']}:{scope['warehouse_id']}|-|-|"
+    # Existing fingerprints end with the measured quantity. A second subtotal
+    # for the same task/day is a revision, not another billable operation.
+    prior = defaultdict(list)
+    daily = set()
+    per_task = set()
+    methods = {item.method for item in items}.intersection(ORDER_TOTAL_METHODS)
+    totals = BillingEvent.objects.select_for_update().filter(**scope, calc_method__in=methods)
+    if task_id is not None:
+        totals = totals.filter(
+            Q(event_fp__startswith=prefix) | Q(event_fp__startswith=f"{task_id}|-|")
+        )
+    for old in totals.exclude(pricing_status=PricingStatus.SUPERSEDED).order_by("pk"):
+        prior[old.event_fp.rsplit("|", 1)[0]].append(old)
+        if old.event_fp.startswith(prefix):
+            daily.add(old.calc_method)
+        else:
+            per_task.add(old.calc_method)
+    if daily & per_task:
+        raise BillingCorrectionBlocked("同日存在按任务和按日汇总的同类应计，请先核对计费范围。")
+    if task_id is not None:
+        # A single task cannot update a pre-existing whole-day measurement.
+        return [i for i in items if i.method not in daily], prior
+    if CalcMethod.PER_PARCEL not in per_task:
+        daily.add(CalcMethod.PER_PARCEL)
+    grouped = []
+    handled = set()
+    for item in items:
+        if item.method not in daily:
+            grouped.append(item)
+        elif item.method not in handled:
+            total = sum(i.quantity for i in items if i.method == item.method)
+            grouped.append(_OrderInput(item.method, None, None, total, item.unit))
+            handled.add(item.method)
+    return grouped, prior
+
+
+def _accrue_order_day(owner_id, warehouse_id, day, items, bundle_key, by_user, *, task_id):
+    """Keep task and batch identities compatible with already posted events."""
+    scope = dict(owner_id=owner_id, warehouse_id=warehouse_id, service_date=day)
+    items, prior = _match_order_totals(scope, items, task_id=task_id)
+    inputs = []
+    replacements = []
+    created = 0
+    for item in items:
+        method = item.method
+        parcel = method == CalcMethod.PER_PARCEL
+        charge_type = ChargeType.PACK if parcel else ChargeType.DISPATCH
+        fp = _event_fp(
+            item.reference,
+            item.line_id,
+            charge_type,
+            method,
+            day,
+            item.quantity,
+            scope_key=f"{owner_id}:{warehouse_id}" if item.reference is None else None,
+        )
+        quantity = _q(item.quantity, "0.01" if item.unit == "CURRENCY" else "0.0001")
+        event, new = BillingEvent.objects.select_for_update().get_or_create(
+            event_fp=fp,
+            defaults=dict(
+                **scope,
+                charge_type=charge_type,
+                calc_method=method,
+                quantity=quantity,
+                quantity_uom=item.unit,
+            ),
+        )
+        if (
+            event.owner_id,
+            event.warehouse_id,
+            event.service_date,
+            event.charge_type,
+            event.calc_method,
+            event.quantity,
+        ) != (owner_id, warehouse_id, day, charge_type, method, quantity):
+            raise BillingCorrectionBlocked("原订单计费事件与已过账记录不一致，请核对后重算。")
+        created += int(new)
+        for old in prior.get(fp.rsplit("|", 1)[0], ()):
+            if old.pk != event.pk:
+                replacements.append((old, event))
+        inputs.append(_ChargeInput(event, item.quantity, bundle_key))
+    _supersede_order_totals(replacements, by_user)
+    return created, _price_open_events(inputs, by_user)
+
+
+def _accrue_order_logs(owner_id, warehouse_id, logs, by_user, allowed_methods, *, task_id=None):
+    by_day, bundles = _order_inputs(logs, task_id=task_id, allowed_methods=allowed_methods)
+    created_events = created_accruals = 0
+    for day, items in sorted(by_day.items()):
+        # Posting transactions can already hold shared FK locks on the owner.
+        # With no period, concurrent tasks must not both upgrade those locks.
+        # Event uniqueness and the locked pricing rules serialize daily usage.
+        lock_open_billing_periods(
+            owner_id, warehouse_id, day, day, lock_owner_if_missing=task_id is None
+        )
+        events, accruals = _accrue_order_day(
+            owner_id, warehouse_id, day, items, bundles.get(day, ""), by_user, task_id=task_id
+        )
+        created_events += events
+        created_accruals += accruals
+    logger.info(
+        "order processing: owner=%s warehouse=%s task=%s events=%d accruals=%d",
+        owner_id,
+        warehouse_id,
+        task_id,
+        created_events,
+        created_accruals,
+    )
+    return created_events, created_accruals
 
 
 @transaction.atomic
@@ -1105,435 +993,17 @@ def accrue_order_processing_from_posted(
     by_user=None,
     allowed_methods: Optional[Set[str]] = None,
 ) -> Tuple[int, int]:
+    """Recalculate order processing fees from the posted scans in an open date range."""
     from allapp.tasking.models import TaskScanLog
 
-    resolver = _load_taskline_order_resolver()
-
-    def _method_enabled(method: str) -> bool:
-        if allowed_methods is None:
-            return True
-        return method in allowed_methods
-
-    def _rule_for(
-        rule_cache: Dict[Tuple[str, str, datetime.date], Optional[BillingRule]],
-        charge_type: str,
-        calc_method: str,
-        service_date: datetime.date,
-    ) -> Optional[BillingRule]:
-        key = (charge_type, calc_method, service_date)
-        if key not in rule_cache:
-            rule_cache[key] = _select_rule(
-                owner_id, warehouse_id, charge_type, calc_method, service_date
-            )
-        return rule_cache[key]
-
-    def _task_level_accrual_exists(
-        charge_type: str, calc_method: str, svc_date: datetime.date
-    ) -> bool:
-        scope_prefix = f"{owner_id}:{warehouse_id}|-|-|"
-        return (
-            BillingEvent.objects.filter(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=charge_type,
-                service_date=svc_date,
-            )
-            .exclude(event_fp__startswith=scope_prefix)
-            .filter(event_fp__contains=f"|{calc_method}|")
-            .exists()
-        )
-
-    logs = (
-        TaskScanLog.objects.filter(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            status="OK",
-            posted_at__isnull=False,
-        )
-        .filter(posted_at__date__gte=start_date, posted_at__date__lte=end_date)
-        .filter(task__task_type__in=["DISPATCH", "PACK", "REVIEW", "PICK"])
-        .select_related("task", "task_line")
+    logs = TaskScanLog.objects.filter(
+        owner_id=owner_id,
+        warehouse_id=warehouse_id,
+        status="OK",
+        posted_at__date__range=(start_date, end_date),
+        task__task_type__in=["DISPATCH", "PACK", "REVIEW", "PICK"],
     )
-
-    rule_cache: Dict[Tuple[str, str, datetime.date], Optional[BillingRule]] = {}
-    order_ids: Set[Tuple[int, datetime.date]] = set()
-    order_lines: Set[Tuple[int, int, datetime.date]] = set()
-    parcels_by_date: Dict[datetime.date, int] = {}
-    bundle_by_date: Dict[datetime.date, str] = {}
-    mapped_order_amount_by_task_date: Dict[Tuple[datetime.date, int], Decimal] = {}
-    line_ids_by_task_date: Dict[Tuple[datetime.date, int], Set[int]] = {}
-
-    for log in logs:
-        if not log.task_line or resolver is None:
-            continue
-
-        mapping = resolver(log.task_line) or {}
-        svc_date = (log.posted_at or timezone.now()).date()
-        pct_amount_key = None
-        if log.task_id and _is_order_processing_amount_source(log.task):
-            pct_amount_key = (svc_date, log.task_id)
-
-        for oid in mapping.get("order_ids", set()):
-            order_ids.add((oid, svc_date))
-
-        for order_id, line_id in mapping.get("order_line_ids", set()):
-            order_lines.add((order_id, line_id, svc_date))
-            if pct_amount_key is not None:
-                line_ids_by_task_date.setdefault(pct_amount_key, set()).add(line_id)
-
-        if mapping.get("parcels"):
-            parcels_by_date[svc_date] = parcels_by_date.get(svc_date, 0) + int(mapping["parcels"])
-
-        if pct_amount_key is not None and mapping.get("order_amount"):
-            mapped_order_amount_by_task_date[pct_amount_key] = mapped_order_amount_by_task_date.get(
-                pct_amount_key, Decimal("0")
-            ) + Decimal(mapping["order_amount"])
-
-        if mapping.get("bundle_key"):
-            bundle_by_date[svc_date] = mapping["bundle_key"]
-
-    line_amount_by_id = _load_order_line_amounts(
-        line_id for line_ids in line_ids_by_task_date.values() for line_id in line_ids
-    )
-    created_events = created_accruals = 0
-
-    for _oid, svc_date in sorted(order_ids):
-        if not _method_enabled(CalcMethod.PER_ORDER):
-            continue
-
-        ev_fp = _event_fp(_oid, None, ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date, 1)
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PER_ORDER,
-                service_date=svc_date,
-                quantity=1,
-                quantity_uom="ORDER",
-            ),
-        )
-        rule_order = _rule_for(rule_cache, ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date)
-        if not rule_order:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_order, Decimal(1))
-        pricing = _finalize_daily_price(
-            rule_order, owner_id, warehouse_id, svc_date, Decimal(1), raw_amount
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_order, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_order.tax_rate or 0), "0.01")
-            if rule_order.taxable
-            else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_order.bundle_key or "")
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule_order.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            1,
-            eff_price,
-            rule_order.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_order,
-                service_date=svc_date,
-                currency=rule_order.currency,
-                quantity=1,
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    for _oid, _olid, svc_date in sorted(order_lines):
-        if not _method_enabled(CalcMethod.PER_ORDER_LINE):
-            continue
-
-        ev_fp = _event_fp(_oid, _olid, ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date, 1)
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PER_ORDER_LINE,
-                service_date=svc_date,
-                quantity=1,
-                quantity_uom="ORDER_LINE",
-            ),
-        )
-        rule_line = _rule_for(rule_cache, ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date)
-        if not rule_line:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_line, Decimal(1))
-        pricing = _finalize_daily_price(
-            rule_line, owner_id, warehouse_id, svc_date, Decimal(1), raw_amount
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_line, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_line.tax_rate or 0), "0.01") if rule_line.taxable else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_line.bundle_key or "")
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule_line.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            1,
-            eff_price,
-            rule_line.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_line,
-                service_date=svc_date,
-                currency=rule_line.currency,
-                quantity=1,
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    for svc_date, cnt in sorted(parcels_by_date.items()):
-        if not _method_enabled(CalcMethod.PER_PARCEL):
-            continue
-
-        if cnt <= 0:
-            continue
-
-        if _task_level_accrual_exists(ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date):
-            logger.warning(
-                "accrue_order_processing_from_posted: skipping PER_PARCEL for date=%s "
-                "(task-level accrual already exists)",
-                svc_date,
-            )
-            continue
-
-        ev_fp = _event_fp(
-            None,
-            None,
-            ChargeType.PACK,
-            CalcMethod.PER_PARCEL,
-            svc_date,
-            cnt,
-            scope_key=f"{owner_id}:{warehouse_id}",
-        )
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ChargeType.PACK,
-                calc_method=CalcMethod.PER_PARCEL,
-                service_date=svc_date,
-                quantity=_q(cnt, "0.0001"),
-                quantity_uom="PARCEL",
-            ),
-        )
-        rule_parcel = _rule_for(rule_cache, ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date)
-        if not rule_parcel:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_parcel, Decimal(cnt))
-        pricing = _finalize_daily_price(
-            rule_parcel, owner_id, warehouse_id, svc_date, Decimal(cnt), raw_amount
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_parcel, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_parcel.tax_rate or 0), "0.01")
-            if rule_parcel.taxable
-            else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_parcel.bundle_key or "")
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule_parcel.id,
-            ChargeType.PACK,
-            svc_date,
-            cnt,
-            eff_price,
-            rule_parcel.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ChargeType.PACK,
-                rule=rule_parcel,
-                service_date=svc_date,
-                currency=rule_parcel.currency,
-                quantity=_q(cnt, "0.0001"),
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    by_task_amounts: Dict[Tuple[datetime.date, int], Decimal] = dict(
-        mapped_order_amount_by_task_date
-    )
-    for key, line_ids in line_ids_by_task_date.items():
-        if key in by_task_amounts:
-            continue
-        total = sum(line_amount_by_id.get(line_id, Decimal("0")) for line_id in line_ids)
-        if total > 0:
-            by_task_amounts[key] = total
-
-    for (svc_date, task_id), amt in sorted(by_task_amounts.items()):
-        if not _method_enabled(CalcMethod.PERCENT_OF_ORDER_AMOUNT):
-            continue
-
-        amt = Decimal(amt or 0)
-        if amt <= 0:
-            continue
-
-        ev_fp = _event_fp(
-            task_id,
-            None,
-            ChargeType.DISPATCH,
-            CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-            svc_date,
-            amt,
-        )
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-                service_date=svc_date,
-                quantity=_q(amt, "0.01"),
-                quantity_uom="CURRENCY",
-            ),
-        )
-        rule_pct = _rule_for(
-            rule_cache,
-            ChargeType.DISPATCH,
-            CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-            svc_date,
-        )
-        if not rule_pct:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_rate = _compute_fee_with_rule(rule_pct, amt)
-        pricing = _finalize_daily_price(rule_pct, owner_id, warehouse_id, svc_date, amt, raw_amount)
-        amount, eff_rate = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_pct, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_pct.tax_rate or 0), "0.01") if rule_pct.taxable else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_pct.bundle_key or "")
-        acc_fp = _acc_fp(
-            owner_id,
-            warehouse_id,
-            rule_pct.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            amt,
-            eff_rate,
-            rule_pct.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=owner_id,
-                warehouse_id=warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_pct,
-                service_date=svc_date,
-                currency=rule_pct.currency,
-                quantity=_q(amt, "0.01"),
-                unit_price=_q(eff_rate, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    logger.info(
-        "accrue_order_processing_from_posted: owner=%s warehouse=%s %s~%s events=%d accruals=%d",
-        owner_id,
-        warehouse_id,
-        start_date,
-        end_date,
-        created_events,
-        created_accruals,
-    )
-    return created_events, created_accruals
+    return _accrue_order_logs(owner_id, warehouse_id, logs, by_user, allowed_methods)
 
 
 @transaction.atomic
@@ -1543,474 +1013,12 @@ def accrue_order_processing_for_task(
     by_user=None,
     allowed_methods: Optional[Set[str]] = None,
 ) -> Tuple[int, int]:
+    """Price one task using the same event identities and replacement rules as batch pricing."""
     from allapp.tasking.models import TaskScanLog
 
-    resolver = _load_taskline_order_resolver()
-
-    def _method_enabled(method: str) -> bool:
-        if allowed_methods is None:
-            return True
-        return method in allowed_methods
-
-    def _rule_for(
-        rule_cache: Dict[Tuple[str, str, datetime.date], Optional[BillingRule]],
-        charge_type: str,
-        calc_method: str,
-        service_date: datetime.date,
-    ) -> Optional[BillingRule]:
-        key = (charge_type, calc_method, service_date)
-        if key not in rule_cache:
-            rule_cache[key] = _select_rule(
-                task.owner_id,
-                task.warehouse_id,
-                charge_type,
-                calc_method,
-                service_date,
-            )
-        return rule_cache[key]
-
-    def _batch_accrual_exists(charge_type: str, calc_method: str, svc_date: datetime.date) -> bool:
-        scope_prefix = f"{task.owner_id}:{task.warehouse_id}|-|-|"
-        return BillingEvent.objects.filter(
-            owner_id=task.owner_id,
-            warehouse_id=task.warehouse_id,
-            charge_type=charge_type,
-            service_date=svc_date,
-            event_fp__startswith=scope_prefix,
-            event_fp__contains=f"|{calc_method}|",
-        ).exists()
-
     logs = TaskScanLog.objects.filter(
-        task=task,
-        status="OK",
-        posted_at__isnull=False,
-        posting_journal=posting_journal,
-    ).select_related("task", "task_line")
-
-    rule_cache: Dict[Tuple[str, str, datetime.date], Optional[BillingRule]] = {}
-    order_ids: Set[Tuple[int, datetime.date]] = set()
-    order_lines: Set[Tuple[int, int, datetime.date]] = set()
-    parcels_by_date: Dict[datetime.date, int] = {}
-    bundle_by_date: Dict[datetime.date, str] = {}
-    mapped_order_amount_by_date: Dict[datetime.date, Decimal] = {}
-    line_ids_by_date: Dict[datetime.date, Set[int]] = {}
-
-    log_count = 0
-    for log in logs:
-        log_count += 1
-        if not log.task_line or resolver is None:
-            logger.debug(
-                "accrue_order_processing_for_task: skip log=%s task_line=%s resolver=%s",
-                log.id,
-                log.task_line_id,
-                resolver is not None,
-            )
-            continue
-
-        mapping = resolver(log.task_line) or {}
-        svc_date = (log.posted_at or timezone.now()).date()
-        logger.info(
-            "accrue_order_processing_for_task: log=%s task_line=%s mapping_keys=%s "
-            "order_ids=%s order_line_ids=%s",
-            log.id,
-            log.task_line_id,
-            list(mapping.keys()),
-            mapping.get("order_ids"),
-            mapping.get("order_line_ids"),
-        )
-
-        for oid in mapping.get("order_ids", set()):
-            order_ids.add((oid, svc_date))
-
-        for order_id, line_id in mapping.get("order_line_ids", set()):
-            order_lines.add((order_id, line_id, svc_date))
-            line_ids_by_date.setdefault(svc_date, set()).add(line_id)
-
-        if mapping.get("parcels"):
-            parcels_by_date[svc_date] = parcels_by_date.get(svc_date, 0) + int(mapping["parcels"])
-
-        if mapping.get("order_amount"):
-            mapped_order_amount_by_date[svc_date] = mapped_order_amount_by_date.get(
-                svc_date, Decimal("0")
-            ) + Decimal(mapping["order_amount"])
-
-        if mapping.get("bundle_key"):
-            bundle_by_date[svc_date] = mapping["bundle_key"]
-
-    logger.info(
-        "accrue_order_processing_for_task: scan_log_count=%d order_ids=%s order_line_ids=%s "
-        "line_ids_by_date=%s mapped_order_amount_by_date=%s",
-        log_count,
-        order_ids,
-        order_lines,
-        line_ids_by_date,
-        mapped_order_amount_by_date,
+        task=task, status="OK", posted_at__isnull=False, posting_journal=posting_journal
     )
-
-    line_amount_by_id = _load_order_line_amounts(
-        line_id for line_ids in line_ids_by_date.values() for line_id in line_ids
+    return _accrue_order_logs(
+        task.owner_id, task.warehouse_id, logs, by_user, allowed_methods, task_id=task.pk
     )
-    by_date_amounts: Dict[datetime.date, Decimal] = dict(mapped_order_amount_by_date)
-    for svc_date, line_ids in line_ids_by_date.items():
-        if svc_date in by_date_amounts:
-            continue
-        total = sum(line_amount_by_id.get(line_id, Decimal("0")) for line_id in line_ids)
-        if total > 0:
-            by_date_amounts[svc_date] = total
-
-    logger.info(
-        "accrue_order_processing_for_task: line_amount_by_id=%s by_date_amounts=%s",
-        line_amount_by_id,
-        by_date_amounts,
-    )
-
-    created_events = created_accruals = 0
-
-    for _oid, svc_date in sorted(order_ids):
-        if not _method_enabled(CalcMethod.PER_ORDER):
-            continue
-
-        ev_fp = _event_fp(_oid, None, ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date, 1)
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PER_ORDER,
-                service_date=svc_date,
-                quantity=1,
-                quantity_uom="ORDER",
-            ),
-        )
-        rule_order = _rule_for(rule_cache, ChargeType.DISPATCH, CalcMethod.PER_ORDER, svc_date)
-        if not rule_order:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_order, Decimal(1))
-        pricing = _finalize_daily_price(
-            rule_order,
-            task.owner_id,
-            task.warehouse_id,
-            svc_date,
-            Decimal(1),
-            raw_amount,
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_order, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_order.tax_rate or 0), "0.01")
-            if rule_order.taxable
-            else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_order.bundle_key or "")
-        acc_fp = _acc_fp(
-            task.owner_id,
-            task.warehouse_id,
-            rule_order.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            1,
-            eff_price,
-            rule_order.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_order,
-                service_date=svc_date,
-                currency=rule_order.currency,
-                quantity=1,
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    for _oid, _olid, svc_date in sorted(order_lines):
-        if not _method_enabled(CalcMethod.PER_ORDER_LINE):
-            continue
-
-        ev_fp = _event_fp(_oid, _olid, ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date, 1)
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PER_ORDER_LINE,
-                service_date=svc_date,
-                quantity=1,
-                quantity_uom="ORDER_LINE",
-            ),
-        )
-        rule_line = _rule_for(rule_cache, ChargeType.DISPATCH, CalcMethod.PER_ORDER_LINE, svc_date)
-        if not rule_line:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_line, Decimal(1))
-        pricing = _finalize_daily_price(
-            rule_line,
-            task.owner_id,
-            task.warehouse_id,
-            svc_date,
-            Decimal(1),
-            raw_amount,
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_line, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_line.tax_rate or 0), "0.01") if rule_line.taxable else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_line.bundle_key or "")
-        acc_fp = _acc_fp(
-            task.owner_id,
-            task.warehouse_id,
-            rule_line.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            1,
-            eff_price,
-            rule_line.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_line,
-                service_date=svc_date,
-                currency=rule_line.currency,
-                quantity=1,
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    for svc_date, cnt in sorted(parcels_by_date.items()):
-        if not _method_enabled(CalcMethod.PER_PARCEL):
-            continue
-
-        if _batch_accrual_exists(ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date):
-            logger.warning(
-                "accrue_order_processing_for_task: skipping PER_PARCEL for task=%s date=%s "
-                "(batch accrual already exists)",
-                task.id,
-                svc_date,
-            )
-            continue
-
-        if cnt <= 0:
-            continue
-
-        ev_fp = _event_fp(task.id, None, ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date, cnt)
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                charge_type=ChargeType.PACK,
-                calc_method=CalcMethod.PER_PARCEL,
-                service_date=svc_date,
-                quantity=_q(cnt, "0.0001"),
-                quantity_uom="PARCEL",
-            ),
-        )
-        rule_parcel = _rule_for(rule_cache, ChargeType.PACK, CalcMethod.PER_PARCEL, svc_date)
-        if not rule_parcel:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_price = _compute_fee_with_rule(rule_parcel, Decimal(cnt))
-        pricing = _finalize_daily_price(
-            rule_parcel,
-            task.owner_id,
-            task.warehouse_id,
-            svc_date,
-            Decimal(cnt),
-            raw_amount,
-        )
-        amount, eff_price = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_parcel, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_parcel.tax_rate or 0), "0.01")
-            if rule_parcel.taxable
-            else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_parcel.bundle_key or "")
-        acc_fp = _acc_fp(
-            task.owner_id,
-            task.warehouse_id,
-            rule_parcel.id,
-            ChargeType.PACK,
-            svc_date,
-            cnt,
-            eff_price,
-            rule_parcel.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                period=None,
-                charge_type=ChargeType.PACK,
-                rule=rule_parcel,
-                service_date=svc_date,
-                currency=rule_parcel.currency,
-                quantity=_q(cnt, "0.0001"),
-                unit_price=_q(eff_price, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    for svc_date, amt in sorted(by_date_amounts.items()):
-        if not _method_enabled(CalcMethod.PERCENT_OF_ORDER_AMOUNT):
-            continue
-
-        if _batch_accrual_exists(ChargeType.DISPATCH, CalcMethod.PERCENT_OF_ORDER_AMOUNT, svc_date):
-            logger.warning(
-                "accrue_order_processing_for_task: skipping PERCENT_OF_ORDER_AMOUNT "
-                "for task=%s date=%s "
-                "(batch accrual already exists)",
-                task.id,
-                svc_date,
-            )
-            continue
-
-        amt = Decimal(amt or 0)
-        if amt <= 0:
-            continue
-
-        ev_fp = _event_fp(
-            task.id,
-            None,
-            ChargeType.DISPATCH,
-            CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-            svc_date,
-            amt,
-        )
-        event, ev_new = BillingEvent.objects.get_or_create(
-            event_fp=ev_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                charge_type=ChargeType.DISPATCH,
-                calc_method=CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-                service_date=svc_date,
-                quantity=_q(amt, "0.01"),
-                quantity_uom="CURRENCY",
-            ),
-        )
-        rule_pct = _rule_for(
-            rule_cache,
-            ChargeType.DISPATCH,
-            CalcMethod.PERCENT_OF_ORDER_AMOUNT,
-            svc_date,
-        )
-        if not rule_pct:
-            _mark_unpriced(event)
-            created_events += int(ev_new)
-            continue
-
-        raw_amount, eff_rate = _compute_fee_with_rule(rule_pct, amt)
-        pricing = _finalize_daily_price(
-            rule_pct, task.owner_id, task.warehouse_id, svc_date, amt, raw_amount
-        )
-        amount, eff_rate = pricing.final_amount, pricing.effective_price
-        if not _mark_priced(event, rule_pct, pricing):
-            created_events += int(ev_new)
-            continue
-
-        tax_amount = (
-            _q(amount * (rule_pct.tax_rate or 0), "0.01") if rule_pct.taxable else Decimal("0.00")
-        )
-        bk = bundle_by_date.get(svc_date) or (rule_pct.bundle_key or "")
-        acc_fp = _acc_fp(
-            task.owner_id,
-            task.warehouse_id,
-            rule_pct.id,
-            ChargeType.DISPATCH,
-            svc_date,
-            amt,
-            eff_rate,
-            rule_pct.currency,
-            ev_fp,
-        )
-        _, acc_new = BillingAccrual.objects.get_or_create(
-            acc_fingerprint=acc_fp,
-            defaults=dict(
-                owner_id=task.owner_id,
-                warehouse_id=task.warehouse_id,
-                period=None,
-                charge_type=ChargeType.DISPATCH,
-                rule=rule_pct,
-                service_date=svc_date,
-                currency=rule_pct.currency,
-                quantity=_q(amt, "0.01"),
-                unit_price=_q(eff_rate, "0.0001"),
-                amount=amount,
-                tax_amount=tax_amount,
-                status=AccrualStatus.OPEN,
-                event=event,
-                created_by=by_user,
-                bundle_key=bk,
-            ),
-        )
-        created_events += int(ev_new)
-        created_accruals += int(acc_new)
-
-    logger.info(
-        "accrue_order_processing_for_task: task_id=%s owner=%s warehouse=%s "
-        "journal=%s events=%d accruals=%d",
-        task.id,
-        task.owner_id,
-        task.warehouse_id,
-        posting_journal.id if posting_journal else None,
-        created_events,
-        created_accruals,
-    )
-    return created_events, created_accruals

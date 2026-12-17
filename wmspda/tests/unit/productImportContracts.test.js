@@ -12,7 +12,8 @@ describe('product import contracts', () => {
 
     expect(auth).toContain('can_receive_without_order === true')
     expect(request).toContain('/api/products/import-warehouses/')
-    expect(request).toContain("formData: warehouseId ? { warehouse_id: String(warehouseId) } : {}")
+    expect(request).toContain("warehouse_id: String(warehouseId)")
+    expect(request).toContain("request_id: batch.requestId")
   })
 
   it('allows product imports to run for up to ten minutes', () => {

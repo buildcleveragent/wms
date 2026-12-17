@@ -14,7 +14,7 @@ from allapp.inventory.models import InventoryDetail
 from allapp.locations.models import Location, Subwarehouse, Warehouse
 
 from .excel_import import IMPORT_SHEET_NAME, OWNER_NAME_PRODUCT_HEADERS, PRODUCT_HEADERS
-from .models import Brand, Product, ProductCategory, ProductUom
+from .models import Brand, Product, ProductCategory, ProductImportBatch, ProductUom
 
 
 class ProductImportConcurrencyTests(TransactionTestCase):
@@ -24,7 +24,15 @@ class ProductImportConcurrencyTests(TransactionTestCase):
     def test_concurrent_owner_name_receipts_share_one_archive(self):
         self._assert_concurrent_receipts_share_one_archive(use_owner_names=True)
 
-    def _assert_concurrent_receipts_share_one_archive(self, *, use_owner_names):
+    def test_concurrent_retries_share_one_receipt(self):
+        self._assert_concurrent_receipts_share_one_archive(use_owner_names=True, retry=True)
+
+    def test_concurrent_empty_batch_numbers_on_two_devices_share_one_receipt(self):
+        self._assert_concurrent_receipts_share_one_archive(use_owner_names=True, auto=True)
+
+    def _assert_concurrent_receipts_share_one_archive(
+        self, *, use_owner_names, retry=False, auto=False
+    ):
         owner = Owner.objects.create(code="IMP-CON", name="并发导入货主")
         uom = ProductUom.objects.create(code="IMP-EA", name="件")
         brand = Brand.objects.create(code="IMP-BRAND", name="并发品牌")
@@ -60,7 +68,7 @@ class ProductImportConcurrencyTests(TransactionTestCase):
         content = output.getvalue()
         barrier = threading.Barrier(2)
 
-        def upload():
+        def upload(key):
             close_old_connections()
             try:
                 client = APIClient()
@@ -71,6 +79,8 @@ class ProductImportConcurrencyTests(TransactionTestCase):
                     {
                         "file": SimpleUploadedFile("products.xlsx", content),
                         "warehouse_id": warehouse.pk,
+                        "request_id": key,
+                        "auto_batch": "1" if auto else "0",
                     },
                     format="multipart",
                 )
@@ -79,13 +89,22 @@ class ProductImportConcurrencyTests(TransactionTestCase):
                 close_old_connections()
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [executor.submit(upload) for _ in range(2)]
+            keys = ["delivery-1", "delivery-1" if retry else "delivery-2"]
+            futures = [executor.submit(upload, key) for key in keys]
             responses = [future.result(timeout=30) for future in futures]
 
         self.assertEqual([status for status, _ in responses], [200, 200], responses)
-        self.assertEqual(sum(data["created_count"] for _, data in responses), 1)
-        self.assertEqual(sum(data["reused_count"] for _, data in responses), 1)
+        if retry or auto:
+            self.assertEqual(sum(data["idempotent"] for _, data in responses), 1)
+            self.assertEqual(responses[0][1]["receipts"], responses[1][1]["receipts"])
+            self.assertEqual(responses[0][1]["request_id"], responses[1][1]["request_id"])
+        else:
+            self.assertEqual(sum(data["created_count"] for _, data in responses), 1)
+            self.assertEqual(sum(data["reused_count"] for _, data in responses), 1)
+        self.assertEqual(ProductImportBatch.objects.count(), 1 if retry or auto else 2)
         product = Product.objects.get(owner=owner)
-        self.assertEqual(InventoryDetail.objects.get(product=product).onhand_qty, 4)
+        self.assertEqual(
+            InventoryDetail.objects.get(product=product).onhand_qty, 2 if retry or auto else 4
+        )
         owner.refresh_from_db()
         self.assertEqual(owner.next_sku_sequence, 2)

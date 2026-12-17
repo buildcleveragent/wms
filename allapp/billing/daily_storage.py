@@ -23,12 +23,18 @@ STORAGE_METHODS = (*STORAGE_METRICS, CalcMethod.PER_DAY_ONHAND_BASE)
 STORAGE_KEY = ("owner_id", "warehouse_id", "service_date", "calc_method")
 
 
-class StorageCorrectionBlocked(ValueError):
+class BillingCorrectionBlocked(ValueError):
     """An existing settlement must be explicitly reopened before a change."""
 
 
-def lock_open_storage_periods(owner_id, warehouse_id, start_date, end_date):
-    """Serialize storage writes with close and invoice, including range operations."""
+class StorageCorrectionBlocked(BillingCorrectionBlocked):
+    """Storage corrections retain their own API error code."""
+
+
+def lock_billing_periods(
+    owner_id, warehouse_id, start_date, end_date, *, lock_owner_if_missing=False
+):
+    """Serialize daily pricing with close and invoice, including range operations."""
     periods = BillingPeriod.objects.filter(
         owner_id=owner_id,
         warehouse_id=warehouse_id,
@@ -38,16 +44,35 @@ def lock_open_storage_periods(owner_id, warehouse_id, start_date, end_date):
     periods = periods.order_by("pk").only("label", "status")
     if transaction.get_connection().in_atomic_block:
         periods = periods.select_for_update()
-        if not periods:
+        if lock_owner_if_missing and not periods:
             # Before the first period exists, serialize first charges and the
             # FK insert creating the period. Re-read after waiting for the owner.
             Owner.objects.select_for_update().filter(pk=owner_id).only("pk").first()
             periods = periods.all()
-    for period in periods:
+    return list(periods)
+
+
+def lock_open_billing_periods(
+    owner_id,
+    warehouse_id,
+    start_date,
+    end_date,
+    *,
+    conflict=BillingCorrectionBlocked,
+    lock_owner_if_missing=True,
+):
+    for period in lock_billing_periods(
+        owner_id, warehouse_id, start_date, end_date, lock_owner_if_missing=lock_owner_if_missing
+    ):
         if period.status != PeriodStatus.OPEN:
-            raise StorageCorrectionBlocked(
-                f"账期 {period.label} 已关账或开票，请先按财务流程撤销关账或红冲。"
-            )
+            raise conflict(f"账期 {period.label} 已关账或开票，请先按财务流程撤销关账或红冲。")
+
+
+def lock_open_storage_periods(owner_id, warehouse_id, start_date, end_date):
+    """Lock the same periods for storage observations and their corrections."""
+    lock_open_billing_periods(
+        owner_id, warehouse_id, start_date, end_date, conflict=StorageCorrectionBlocked
+    )
 
 
 def effective_accruals(queryset):

@@ -18,7 +18,7 @@
 import datetime
 import logging
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable, Optional, Tuple
 
@@ -239,6 +239,17 @@ def _acc_fp(
         f"{owner_id}|{warehouse_id}|{rule_id}|{charge_type}|{service_date}|"
         f"{_q(qty, '0.0001')}|{_q(unit_price, '0.0001')}|{currency}|{ev_fp}"
     )
+
+
+def _next_charge_fingerprint(event):
+    """The caller holds the event lock. Count void and reversed revisions too."""
+    last_id = (
+        BillingAccrual.objects.filter(event=event)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    return f"event:{event.pk}|after:{last_id or 0}"
 
 
 # ============================================================================
@@ -492,6 +503,13 @@ def _compute_daily_fee_with_rule(rule, base_value, service_date):
     return amount, effective_price
 
 
+def _billable_quantity(event):
+    """A posted scan keeps its physical quantity even when priced per line or task."""
+    if event.posting_journal_id and event.calc_method in (CalcMethod.PER_LINE, CalcMethod.PER_TASK):
+        return Decimal(1)
+    return Decimal(event.quantity)
+
+
 # ============================================================================
 # 日封顶 / 日打包
 # ============================================================================
@@ -531,6 +549,23 @@ def _sum_amount_bundle_day(bundle_key, owner_id, warehouse_id, d, exclude_ids=()
     return Decimal(agg or 0)
 
 
+@dataclass
+class DailyPricingUsage:
+    """Running totals for one locked pricing pass. Each budget is read once."""
+
+    locked_rules: set = field(default_factory=set)
+    rules: dict = field(default_factory=dict)
+    bundles: dict = field(default_factory=dict)
+
+    def include(self, event, rule_id, bundle_key, amount):
+        scope = (event.owner_id, event.warehouse_id, event.service_date)
+        # A budget first encountered later will already see this charge in SQL.
+        if (rule_id, *scope) in self.rules:
+            self.rules[rule_id, *scope] += amount
+        if (bundle_key, *scope) in self.bundles:
+            self.bundles[bundle_key, *scope] += amount
+
+
 def _apply_caps_bundles_day(
     rule: BillingRule,
     owner_id,
@@ -539,6 +574,7 @@ def _apply_caps_bundles_day(
     draft_amount: Decimal,
     *,
     exclude_ids=(),
+    usage=None,
 ) -> Decimal:
     """
     在每笔 accrual 生成时即时应用的「日口径」限额控制。
@@ -560,10 +596,11 @@ def _apply_caps_bundles_day(
         限额后的金额（>= 0）
     """
     amt = Decimal(draft_amount or 0)
+    usage = usage or DailyPricingUsage()
 
     # Existing accrual rows alone cannot serialize the first concurrent charge.
     # Lock the rule, and for cross-rule bundles lock every member in stable order.
-    if connection.in_atomic_block:
+    if connection.in_atomic_block and rule.id not in usage.locked_rules:
         if rule.bundle_scope == BundleScope.PER_DAY and rule.bundle_key:
             list(
                 BillingRule.objects.select_for_update()
@@ -574,27 +611,30 @@ def _apply_caps_bundles_day(
         else:
             list(
                 BillingRule.objects.select_for_update()
-                .filter(pk=rule.pk)
+                .filter(pk=rule.id)
                 .values_list("pk", flat=True)
             )
+        usage.locked_rules.add(rule.id)
 
     # 封顶（按天）
-    if rule.cap_mode == CapMode.PER_DAY and rule.cap_amount:
-        used = _sum_amount_rule_day(rule.id, owner_id, warehouse_id, service_date, exclude_ids)
-        remain = max(Decimal("0.00"), Decimal(rule.cap_amount) - used)
+    if rule.cap_mode == CapMode.PER_DAY and rule.cap_amount is not None:
+        key = rule.id, owner_id, warehouse_id, service_date
+        if key not in usage.rules:
+            usage.rules[key] = _sum_amount_rule_day(*key, exclude_ids=exclude_ids)
+        remain = max(Decimal("0.00"), Decimal(rule.cap_amount) - usage.rules[key])
         amt = min(amt, remain)
 
     # 打包（按天，仅 CAP 类型）
     if (
         rule.bundle_scope == BundleScope.PER_DAY
-        and rule.bundle_price
+        and rule.bundle_price is not None
         and rule.bundle_type == BundleType.CAP
         and rule.bundle_key
     ):
-        used_b = _sum_amount_bundle_day(
-            rule.bundle_key, owner_id, warehouse_id, service_date, exclude_ids
-        )
-        remain_b = max(Decimal("0.00"), Decimal(rule.bundle_price) - used_b)
+        key = rule.bundle_key, owner_id, warehouse_id, service_date
+        if key not in usage.bundles:
+            usage.bundles[key] = _sum_amount_bundle_day(*key, exclude_ids=exclude_ids)
+        remain_b = max(Decimal("0.00"), Decimal(rule.bundle_price) - usage.bundles[key])
         amt = min(amt, remain_b)
 
     return max(Decimal("0.00"), amt)
@@ -629,6 +669,7 @@ def _finalize_daily_price(
     raw_amount: Decimal,
     *,
     exclude_ids=(),
+    usage=None,
 ) -> DailyPricingResult:
     """统一执行 raw -> 每笔最低收费 -> 日规则 CAP -> 日 bundle CAP。"""
     qty = Decimal(quantity or 0)
@@ -638,7 +679,13 @@ def _finalize_daily_price(
         minimum = max(minimum, _q(rule.min_charge, "0.01"))
     final = _q(
         _apply_caps_bundles_day(
-            rule, owner_id, warehouse_id, service_date, minimum, exclude_ids=exclude_ids
+            rule,
+            owner_id,
+            warehouse_id,
+            service_date,
+            minimum,
+            exclude_ids=exclude_ids,
+            usage=usage,
         ),
         "0.01",
     )

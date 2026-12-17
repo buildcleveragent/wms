@@ -16,6 +16,7 @@ from allapp.billing.models import (
     BillLine,
     qmoney,
 )
+from allapp.billing.order_pricing import iter_pricing_checks
 from allapp.inventory.models import (
     InventoryDetail,
     InventorySummary,
@@ -840,16 +841,14 @@ def _reconcile_billing_accuracy(*, owner_id, warehouse_id, service_date, period,
         _build_check("billing_daily_storage_consistency", storage_issues(event_qs), limit=limit)
     )
     event_issues = []
-    for event in event_qs.prefetch_related("billingaccrual_set"):
-        valid_accruals = [
-            accrual
-            for accrual in event.billingaccrual_set.all()
-            if accrual.status != AccrualStatus.VOID
-        ]
-        problems = []
+    for event, problems in iter_pricing_checks(event_qs):
         if event.pricing_status in {PricingStatus.PENDING, PricingStatus.UNPRICED}:
             problems.append("pricing_incomplete")
-        if event.pricing_status == PricingStatus.ACCRUED and not valid_accruals:
+        if (
+            event.pricing_status == PricingStatus.ACCRUED
+            and not event.current_charges
+            and not problems
+        ):
             problems.append("active_accrual_missing")
         if event.pricing_status == PricingStatus.NO_CHARGE and (
             not event.pricing_rule_id or not event.pricing_reason or not event.pricing_detail

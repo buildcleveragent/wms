@@ -148,6 +148,10 @@ describe('PDA token refresh', () => {
     })
 
     expect(uniMock.uploadFile).toHaveBeenCalledTimes(2)
+    const [first, retry] = uniMock.uploadFile.mock.calls.map(([options]) => options.formData)
+    expect(first).toMatchObject({ warehouse_id: '1', request_id: expect.any(String), auto_batch: '1' })
+    expect(first.request_id).toHaveLength(36)
+    expect(retry).toEqual(first)
     expect(uniMock.uploadFile.mock.calls[1][0]).toMatchObject({
       timeout: 600000,
       header: { Authorization: 'Bearer fresh-access' },

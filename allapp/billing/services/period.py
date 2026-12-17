@@ -31,9 +31,9 @@ from typing import Optional
 
 from django.db import transaction
 from django.db.models import Q
-from django.db.utils import IntegrityError
 from django.utils import timezone
 
+from allapp.baseinfo.models import Owner
 from allapp.billing.enums import (
     AccrualStatus,
     BillStatus,
@@ -60,7 +60,7 @@ from ._reconciliation import (
     _billing_accuracy_gate_enabled,
     _ensure_reconciliation_for_date_range,
 )
-from .integrity import ensure_close_readiness
+from .integrity import BillingCloseBlocked, ensure_close_readiness, order_pricing_blocker
 
 # ============================================================================
 # Period 获取/创建辅助
@@ -68,35 +68,19 @@ from .integrity import ensure_close_readiness
 
 
 def _get_or_create_period_locked(*, owner_id, warehouse_id, label, start_date, end_date):
-    """
-    获取或创建 BillingPeriod，并加行锁。
-
-    处理并发创建的竞态条件:
-        1. 先尝试 get_or_create
-        2. 如果 IntegrityError（另一个进程刚创建了同标签的 period），则查询已有的
-        3. 最后对获取到的 period 加 select_for_update 行锁
-
-    只捕获 IntegrityError（并发冲突），不捕获 ValidationError（数据校验失败应直接抛出）。
-    """
+    """Lock a period before checking its status, serializing first creation with daily pricing."""
+    periods = BillingPeriod.objects.select_for_update()
+    scope = dict(owner_id=owner_id, warehouse_id=warehouse_id, label=label)
     try:
-        period, created = BillingPeriod.objects.get_or_create(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            label=label,
-            defaults=dict(start_date=start_date, end_date=end_date, status=PeriodStatus.OPEN),
-        )
-    except IntegrityError:
-        period = BillingPeriod.objects.filter(
-            owner_id=owner_id,
-            warehouse_id=warehouse_id,
-            label=label,
-        ).first()
-        if period is None:
-            raise
-        created = False
-
-    period = BillingPeriod.objects.select_for_update().get(pk=period.pk)
-    return period, created
+        return periods.get(**scope), False
+    except BillingPeriod.DoesNotExist:
+        # A second creator could otherwise see a new row between the initial
+        # lookup and model validation. Re-read after acquiring the owner lock.
+        Owner.objects.select_for_update().only("pk").get(pk=owner_id)
+    return periods.get_or_create(
+        **scope,
+        defaults=dict(start_date=start_date, end_date=end_date, status=PeriodStatus.OPEN),
+    )
 
 
 # ============================================================================
@@ -145,9 +129,7 @@ def _apply_period_caps(period, owner_id, warehouse_id, start_date, end_date, *, 
     """
     cap_rules = _scoped_cap_rules(owner_id, warehouse_id, start_date, end_date)
     for rid, cap in cap_rules:
-        cap = Decimal(cap or 0)
-        if cap <= 0:
-            continue
+        cap = Decimal(cap)
         accs = BillingAccrual.objects.filter(
             period=period, rule_id=rid, status=AccrualStatus.LOCKED, is_reversal=False
         ).order_by("service_date", "id")
@@ -210,7 +192,7 @@ def _apply_period_bundles(period, *, adjust_fn, bundle_type=None):
         if bundle_type is not None and r.bundle_type != bundle_type:
             continue
         bprice = Decimal(r.bundle_price or 0)
-        if bprice <= 0:
+        if r.bundle_type == BundleType.FIXED and bprice <= 0:
             continue
 
         accs = list(
@@ -526,6 +508,21 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
     )
     period.validate_accrual_currency()
     warnings = inventory_close_warnings(owner_id, warehouse_id, start_date, end_date)
+    blocker = order_pricing_blocker(
+        BillingEvent.objects.filter(
+            owner_id=owner_id, warehouse_id=warehouse_id, service_date__range=(start_date, end_date)
+        )
+    )
+    if blocker:
+        raise BillingCloseBlocked(
+            {
+                "ready": False,
+                "blockers": [blocker],
+                "blocker_count": blocker["count"],
+                "by_code": {blocker["code"]: blocker["count"]},
+                "inventory_close_warnings": warnings,
+            }
+        )
     accruals_qs = (
         BillingAccrual.objects.filter(
             owner_id=owner_id,
@@ -670,7 +667,7 @@ def preview_lock_period(owner_id, warehouse_id, label, start_date, end_date) -> 
             preferred_rule_ids=list({p.rule_id for p in involved}),
             charge_types=list({p.charge_type for p in involved}),
         )
-        if not r or r.bundle_type != BundleType.CAP or not r.bundle_price:
+        if not r or r.bundle_type != BundleType.CAP or r.bundle_price is None:
             continue
         running = Decimal("0")
         for p in sorted(involved, key=lambda item: (item.service_date, item.accrual_id)):

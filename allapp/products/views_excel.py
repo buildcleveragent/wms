@@ -52,7 +52,13 @@ def product_template_response(user):
 
 
 def import_product_file(*, uploaded_file, user, request=None, warehouse_id=None):
-    importer = ProductExcelImporter(user=user, request=request, warehouse_id=warehouse_id)
+    importer = ProductExcelImporter(
+        user=user,
+        request=request,
+        warehouse_id=warehouse_id,
+        request_id=request.data.get("request_id") if request is not None else None,
+        auto_batch=request is not None and request.data.get("auto_batch") == "1",
+    )
     return importer.import_file(uploaded_file)
 
 
@@ -67,6 +73,23 @@ class ProductImportTemplateApi(APIView):
 class ProductImportExcelApi(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request):
+        try:
+            result = ProductExcelImporter(
+                user=request.user,
+                warehouse_id=request.query_params.get("warehouse_id"),
+                request_id=request.query_params.get("request_id"),
+            ).receipt_result()
+        except ProductImportFileError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if result is None:
+            return Response(
+                {"detail": "暂未查到收货结果，处理可能尚未结束。请保留原批次号。"},
+                status=status.HTTP_404_NOT_FOUND,
+                headers={"Cache-Control": "private, no-store"},
+            )
+        return Response(result, headers={"Cache-Control": "private, no-store"})
 
     def post(self, request):
         resolve_product_import_access(request.user)

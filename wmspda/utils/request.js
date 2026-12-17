@@ -625,6 +625,7 @@ export function downloadMissingGtinProducts(alreadyRetried = false) {
 export function uploadProductImportExcel(
   filePath,
   warehouseId = null,
+  batch = warehouseId ? { requestId: createIdempotencyUuid(), autoBatch: true } : null,
   alreadyRetried = false,
 ) {
   const epoch = sessionEpoch
@@ -635,7 +636,11 @@ export function uploadProductImportExcel(
       filePath,
       name: 'file',
       timeout: PRODUCT_IMPORT_UPLOAD_TIMEOUT_MS,
-      formData: warehouseId ? { warehouse_id: String(warehouseId) } : {},
+      formData: warehouseId ? {
+        warehouse_id: String(warehouseId),
+        request_id: batch.requestId,
+        auto_batch: batch.autoBatch === false ? '0' : '1',
+      } : {},
       header: token ? { Authorization: `Bearer ${token}` } : {},
       success: (res) => {
         if (epoch !== sessionEpoch) { reject(sessionChangedError()); return }
@@ -660,7 +665,7 @@ export function uploadProductImportExcel(
         if (res.statusCode === 401) {
           retryAfterUnauthorized(
             token,
-            () => uploadProductImportExcel(filePath, warehouseId, true),
+            () => uploadProductImportExcel(filePath, warehouseId, batch, true),
             alreadyRetried,
             epoch,
           ).then(resolve, reject)
@@ -862,6 +867,12 @@ export const api = {
 
   downloadProductImportTemplate,
   importProductsExcel: uploadProductImportExcel,
+  productImportResult: (warehouseId, requestId) =>
+    request({
+      url: '/api/products/import-excel/?' + buildQuery({ warehouse_id: warehouseId, request_id: requestId }),
+      method: 'GET',
+      silentError: true,
+    }),
   productImportWarehouses: () =>
     request({
       url: '/api/products/import-warehouses/',
